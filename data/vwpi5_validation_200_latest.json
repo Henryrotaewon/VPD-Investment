@@ -2,83 +2,93 @@
   "name": "VWPI5 Shadow 3.0 200-Market Validation",
   "markets_requested": 200,
   "markets_valid": 195,
-  "rows": 6781,
+  "rows": 6785,
   "primary_rule": "VPDReplay>=65 AND MaxPriceReturn<=10 AND VWPI5>=20",
   "base": {
-    "N": 6781,
-    "AvgD1%": -0.91,
-    "AvgD3%": -2.69,
-    "AvgD5%": -4.4,
-    "AvgMFE5%": 10.02,
-    "AvgMAE5%": -11.03,
-    "D3WinRate%": 32.5
+    "N": 6785,
+    "AvgD1%": -0.86,
+    "AvgD3%": -2.65,
+    "AvgD5%": -4.13,
+    "AvgMFE5%": 10.15,
+    "AvgMAE5%": -10.89,
+    "D3WinRate%": 32.7
   },
   "primary": {
-    "N": 115,
+    "N": 121,
     "AvgD1%": -1.0,
-    "AvgD3%": -1.58,
-    "AvgD5%": -3.28,
-    "AvgMFE5%": 9.17,
-    "AvgMAE5%": -10.97,
-    "D3WinRate%": 33.3
+    "AvgD3%": -1.78,
+    "AvgD5%": -3.48,
+    "AvgMFE5%": 9.1,
+    "AvgMAE5%": -11.08,
+    "D3WinRate%": 32.5
   },
   "controls": {
     "VWPI0+": {
-      "N": 194,
-      "AvgD1%": -2.05,
-      "AvgD3%": -3.22,
-      "AvgD5%": -4.95,
-      "AvgMFE5%": 8.53,
-      "AvgMAE5%": -12.25,
-      "D3WinRate%": 33.5
+      "N": 202,
+      "AvgD1%": -2.01,
+      "AvgD3%": -3.48,
+      "AvgD5%": -5.08,
+      "AvgMFE5%": 8.4,
+      "AvgMAE5%": -12.41,
+      "D3WinRate%": 32.0
     },
     "VWPI10+": {
-      "N": 152,
-      "AvgD1%": -1.53,
-      "AvgD3%": -2.36,
-      "AvgD5%": -3.73,
-      "AvgMFE5%": 8.77,
-      "AvgMAE5%": -11.44,
-      "D3WinRate%": 32.9
+      "N": 159,
+      "AvgD1%": -1.51,
+      "AvgD3%": -2.7,
+      "AvgD5%": -3.93,
+      "AvgMFE5%": 8.66,
+      "AvgMAE5%": -11.66,
+      "D3WinRate%": 31.6
     },
     "VWPI20+": {
-      "N": 115,
+      "N": 121,
       "AvgD1%": -1.0,
-      "AvgD3%": -1.58,
-      "AvgD5%": -3.28,
-      "AvgMFE5%": 9.17,
-      "AvgMAE5%": -10.97,
-      "D3WinRate%": 33.3
+      "AvgD3%": -1.78,
+      "AvgD5%": -3.48,
+      "AvgMFE5%": 9.1,
+      "AvgMAE5%": -11.08,
+      "D3WinRate%": 32.5
     },
     "VWPI30+": {
-      "N": 80,
-      "AvgD1%": -0.97,
-      "AvgD3%": -1.52,
-      "AvgD5%": -3.71,
+      "N": 84,
+      "AvgD1%": -1.08,
+      "AvgD3%": -1.78,
+      "AvgD5%": -3.76,
       "AvgMFE5%": 10.04,
-      "AvgMAE5%": -11.5,
-      "D3WinRate%": 26.9
+      "AvgMAE5%": -11.56,
+      "D3WinRate%": 26.8
     },
     "VWPI40+": {
-      "N": 42,
-      "AvgD1%": -0.86,
-      "AvgD3%": 1.64,
-      "AvgD5%": -0.65,
+      "N": 44,
+      "AvgD1%": -0.91,
+      "AvgD3%": 1.33,
+      "AvgD5%": -0.88,
       "AvgMFE5%": 12.25,
-      "AvgMAE5%": -10.25,
-      "D3WinRate%": 37.5
+      "AvgMAE5%": -10.39,
+      "D3WinRate%": 35.7
     }
   },
   "primary_by_coin": [
     {
       "coin": "BSV",
+      "N": 5,
+      "AvgD1%": -0.0,
+      "AvgD3%": 9.8,
+      "AvgD5%": 12.32,
+      "AvgMFE5%": 20.7,
+      "AvgMAE5%": -6.14,
+      "D3WinRate%": 80.0
+    },
+    {
+      "coin": "JUP",
       "N": 4,
-      "AvgD1%": 0.6,
-      "AvgD3%": 12.89,
-      "AvgD5%": 15.59,
-      "AvgMFE5%": 25.52,
-      "AvgMAE5%": -6.06,
-      "D3WinRate%": 100.0
+      "AvgD1%": -1.53,
+      "AvgD3%": -2.02,
+      "AvgD5%": -2.06,
+      "AvgMFE5%": 10.46,
+      "AvgMAE5%": -11.78,
+      "D3WinRate%": 75.0
     },
     {
       "coin": "AGLD",
@@ -121,14 +131,14 @@
       "D3WinRate%": 33.3
     },
     {
-      "coin": "JUP",
+      "coin": "GMT",
       "N": 3,
-      "AvgD1%": -2.94,
-      "AvgD3%": -3.03,
-      "AvgD5%": -5.31,
-      "AvgMFE5%": 8.82,
-      "AvgMAE5%": -14.38,
-      "D3WinRate%": 66.7
+      "AvgD1%": -0.51,
+      "AvgD3%": -8.9,
+      "AvgD5%": -8.95,
+      "AvgMFE5%": 1.53,
+      "AvgMAE5%": -13.8,
+      "D3WinRate%": 33.3
     },
     {
       "coin": "NEWT",
@@ -149,6 +159,16 @@
       "AvgMFE5%": 11.83,
       "AvgMAE5%": -4.14,
       "D3WinRate%": 100.0
+    },
+    {
+      "coin": "ALT",
+      "N": 2,
+      "AvgD1%": 1.37,
+      "AvgD3%": -3.43,
+      "AvgD5%": -0.66,
+      "AvgMFE5%": 4.58,
+      "AvgMAE5%": -7.39,
+      "D3WinRate%": 0.0
     },
     {
       "coin": "AXS",
@@ -191,6 +211,16 @@
       "D3WinRate%": 100.0
     },
     {
+      "coin": "ETHFI",
+      "N": 2,
+      "AvgD1%": -8.51,
+      "AvgD3%": -18.18,
+      "AvgD5%": -15.36,
+      "AvgMFE5%": 1.98,
+      "AvgMAE5%": -13.52,
+      "D3WinRate%": 0.0
+    },
+    {
       "coin": "FF",
       "N": 2,
       "AvgD1%": -2.8,
@@ -208,16 +238,6 @@
       "AvgD5%": -3.57,
       "AvgMFE5%": 5.13,
       "AvgMAE5%": -9.39,
-      "D3WinRate%": 50.0
-    },
-    {
-      "coin": "GMT",
-      "N": 2,
-      "AvgD1%": 0.08,
-      "AvgD3%": -9.58,
-      "AvgD5%": -8.3,
-      "AvgMFE5%": 2.23,
-      "AvgMAE5%": -14.6,
       "D3WinRate%": 50.0
     },
     {
@@ -351,16 +371,6 @@
       "D3WinRate%": 0.0
     },
     {
-      "coin": "ALT",
-      "N": 1,
-      "AvgD1%": 0.0,
-      "AvgD3%": -4.65,
-      "AvgD5%": -1.83,
-      "AvgMFE5%": 1.83,
-      "AvgMAE5%": -8.64,
-      "D3WinRate%": 0.0
-    },
-    {
       "coin": "API3",
       "N": 1,
       "AvgD1%": 3.62,
@@ -439,6 +449,16 @@
       "AvgMFE5%": 6.05,
       "AvgMAE5%": -7.71,
       "D3WinRate%": 100.0
+    },
+    {
+      "coin": "AWE",
+      "N": 1,
+      "AvgD1%": 1.79,
+      "AvgD3%": -2.68,
+      "AvgD5%": -25.04,
+      "AvgMFE5%": 3.58,
+      "AvgMAE5%": -28.32,
+      "D3WinRate%": 0.0
     },
     {
       "coin": "BORA",
@@ -543,11 +563,11 @@
     {
       "coin": "DEEP",
       "N": 1,
-      "AvgD1%": null,
+      "AvgD1%": 0.79,
       "AvgD3%": null,
       "AvgD5%": null,
-      "AvgMFE5%": null,
-      "AvgMAE5%": null,
+      "AvgMFE5%": 4.76,
+      "AvgMAE5%": -3.17,
       "D3WinRate%": null
     },
     {
@@ -589,16 +609,6 @@
       "AvgMFE5%": 12.88,
       "AvgMAE5%": -0.22,
       "D3WinRate%": 100.0
-    },
-    {
-      "coin": "ETHFI",
-      "N": 1,
-      "AvgD1%": -5.11,
-      "AvgD3%": null,
-      "AvgD5%": null,
-      "AvgMFE5%": 3.83,
-      "AvgMAE5%": -5.96,
-      "D3WinRate%": null
     },
     {
       "coin": "F",
@@ -707,7 +717,7 @@
       "AvgD3%": null,
       "AvgD5%": null,
       "AvgMFE5%": 2.47,
-      "AvgMAE5%": -8.97,
+      "AvgMAE5%": -17.01,
       "D3WinRate%": null
     },
     {
@@ -756,7 +766,7 @@
       "AvgD1%": -3.9,
       "AvgD3%": null,
       "AvgD5%": null,
-      "AvgMFE5%": 6.49,
+      "AvgMFE5%": 29.22,
       "AvgMAE5%": -4.55,
       "D3WinRate%": null
     },
