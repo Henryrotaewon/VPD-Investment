@@ -1,4 +1,4 @@
-coin,date,WPI5,VWPI5,LowerDominantDays5,UpperDominantDays5,LowerWickTotal5,UpperWickTotal5,VWLowerWeighted5,VWUpperWeighted5,WPI5Status,D1%,D3%,D5%,MFE5%,MAE5%
+﻿coin,date,WPI5,VWPI5,LowerDominantDays5,UpperDominantDays5,LowerWickTotal5,UpperWickTotal5,VWLowerWeighted5,VWUpperWeighted5,WPI5Status,D1%,D3%,D5%,MFE5%,MAE5%
 RLUSD,2026-11-21,-15.37,-12.07,2,3,1.4265,1.9448,18424695.75,23484706.16,NEUTRAL,-0.8,-0.95,-1.24,1.09,-1.53
 RLUSD,2026-11-22,-2.82,7.06,3,2,1.8709,1.9795,31135160.51,27029479.74,NEUTRAL,0.37,-0.15,-0.44,1.91,-0.88
 RLUSD,2026-11-23,1.48,9.81,3,2,1.7533,1.7022,30216300.0,24817454.33,NEUTRAL,-0.51,-0.8,-0.58,0.44,-1.24
