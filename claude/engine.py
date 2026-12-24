@@ -29,6 +29,7 @@ STRATEGY = ("1일과 3일 추세가 비트코인 방향과 함께 가는 거래�
 
 
 LIMITS = Path(__file__).with_name("limits.json")
+APPROVED = Path(__file__).with_name("approved_corrections.json")
 
 
 def max_leverage(sym, cfg):
@@ -128,7 +129,8 @@ def iso(ms):
 
 class Account:
     def __init__(self, state, cfg=CFG):
-        self.s, self.cfg, self.new_trades = state, cfg, []
+        self.s, self.cfg, self.new_trades, self.corrections = state, cfg, [], []
+        self.s.setdefault("start_wallet_krw", float(cfg["start_krw"]))
 
     @staticmethod
     def fresh(now, fx, cfg=CFG):
@@ -255,6 +257,8 @@ def step(state, mk, now, cfg=CFG):
     if s["status"] != "running":
         return a, notes
 
+    notes += correct(a, now())
+
     # 1) 보유 포지션을 지난 실행 시점부터 1분 단위로 점검
     while s["position"]:
         since = s["position"]["checked_ms"] // 60_000 * 60_000
@@ -320,6 +324,39 @@ def finish(a, now):
     return True
 
 
+def correct(a, now):
+    """승인된 정정을 한 번만 적용한다. 지난 줄은 두고, 장부에 정정 줄을 덧붙인다.
+
+    손익, 수수료, 이자는 수량에 비례하므로 그 거래가 아직 유일한 거래이고 포지션이 열려 있을 때만 배수로 정확히 고칠 수 있다.
+    """
+    s, notes, done = a.s, [], a.s.setdefault("corrections_applied", [])
+    for c in json.loads(APPROVED.read_text(encoding="utf-8")) if APPROVED.exists() else []:
+        if c["id"] in done:
+            continue
+        p = s["position"]
+        if not p or p["symbol"] != c["symbol"] or s["trades"] != c["trade_n"]:
+            notes.append(f"승인된 정정 {c['id']}을 자동으로 적용하지 못함")
+            continue
+        f, fee0 = c["factor"], s["start_wallet_krw"] - (s["wallet_krw"] + p["interest_krw"])
+        before = dict(qty=p["qty"], fee_krw=round(fee0, 2), interest_krw=round(p["interest_krw"], 2),
+                      wallet_krw=round(s["wallet_krw"], 2), equity_krw=round(a.equity()))
+        fee_back, int_back = (1 - f) * fee0, (1 - f) * p["interest_krw"]
+        s["wallet_krw"] += fee_back + int_back
+        s["interest_total_krw"] = s.get("interest_total_krw", 0.0) - int_back
+        p["interest_krw"] -= int_back; p["qty"] *= f; p["lev"] = c["leverage"]
+        done.append(c["id"]); s["trades"] += 1
+        after = dict(qty=p["qty"], fee_krw=round(fee0 * f, 2), interest_krw=round(p["interest_krw"], 2),
+                     wallet_krw=round(s["wallet_krw"], 2), equity_krw=round(a.equity()))
+        a.new_trades.append(dict(n=s["trades"], time_kst=iso(now), action="correction", corrects_n=c["trade_n"], factor=f,
+                                 leverage_limit=c["leverage"], exchange="binance", symbol=p["symbol"], side="long" if p["qty"] > 0 else "short",
+                                 qty=abs(p["qty"]), price_usdt=p["entry"], before=before, after=after, reason=c["reason"]))
+        a.corrections.append(dict(time_kst=iso(now), file="trades.jsonl", trade_n=c["trade_n"], status="applied", id=c["id"],
+                                  approved_at=c["approved_at"], before=before, after=after, mark_usdt=p["mark"], usdtkrw=s["usdtkrw"],
+                                  past_equity_lines=f"이 시각 전의 equity.csv 줄은 5배 기준. 3배 기준 값 = 5,000,000 + (적힌 값 - 5,000,000) x {f}",
+                                  reason=c["reason"]))
+    return notes
+
+
 # ---------------------------------------------------------------- 저장
 def put(path, obj):
     tmp = path.with_name(path.name + ".tmp")
@@ -339,8 +376,9 @@ def briefing(s, now, notes, cfg=CFG):
                     unrealized_krw=round(p["qty"] * (p["mark"] - p["entry"]) * fx),
                     entry_usdt=p["entry"], mark_usdt=p["mark"], stop_usdt=p["best"] * (1 - sgn * p["stop"]),
                     opened_at=iso(p["opened_ms"]), leverage_limit_used=held(p)[0],
-                    leverage_limit_verified=max_leverage(p["symbol"], cfg) >= held(p)[0])]
-        if not pos[0]["leverage_limit_verified"]:
+                    leverage_basis="limits.json에 적은 확인된 한도" if max_leverage(p["symbol"], cfg) > cfg["unverified_cap"]
+                    else "종목별 한도를 확인하지 못해 격리 마진의 가장 낮은 단계인 3배로 제한")]
+        if held(p)[0] > max_leverage(p["symbol"], cfg):
             notes = notes + [f"{pos[0]['name']}를 {held(p)[0]:g}배까지 거래할 수 있는지 확인하지 못함"]
     return dict(agent="claude", mode="paper", updated_at=iso(now), prices_as_of=iso(p.get("mark_ms", s["last_ok_ms"]) if p else s["last_ok_ms"]),
                 started_at=iso(s["started_ms"]), ends_at=iso(s["end_ms"]), status=s["status"],
@@ -348,7 +386,8 @@ def briefing(s, now, notes, cfg=CFG):
                 cumulative_return_pct=round((eq / cfg["start_krw"] - 1) * 100, 2),
                 equity_if_closed_now_krw=round(a.net(p["mark"])) if p else round(eq),
                 cash_krw=round(max(0.0, eq - used)), positions=pos, strategy_summary=STRATEGY,
-                trades_since_start=s["trades"], usdtkrw=round(fx, 2), fx_sources=s.get("fx_sources"),
+                trades_since_start=s["trades"] - len(s.get("corrections_applied", [])),
+                corrections_applied=s.get("corrections_applied", []), usdtkrw=round(fx, 2), fx_sources=s.get("fx_sources"),
                 last_scan=s.get("last_scan"), data_gap="; ".join(notes) or None,
                 note="weight_pct는 빌린 돈까지 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. "
                      "cash_krw는 증거금을 뺀 여유 금액. 가격은 바이낸스 현물, 이자와 청산은 가정값.")
@@ -375,6 +414,9 @@ def main(out, mk=None, now=None):
     if a.new_trades:
         with open(out / "trades.jsonl", "a", encoding="utf-8") as h:
             h.writelines(json.dumps(t, ensure_ascii=False) + "\n" for t in a.new_trades)
+    if a.corrections:
+        with open(out / "corrections.jsonl", "a", encoding="utf-8") as h:
+            h.writelines(json.dumps(t, ensure_ascii=False) + "\n" for t in a.corrections)
     b = briefing(s, now(), notes)
     p = s["position"]
     with open(out / "runs.jsonl", "a", encoding="utf-8") as h:      # 검산에 쓰는 실행별 원자료

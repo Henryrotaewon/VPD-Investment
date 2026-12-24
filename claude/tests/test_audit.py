@@ -2,6 +2,7 @@ import contextlib, io, json, math, sys, tempfile, unittest
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import audit as A, engine as E
+E.APPROVED = Path("/nonexistent")
 from test_engine import Fake, T0, M, trend, wiggle
 
 
@@ -40,6 +41,34 @@ class T(unittest.TestCase):
     def test_choppy_week_with_many_trades_reconciles(self):
         px = lambda t: 100 * math.exp(.07 * math.sin((t - T0) / 8.64e7 * 3) + wiggle(t))
         b, a = self.play(px, 1100); self.assertEqual(b["status"], "week_finished"); self.assertGreater(b["trades_since_start"], 6)
+
+    def test_approved_correction_equals_a_3x_position_from_the_start(self):
+        px = lambda t: 100 * math.exp(.02 * (t - T0) / 8.64e7 + wiggle(t)); old = E.APPROVED, E.max_leverage
+        c = [dict(id="x", trade_n=1, symbol="BTCUSDT", factor=.6, leverage=3.0, approved_at="", reason="r")]
+        try:
+            E.APPROVED = self.d / "none.json"; b3 = self.play(px, 30)[0]            # 처음부터 3배
+            for f in self.d.iterdir(): f.unlink()
+            E.max_leverage = lambda s, c: 5.0; clock0 = self.play(px, 12, check=False)[0]
+            self.assertGreater(clock0["positions"][0]["weight_pct"], 450)
+            past = {n: (self.d / n).read_bytes() for n in ("trades.jsonl", "equity.csv", "runs.jsonl")}
+            E.max_leverage = old[1]; f = self.d.parent / (self.d.name + "-ok.json"); f.write_text(json.dumps(c)); E.APPROVED = f
+            self.addCleanup(f.unlink); clock = [self.clock]; mk = Fake(px, clock)
+            for i in range(18):
+                with contextlib.redirect_stdout(io.StringIO()): E.main(self.d, mk, lambda: clock[0])
+                b, a = A.audit(self.d, clock[0], self.fetch(px), lambda u: [{"trade_price": px(clock[0]) * 1400}], past.get)
+                self.assertEqual(a["issues"], []); clock[0] += 10 * M + 7_000
+        finally:
+            E.APPROVED, E.max_leverage = old
+        self.assertAlmostEqual(b["equity_krw"], b3["equity_krw"], delta=1)
+        self.assertEqual([t["action"] for t in A.rows(self.d / "trades.jsonl")], ["open", "correction"])
+        self.assertEqual(b["trades_since_start"], 1); self.assertIsNone(b["data_gap"])
+        self.assertEqual([r["status"] for r in A.rows(self.d / "corrections.jsonl")], ["applied"])
+
+    def test_correction_that_no_longer_fits_is_reported_not_guessed(self):
+        a = E.Account(E.Account.fresh(T0, 1400.0)); f = self.d / "c.json"; old, E.APPROVED = E.APPROVED, f
+        f.write_text(json.dumps([dict(id="x", trade_n=1, symbol="PUMPUSDT", factor=.6, leverage=3, approved_at="", reason="")]))
+        try: self.assertIn("적용하지 못함", E.correct(a, T0)[0]); self.assertEqual(a.new_trades, [])
+        finally: E.APPROVED = old
 
     def test_tampered_equity_and_past_line_are_reported(self):
         px = trend(.12); self.play(px, 20); f = self.d / "briefing.json"; b = json.loads(f.read_text())

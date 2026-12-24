@@ -2,6 +2,7 @@ import json, math, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import engine as E
+E.APPROVED = Path("/nonexistent")
 
 T0 = 1_800_000_000_000 // 3_600_000 * 3_600_000 + 5 * 60_000
 M = 60_000

@@ -34,12 +34,26 @@ def rows(path):
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
 
+def restate(raw):
+    """정정 줄이 가리키는 원래 거래의 수량을 고쳐, 처음부터 그 수량이었던 것처럼 만든 거래 목록."""
+    out, bad = [], []
+    for i, t in enumerate(raw, 1):
+        if t["n"] != i:
+            bad.append(f"거래 번호가 이어지지 않음 {i}")
+        if t["action"] != "correction":
+            out.append(dict(t)); continue
+        o = next((x for x in out if x["n"] == t["corrects_n"]), None)
+        if not o or o is not out[-1] or o["action"] != "open" or abs(o["qty"] * t["factor"] / t["qty"] - 1) > 1e-9:
+            bad.append(f"{i}번 정정이 원래 거래와 맞지 않음"); continue
+        o["qty"] *= t["factor"]; o["leverage_limit"] = t["leverage_limit"]
+    return out, bad
+
+
 def rebuild(trades):
     """거래 줄의 수량, 가격, 환율만으로 이자를 뺀 지갑과 남은 포지션을 다시 계산."""
     w, q, e, opened, stop, bad = float(START), 0.0, 0.0, None, None, []
-    for i, t in enumerate(trades, 1):
-        if t["n"] != i:
-            bad.append(f"거래 번호가 이어지지 않음 {i}")
+    for t in trades:
+        i = t["n"]
         s, x, p, fx = (1 if t["side"] == "long" else -1), t["qty"], t["price_usdt"], t["usdtkrw"]
         w -= x * p * fx * (FEE + t.get("extra_fee_rate", 0.0))
         if t["action"] == "close":
@@ -81,8 +95,8 @@ def missed_exit(bars, q, entry, best, stop, opened, wallet, fx, liq_from, maint)
 
 def audit(d, now, fetch=candles, ticker=get, previous=lambda name: None):
     b = json.loads((d / "briefing.json").read_text(encoding="utf-8"))
-    trades, runs = rows(d / "trades.jsonl"), rows(d / "runs.jsonl")
-    issues, info = [], {}
+    runs = rows(d / "runs.jsonl")
+    trades, issues = restate(rows(d / "trades.jsonl")); info = {}
     # 1) 지난 줄이 바뀌지 않았는지
     for name in ("trades.jsonl", "equity.csv", "runs.jsonl", "corrections.jsonl"):
         old = previous(name)
