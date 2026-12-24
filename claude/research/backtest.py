@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import numpy as np
 
-BASE = "https://data.binance.vision/data/futures/um/"
+BASE = "https://data.binance.vision/data/"
 STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 XUSD BFUSD EUR GBP TRY PAXG XAUT XAU XAG BTCDOM DEFI ALL".split())
 FEE, SLIP, INT5 = .0010, .0008, .0003 / 96
 D0, SPLIT, D1 = "2026-07-25", "2026-10-25", "2026-12-23"
@@ -32,13 +32,13 @@ def get(path):
     return None
 
 
-def files(sym, iv):
+def files(sym, iv, mk="futures/um"):
     out, m = [], day(D0).replace(day=1)
     while m < day("2026-12-01"):
-        out.append(f"monthly/klines/{sym}/{iv}/{sym}-{iv}-{m:%Y-%m}.zip"); m = (m + timedelta(days=32)).replace(day=1)
+        out.append(f"{mk}/monthly/klines/{sym}/{iv}/{sym}-{iv}-{m:%Y-%m}.zip"); m = (m + timedelta(days=32)).replace(day=1)
     d = day("2026-12-01")
     while d <= day(D1):
-        out.append(f"daily/klines/{sym}/{iv}/{sym}-{iv}-{d:%Y-%m-%d}.zip"); d += timedelta(days=1)
+        out.append(f"{mk}/daily/klines/{sym}/{iv}/{sym}-{iv}-{d:%Y-%m-%d}.zip"); d += timedelta(days=1)
     return out
 
 
@@ -46,12 +46,14 @@ def load():
     rules = json.loads((Path(__file__).parents[1] / "futures_rules.json").read_text())["symbols"]
     syms = [s for s in rules if s[:-4] not in STABLE]
     pool = ThreadPoolExecutor(48); t = time.time()
-    jobs = [(s, f) for s in syms for f in files(s, "1d")]
+    jobs = [(s, f) for s in syms for f in files(s, "1d", "spot")]
     vol = {}
     for (s, _), r in zip(jobs, pool.map(lambda j: get(j[1]), jobs)):
-        for x in r or []: vol.setdefault(int(x[0]), {})[s] = float(x[7])
-    cand = {"BTCUSDT"}
-    for d in vol.values(): cand |= set(sorted(d, key=d.get, reverse=True)[:28])
+        for x in r or []:                  # 현물 자료의 시각은 2025년부터 마이크로초
+            a = int(x[0]); vol.setdefault(a // 1000 if a > 10 ** 14 else a, {})[s] = float(x[7])
+    cand = {"BTCUSDT"}; rank = {}
+    for d, x in vol.items():
+        rank[d] = [s for s in sorted(x, key=x.get, reverse=True)[:20] if x[s] >= 2e7]; cand |= set(rank[d])
     cand = sorted(cand); print("후보", len(cand), "종목,", len(vol), "일", round(time.time() - t), "초", flush=True)
     A = np.full((5, N, len(cand)), np.nan, np.float64)
     jobs = [(i, f) for i, s in enumerate(cand) for f in files(s, "5m")]
@@ -60,15 +62,20 @@ def load():
             k = (int(x[0]) - MS0) // 300_000
             if 0 <= k < N: A[:, k, i] = float(x[1]), float(x[2]), float(x[3]), float(x[4]), float(x[7])
     print("5분봉 준비", round(time.time() - t), "초, 빈 값", round(float(np.isnan(A[3]).mean()), 3), flush=True)
-    return cand, A
+    ok = np.zeros((N // 12, len(cand)), bool)     # 전날(UTC) 현물 거래대금 상위 20개이고 2천만 달러 이상, 실제 엔진의 대상과 같은 기준
+    for d, x in rank.items():
+        h = (d - MS0) // 3_600_000 + 24
+        if 0 <= h < len(ok): ok[h:h + 24, [cand.index(s) for s in x]] = True
+    print("하루 평균 대상", round(ok[48:].sum(1).mean(), 1), flush=True)
+    return cand, A, ok
 
 
-def features(A):
+def features(A, inuni=None):
     C = A[3][11::12]; H = len(C); lr = np.diff(np.log(C), axis=0, prepend=np.nan)
     cs = lambda n: np.array([np.nanstd(lr[max(0, h - n + 1):h + 1], axis=0) if h >= n else np.full(C.shape[1], np.nan) for h in range(H)])
     ret = lambda n: np.log(C) - np.vstack([np.full((n, C.shape[1]), np.nan), np.log(C[:-n])])
     v = cs(48); qv = A[4].reshape(H, 12, -1).sum(1); q24 = np.array([np.nansum(qv[max(0, h - 23):h + 1], 0) for h in range(H)])
-    rank = (-np.nan_to_num(q24)).argsort(1).argsort(1); ok = (rank < 20) & (q24 > 2e7) & np.isfinite(v) & (v > .0005)
+    rank = (-np.nan_to_num(q24)).argsort(1).argsort(1); ok = ((rank < 20) & (q24 > 2e7) if inuni is None else inuni) & np.isfinite(v) & (v > .0005)
     return dict(v=v, ok=ok, r1=ret(1), r6=ret(6), r24=ret(24), r72=ret(72), q24=q24, qv=qv)
 
 
@@ -88,7 +95,7 @@ def picks(F, btc, kind, minz=.8, volmin=0.0):
     elif kind == "random":
         g = np.random.default_rng(7); s = g.choice([-1., 1.], v.shape) * (1 + g.random(v.shape))
     elif kind == "surge": s = np.sign(F["r6"]) * (np.abs(z6) > 1.5) * same * (np.sign(z6) == np.sign(z24)) * np.abs(z6)
-    s = np.where(F["ok"] & np.isfinite(s), s, 0); dv = v * 24 ** .5
+    s = np.where(F["ok"] & np.isfinite(s), s, 0); dv = np.nan_to_num(v * 24 ** .5)
     s = np.where(np.abs(s) >= minz, s, 0)
     if volmin: s = np.where(dv >= volmin, s, 0)
     score = np.abs(s) * (dv if kind == "trend_vol" else 1)
@@ -136,7 +143,7 @@ def contest(A, P, h0, lev, k, pyr=.75, lo=.02, hi=.12, goal=2.0, days=7, tp=None
 
 
 def main():
-    cand, A = load(); F = features(A); btc = cand.index("BTCUSDT"); H = N // 12; sp = (day(SPLIT) - day(D0)).days * 24
+    cand, A, uni = load(); F = features(A, uni); btc = cand.index("BTCUSDT"); H = N // 12; sp = (day(SPLIT) - day(D0)).days * 24
     cells = {n: list(range(a, b, 12)) for n, a, b in (("앞", 96, sp - 168), ("뒤", sp, H - 168))}
     print("대결 수", {k: len(v) for k, v in cells.items()}); G = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
     def row(name, P, **kw):
@@ -149,16 +156,18 @@ def main():
     PP = {k: picks(F, btc, k) for k in kinds}
     print("== 신호 비교 (5배, 하루 변동폭 손절)")
     for k in kinds: row(k, PP[k], lev=5, k=1.0)
-    print("== 현재 신호의 배율과 손절 폭")
-    for lev in (3, 5, 8, 10):
-        for k in (.5, 1.0, 1.5): row(f"trend {lev}배 손절 {k}", PP["trend"], lev=lev, k=k, hi=.12 if k <= 1 else .18)
-    print("== 재투자 없음, 문턱값")
-    row("trend 5배 재투자 없음", PP["trend"], lev=5, k=1.0, pyr=None)
-    row("trend 5배 재투자 0.9", PP["trend"], lev=5, k=1.0, pyr=.9)
-    for z in (1.2, 1.6): row(f"trend 5배 문턱 {z}", picks(F, btc, "trend", z), lev=5, k=1.0)
-    for v in (.05, .08): row(f"trend 5배 변동성 {v} 이상", picks(F, btc, "trend", volmin=v), lev=5, k=1.0)
+    print("== 현재 신호: 배율 x 손절 폭 x 문턱")
+    Z = {z: picks(F, btc, "trend", z) for z in (.8, 1.2, 1.6, 2.0)}
+    for lev in (3, 5, 10):
+        for k in (1.0, 1.5, 2.0):
+            for z in Z: row(f"{lev}배 손절 {k} 문턱 {z}", Z[z], lev=lev, k=k, hi=.12 if k <= 1 else .18 if k < 2 else .24)
     print("== 지금 위치에서 남은 목표 1.70배, 6일")
-    for k in kinds: row(k + " 1.70배", PP[k], lev=5, k=1.0, goal=1.7, days=6)
+    for lev in (3, 5):
+        for k in (1.0, 1.5):
+            for z in Z: row(f"1.70배 목표 {lev}배 손절 {k} 문턱 {z}", Z[z], lev=lev, k=k, hi=.12 if k <= 1 else .18, goal=1.7, days=6)
+    N1 = {z: picks(F, btc, "trend_nobtc", z) for z in (1.2, 1.6)}
+    for z in N1: row(f"비트코인 조건 없음 5배 문턱 {z}", N1[z], lev=5, k=1.0)
+    for v in (.04, .06): row(f"5배 변동성 {v} 이상 문턱 1.2", picks(F, btc, "trend", 1.2, v), lev=5, k=1.0)
 
 
 if __name__ == "__main__":
