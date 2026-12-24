@@ -129,26 +129,28 @@ class Account:
         f = px * (1 - math.copysign(self.cfg["slip"], p["qty"]))
         return self.equity(f) - abs(p["qty"]) * f * self.s["usdtkrw"] * self.cfg["fee"]
 
-    def _log(self, ms, action, sym, qty, price, fee, reason, pnl=None):
+    def _log(self, ms, action, sym, qty, price, fee, reason, pnl=None, **more):
         self.s["trades"] += 1
         self.new_trades.append(dict(n=self.s["trades"], time_kst=iso(ms), action=action, exchange="binance", symbol=sym,
                                     side="long" if qty > 0 else "short", qty=abs(qty), price_usdt=price,
                                     usdtkrw=self.s["usdtkrw"], notional_krw=round(abs(qty) * price * self.s["usdtkrw"]),
                                     fee_krw=round(fee), realized_krw=None if pnl is None else round(pnl),
-                                    wallet_krw=round(self.s["wallet_krw"]), reason=reason))
+                                    wallet_krw=round(self.s["wallet_krw"]), reason=reason, **more))
 
-    def buy_or_short(self, ms, sym, dqty, price, stop, reason):
+    def buy_or_short(self, ms, sym, dqty, price, stop, reason, mark=None):
         fx, p = self.s["usdtkrw"], self.s["position"]
         fee = abs(dqty) * price * fx * self.cfg["fee"]
         self.s["wallet_krw"] -= fee
         if p:
             q = p["qty"] + dqty
             p["entry"] = (p["entry"] * p["qty"] + price * dqty) / q
-            p["qty"], p["checked_ms"] = q, ms     # 늘린 물량에 늘리기 전 가격을 적용하지 않는다
+            p["qty"] = q     # checked_ms는 그대로 둔다: 이 분의 봉 전체를 늘어난 물량으로 불리하게 점검
         else:
-            self.s["position"] = dict(symbol=sym, qty=dqty, entry=price, mark=price, best=price, stop=stop,
-                                      opened_ms=ms, checked_ms=ms, interest_krw=0.0)
-        self._log(ms, "add" if p else "open", sym, dqty, price, fee, reason)
+            self.s["position"] = dict(symbol=sym, qty=dqty, entry=price, mark=mark or price, best=price, stop=stop,
+                                      opened_ms=ms, checked_ms=ms, mark_ms=ms, interest_krw=0.0)
+        if mark:             # 내 체결가가 아니라 지금 되팔 수 있는 반대편 호가로 평가한다
+            self.s["position"]["mark"], self.s["position"]["mark_ms"] = mark, ms
+        self._log(ms, "add" if p else "open", sym, dqty, price, fee, reason, stop_frac=self.s["position"]["stop"])
 
     def close(self, ms, raw, reason, extra_fee=0.0):
         p, fx = self.s["position"], self.s["usdtkrw"]
@@ -158,7 +160,8 @@ class Account:
         pnl = p["qty"] * (f - p["entry"]) * fx
         self.s["wallet_krw"] = max(0.0, self.s["wallet_krw"] + pnl - fee)   # 빚은 남지 않는다고 가정
         self.s["position"] = None
-        self._log(ms, "close", p["symbol"], p["qty"], f, fee, reason, pnl)
+        self._log(ms, "close", p["symbol"], p["qty"], f, fee, reason, pnl,
+                  extra_fee_rate=extra_fee, interest_krw=round(p["interest_krw"], 2), raw_price_usdt=raw)
 
     # 지난 실행 뒤의 1분봉을 순서대로 되짚는다. 손절과 청산은 미리 걸어 둔 주문으로 본다.
     def replay(self, bars):
@@ -167,8 +170,10 @@ class Account:
             p = self.s["position"]
             if not p:
                 return
-            if b["t"] < p["checked_ms"]:      # 진입한 분의 봉은 진입 전 가격이 섞여 있어 건너뛴다
+            if b["end"] < p["checked_ms"]:
                 continue
+            if b["t"] < p["checked_ms"]:      # 진입한 분은 진입 전 고가와 저가가 섞여 있어 종가로만 점검한다
+                b = dict(b, o=b["c"], h=b["c"], l=b["c"])
             if b["t"] >= self.s["end_ms"]:
                 return self.close(b["t"], b["o"], "일주일 종료")
             if pending:
@@ -177,20 +182,23 @@ class Account:
             worst, top = (b["l"], b["h"]) if sgn > 0 else (b["h"], b["l"])
             cost = abs(p["qty"]) * b["o"] * self.s["usdtkrw"] * cfg["interest_per_min"]
             self.s["wallet_krw"] -= cost; p["interest_krw"] += cost
+            self.s["interest_total_krw"] = self.s.get("interest_total_krw", 0.0) + cost
             stop = p["best"] * (1 - sgn * p["stop"])
             # 청산가: 평가금액 = 유지비율 x 포지션 금액이 되는 가격
             q, w = p["qty"], self.s["wallet_krw"] / self.s["usdtkrw"]
             liq = (q * p["entry"] - w) / (q - cfg["maintenance"] * abs(q))
             hit_stop, hit_liq = sgn * (worst - stop) <= 0, sgn * (worst - liq) <= 0
+            # 체결가는 기준선, 그 분의 시가, 종가 중 가장 불리한 값. 있었던 가격보다 좋게 체결하지 않는다
+            bad = min if sgn > 0 else max
             if hit_stop and sgn * (stop - liq) > 0:
-                gap = sgn * (b["o"] - stop) < 0
-                return self.close(b["t"], b["o"] if gap else stop, "추적 손절")
+                return self.close(b["t"], bad(stop, b["o"], b["c"]), "추적 손절")
             if hit_liq:
-                gap = sgn * (b["o"] - liq) < 0
-                return self.close(b["t"], b["o"] if gap else liq, "강제청산", cfg["liq_fee"])
+                return self.close(b["t"], bad(liq, b["o"], b["c"]), "강제청산", cfg["liq_fee"])
             if sgn * (top - p["best"]) > 0:
                 p["best"] = top
-            p["mark"], p["checked_ms"] = b["c"], b["t"] + 60_000
+                if sgn * (b["c"] - top * (1 - sgn * p["stop"])) <= 0:   # 새 고점 뒤 같은 분에 되밀려 끝난 경우
+                    return self.close(b["t"], b["c"], "추적 손절")
+            p["mark"], p["checked_ms"], p["mark_ms"] = b["c"], b["t"] + 60_000, b["t"] + 60_000
             pending = self.net(b["c"]) >= cfg["start_krw"] * cfg["target_mult"]
 
 
@@ -203,7 +211,8 @@ def order(acct, mk, sym, direction, target_notional_krw, stop, now, reason):
     if qty * levels[0][0] < cfg["min_order_usdt"]:
         return False
     price = walk(levels, qty) * (1 + direction * cfg["slip"])
-    acct.buy_or_short(now(), sym, direction * qty, price, stop, reason)
+    acct.buy_or_short(now(), sym, direction * qty, price, stop, reason,
+                      mark=book["bids" if direction > 0 else "asks"][0][0])
     return True
 
 
@@ -222,12 +231,15 @@ def step(state, mk, now, cfg=CFG):
 
     # 1) 보유 포지션을 지난 실행 시점부터 1분 단위로 점검
     while s["position"]:
-        since = s["position"]["checked_ms"]
+        since = s["position"]["checked_ms"] // 60_000 * 60_000
         bars = [b for b in mk.klines(s["position"]["symbol"], "1m", start_ms=since, limit=1000) if b["end"] < now()]
         if not bars:
             if now() - since > 10 * 60_000:
                 raise DataGap(f"{s['position']['symbol']} 1분봉이 10분 넘게 비어 있음")
             break
+        miss = sum((y["t"] - x["t"]) // 60_000 - 1 for x, y in zip(bars, bars[1:])) + (bars[0]["t"] - since) // 60_000
+        if miss:
+            notes.append(f"{s['position']['symbol']} 1분봉 {miss}개가 거래소 자료에 없음")
         a.replay(bars)
         if len(bars) < 900:
             break
@@ -301,7 +313,7 @@ def briefing(s, now, notes, cfg=CFG):
                     unrealized_krw=round(p["qty"] * (p["mark"] - p["entry"]) * fx),
                     entry_usdt=p["entry"], mark_usdt=p["mark"], stop_usdt=p["best"] * (1 - sgn * p["stop"]),
                     opened_at=iso(p["opened_ms"]))]
-    return dict(agent="claude", mode="paper", updated_at=iso(now), prices_as_of=iso(s["last_ok_ms"]),
+    return dict(agent="claude", mode="paper", updated_at=iso(now), prices_as_of=iso(p.get("mark_ms", s["last_ok_ms"]) if p else s["last_ok_ms"]),
                 started_at=iso(s["started_ms"]), ends_at=iso(s["end_ms"]), status=s["status"],
                 start_krw=cfg["start_krw"], equity_krw=round(eq),
                 cumulative_return_pct=round((eq / cfg["start_krw"] - 1) * 100, 2),
@@ -335,6 +347,14 @@ def main(out, mk=None, now=None):
         with open(out / "trades.jsonl", "a", encoding="utf-8") as h:
             h.writelines(json.dumps(t, ensure_ascii=False) + "\n" for t in a.new_trades)
     b = briefing(s, now(), notes)
+    p = s["position"]
+    with open(out / "runs.jsonl", "a", encoding="utf-8") as h:      # 검산에 쓰는 실행별 원자료
+        h.write(json.dumps(dict(time_kst=b["updated_at"], usdtkrw=s["usdtkrw"], fx_sources=s["fx_sources"],
+                                symbol=p and p["symbol"], qty=p and p["qty"], entry_usdt=p and p["entry"],
+                                mark_usdt=p and p["mark"], mark_ms=p and p["mark_ms"], best_usdt=p and p["best"],
+                                stop_frac=p and p["stop"], interest_total_krw=s.get("interest_total_krw", 0.0),
+                                wallet_krw=s["wallet_krw"], equity_krw=a.equity(), last_scan=s.get("last_scan")),
+                           ensure_ascii=False) + "\n")
     e = out / "equity.csv"; new = not e.exists()
     with open(e, "a", newline="", encoding="utf-8") as h:
         w = csv.writer(h)

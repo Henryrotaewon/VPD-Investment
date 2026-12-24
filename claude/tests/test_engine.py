@@ -77,6 +77,25 @@ class T(unittest.TestCase):
         a.replay([self.bar(1, 90, 91, 89, 90)])                          # 손절선 104.5 아래에서 시작 -> 시가 체결
         self.assertAlmostEqual(a.new_trades[-1]["price_usdt"], 90 * .9995)
 
+    def test_stop_never_fills_better_than_open_or_close(self):
+        a = self.acct(); a.replay([self.bar(0, 100, 100, 88, 92)])        # 손절선 95, 그 분 종가 92 -> 92로 체결
+        self.assertAlmostEqual(a.new_trades[-1]["price_usdt"], 92 * .9995)
+        a = self.acct(-1); a.replay([self.bar(0, 100, 112, 100, 107)])
+        self.assertAlmostEqual(a.new_trades[-1]["price_usdt"], 107 * 1.0005)
+
+    def test_spike_then_reversal_inside_one_minute_exits_at_close(self):
+        a = self.acct(); a.replay([self.bar(0, 100, 120, 99, 101)])
+        self.assertAlmostEqual(a.new_trades[-1]["price_usdt"], 101 * .9995)
+
+    def test_entry_minute_crash_is_not_skipped(self):
+        a = self.acct(); a.s["position"]["checked_ms"] = T0 + 30_000
+        a.replay([self.bar(0, 100, 130, 80, 94)])
+        self.assertAlmostEqual(a.new_trades[-1]["price_usdt"], 94 * .9995)
+
+    def test_entry_is_valued_at_the_bid_not_at_our_fill(self):
+        s, tr, mk = self.go(trend(.12), 1)
+        self.assertAlmostEqual(s["position"]["mark"], mk.price(T0) * .9999)
+
     def test_long_and_short_liquidation(self):
         for sgn, bar in ((1, self.bar(0, 100, 100, 80, 80)), (-1, self.bar(0, 100, 125, 100, 125))):
             a = self.acct(sgn, .5); a.replay([bar])
