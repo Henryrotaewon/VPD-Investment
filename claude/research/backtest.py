@@ -1,0 +1,165 @@
+"""과거 선물 자료로 일주일 대결을 되풀이해 보는 시험.
+
+자료: data.binance.vision USDT 무기한 5분봉. 매일 00시, 12시(UTC)에 새 대결을 시작해 7일 안에 2배(또는 --goal 배)가 되는 비율을 센다.
+비용은 실제 엔진과 같음: 수수료 0.10%, 미끄러짐 0.05%와 호가 차이 0.03% (한쪽), 이자 8시간 0.03%, 교차 증거금 청산이면 전액 손실.
+신호는 닫힌 1시간봉으로만 만들고 다음 5분봉 시가에 체결한다. 앞 기간(고르는 데 사용)과 뒤 기간(확인용)을 나눠 보여 준다.
+한계: 2026-11-30 구간표에 있는 종목만 봐서 그 전에 상장폐지된 코인은 빠짐. 겹치는 7일 구간이라 독립된 표본은 훨씬 적음.
+"""
+import csv, io, json, sys, time, urllib.error, urllib.request, zipfile
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import numpy as np
+
+BASE = "https://data.binance.vision/data/futures/um/"
+STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 XUSD BFUSD EUR GBP TRY PAXG XAUT XAU XAG BTCDOM DEFI ALL".split())
+FEE, SLIP, INT5 = .0010, .0008, .0003 / 96
+D0, SPLIT, D1 = "2026-07-25", "2026-10-25", "2026-12-23"
+day = lambda s: datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
+MS0, N = int(day(D0).timestamp() * 1000), int((day(D1) - day(D0)).days + 1) * 288
+
+
+def get(path):
+    for k in range(4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(BASE + path, headers={"User-Agent": "paper-arena-research/1.0"}), timeout=30) as r:
+                z = zipfile.ZipFile(io.BytesIO(r.read())); return [x.split(",") for x in z.read(z.namelist()[0]).decode().splitlines() if x[:1].isdigit()]
+        except urllib.error.HTTPError as e:
+            if e.code == 404: return None
+            time.sleep(2 ** k)
+        except Exception:
+            time.sleep(2 ** k)
+    return None
+
+
+def files(sym, iv):
+    out, m = [], day(D0).replace(day=1)
+    while m < day("2026-12-01"):
+        out.append(f"monthly/klines/{sym}/{iv}/{sym}-{iv}-{m:%Y-%m}.zip"); m = (m + timedelta(days=32)).replace(day=1)
+    d = day("2026-12-01")
+    while d <= day(D1):
+        out.append(f"daily/klines/{sym}/{iv}/{sym}-{iv}-{d:%Y-%m-%d}.zip"); d += timedelta(days=1)
+    return out
+
+
+def load():
+    rules = json.loads((Path(__file__).parents[1] / "futures_rules.json").read_text())["symbols"]
+    syms = [s for s in rules if s[:-4] not in STABLE]
+    pool = ThreadPoolExecutor(48); t = time.time()
+    jobs = [(s, f) for s in syms for f in files(s, "1d")]
+    vol = {}
+    for (s, _), r in zip(jobs, pool.map(lambda j: get(j[1]), jobs)):
+        for x in r or []: vol.setdefault(int(x[0]), {})[s] = float(x[7])
+    cand = {"BTCUSDT"}
+    for d in vol.values(): cand |= set(sorted(d, key=d.get, reverse=True)[:28])
+    cand = sorted(cand); print("후보", len(cand), "종목,", len(vol), "일", round(time.time() - t), "초", flush=True)
+    A = np.full((5, N, len(cand)), np.nan, np.float64)
+    jobs = [(i, f) for i, s in enumerate(cand) for f in files(s, "5m")]
+    for (i, _), r in zip(jobs, pool.map(lambda j: get(j[1]), jobs)):
+        for x in r or []:
+            k = (int(x[0]) - MS0) // 300_000
+            if 0 <= k < N: A[:, k, i] = float(x[1]), float(x[2]), float(x[3]), float(x[4]), float(x[7])
+    print("5분봉 준비", round(time.time() - t), "초, 빈 값", round(float(np.isnan(A[3]).mean()), 3), flush=True)
+    return cand, A
+
+
+def features(A):
+    C = A[3][11::12]; H = len(C); lr = np.diff(np.log(C), axis=0, prepend=np.nan)
+    cs = lambda n: np.array([np.nanstd(lr[max(0, h - n + 1):h + 1], axis=0) if h >= n else np.full(C.shape[1], np.nan) for h in range(H)])
+    ret = lambda n: np.log(C) - np.vstack([np.full((n, C.shape[1]), np.nan), np.log(C[:-n])])
+    v = cs(48); qv = A[4].reshape(H, 12, -1).sum(1); q24 = np.array([np.nansum(qv[max(0, h - 23):h + 1], 0) for h in range(H)])
+    rank = (-np.nan_to_num(q24)).argsort(1).argsort(1); ok = (rank < 20) & (q24 > 2e7) & np.isfinite(v) & (v > .0005)
+    return dict(v=v, ok=ok, r1=ret(1), r6=ret(6), r24=ret(24), r72=ret(72), q24=q24, qv=qv)
+
+
+def picks(F, btc, kind, minz=.8, volmin=0.0):
+    """시간마다 (종목, 방향, 하루 변동성). 없으면 -1."""
+    v = F["v"]; z24, z72, z6 = F["r24"] / (v * 24 ** .5), F["r72"] / (v * 72 ** .5), F["r6"] / (v * 6 ** .5)
+    b = np.sign(F["r24"][:, btc])[:, None]
+    same = np.sign(z24) == np.sign(z72)
+    if kind == "trend": s = (.5 * z24 + .5 * z72) * same * (np.sign(z24) == b)
+    elif kind == "trend_nobtc": s = (.5 * z24 + .5 * z72) * same
+    elif kind == "trend_accel": s = (z6 + z24 + z72) / 3 * same * (np.sign(z6) == np.sign(z24)) * (np.sign(z24) == b)
+    elif kind == "trend_vol": s = (.5 * z24 + .5 * z72) * same * (np.sign(z24) == b)
+    elif kind == "reversal": s = -(.5 * z24 + .5 * z72) * same
+    elif kind == "rev6": s = -z6
+    elif kind == "short_only": s = np.minimum((.5 * z24 + .5 * z72) * same, 0)
+    elif kind == "long_only": s = np.maximum((.5 * z24 + .5 * z72) * same, 0)
+    elif kind == "random":
+        g = np.random.default_rng(7); s = g.choice([-1., 1.], v.shape) * (1 + g.random(v.shape))
+    elif kind == "surge": s = np.sign(F["r6"]) * (np.abs(z6) > 1.5) * same * (np.sign(z6) == np.sign(z24)) * np.abs(z6)
+    s = np.where(F["ok"] & np.isfinite(s), s, 0); dv = v * 24 ** .5
+    s = np.where(np.abs(s) >= minz, s, 0)
+    if volmin: s = np.where(dv >= volmin, s, 0)
+    score = np.abs(s) * (dv if kind == "trend_vol" else 1)
+    j = score.argmax(1); r = np.arange(len(s)); d = np.sign(s[r, j]); return np.where(d != 0, j, -1), d, dv[r, j]
+
+
+def contest(A, P, h0, lev, k, pyr=.75, lo=.02, hi=.12, goal=2.0, days=7, tp=None):
+    O, H, L, C, _ = A; J, Dn, DV = P; w, q, e, best, stop, i, ntr = 1.0, 0.0, 0.0, 0.0, 0.0, -1, 0
+    for h in range(h0, h0 + days * 24):
+        t = h * 12                                   # 시각 h: 봉 h-1까지 닫힘
+        if q == 0 and J[h - 1] >= 0:
+            i = J[h - 1]; p = O[t, i]
+            if np.isfinite(p):
+                s = Dn[h - 1]; e = best = p * (1 + s * SLIP); n = w / (1 / lev + FEE); q = s * n / e; w -= n * FEE; ntr += 1
+                stop = min(hi, max(lo, DV[h - 1] * k)) if k else None
+        elif q and pyr:
+            p = O[t, i]; s = np.sign(q); eq = w + q * (p - e); have = abs(q) * p
+            if have < pyr * eq * lev:
+                f = p * (1 + s * SLIP); n = (eq - have / lev) / (1 / lev + FEE); dq = s * n / f; e = (e * q + f * dq) / (q + dq); q += dq; w -= n * FEE
+        if q == 0: continue
+        s = 1 if q > 0 else -1
+        o, hh, ll, c = O[t:t + 12, i], H[t:t + 12, i], L[t:t + 12, i], C[t:t + 12, i]
+        for m in range(12):
+            if not np.isfinite(c[m]): continue
+            bad, top = (ll[m], hh[m]) if s > 0 else (hh[m], ll[m]); w -= abs(q) * o[m] * INT5
+            line = best * (1 - s * stop) if stop else None
+            liq = (q * e - w) / (q - .015 * abs(q)); near = line is not None and s * (line - liq) > 0
+            if s * (bad - liq) <= 0:
+                out = (min if s > 0 else max)(line, o[m], c[m]) if near else liq
+                if s * (out - liq) <= 0: return 0.0, ntr      # 손절 전에, 또는 손절 체결가가 이미 청산가 아래
+            x = None
+            if line and s * (bad - line) <= 0: x = min(line, o[m], c[m]) if s > 0 else max(line, o[m], c[m])
+            else:
+                best = max(best, top) if s > 0 else min(best, top)
+                if stop and s * (c[m] - best * (1 - s * stop)) <= 0: x = c[m]
+            if x is None:
+                f = c[m] * (1 - s * SLIP); net = w + q * (f - e) - abs(q) * f * FEE
+                if net >= goal: return net, ntr
+            else:
+                f = x * (1 - s * SLIP); w += q * (f - e) - abs(q) * f * FEE; q = 0.0
+                if w <= .005: return 0.0, ntr
+                break
+    if q: f = C[(h0 + days * 24) * 12 - 1, i] * (1 - np.sign(q) * SLIP); w += q * (f - e) - abs(q) * f * FEE
+    return max(w, 0.0), ntr
+
+
+def main():
+    cand, A = load(); F = features(A); btc = cand.index("BTCUSDT"); H = N // 12; sp = (day(SPLIT) - day(D0)).days * 24
+    cells = {n: list(range(a, b, 12)) for n, a, b in (("앞", 96, sp - 168), ("뒤", sp, H - 168))}
+    print("대결 수", {k: len(v) for k, v in cells.items()}); G = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
+    def row(name, P, **kw):
+        o = []
+        for c in cells.values():
+            r = np.array([contest(A, P, h, **kw) for h in c]); x = r[:, 0]; g = kw.get("goal", 2.0)
+            o.append("2배 %4.1f%% | 20%%미만 %4.1f%% | 중간 %.2f | 평균 %.2f | 거래 %4.1f" % ((x >= g).mean() * 100, (x < .2).mean() * 100, np.median(x), x.mean(), r[:, 1].mean()))
+        print(f"{name:34s} 앞: {o[0]}   뒤: {o[1]}", flush=True)
+    kinds = ["trend", "trend_nobtc", "trend_accel", "trend_vol", "surge", "reversal", "rev6", "short_only", "long_only", "random"]
+    PP = {k: picks(F, btc, k) for k in kinds}
+    print("== 신호 비교 (5배, 하루 변동폭 손절)")
+    for k in kinds: row(k, PP[k], lev=5, k=1.0)
+    print("== 현재 신호의 배율과 손절 폭")
+    for lev in (3, 5, 8, 10):
+        for k in (.5, 1.0, 1.5): row(f"trend {lev}배 손절 {k}", PP["trend"], lev=lev, k=k, hi=.12 if k <= 1 else .18)
+    print("== 재투자 없음, 문턱값")
+    row("trend 5배 재투자 없음", PP["trend"], lev=5, k=1.0, pyr=None)
+    row("trend 5배 재투자 0.9", PP["trend"], lev=5, k=1.0, pyr=.9)
+    for z in (1.2, 1.6): row(f"trend 5배 문턱 {z}", picks(F, btc, "trend", z), lev=5, k=1.0)
+    for v in (.05, .08): row(f"trend 5배 변동성 {v} 이상", picks(F, btc, "trend", volmin=v), lev=5, k=1.0)
+    print("== 지금 위치에서 남은 목표 1.70배, 6일")
+    for k in kinds: row(k + " 1.70배", PP[k], lev=5, k=1.0, goal=1.7, days=6)
+
+
+if __name__ == "__main__":
+    main()

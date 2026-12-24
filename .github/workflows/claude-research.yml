@@ -1,0 +1,13 @@
+name: Claude Arena Research
+on:
+  push:
+    branches: [claude-research]
+permissions:
+  contents: read
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q numpy && python3 claude/research/backtest.py
