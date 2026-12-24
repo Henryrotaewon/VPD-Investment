@@ -77,7 +77,7 @@ class T(unittest.TestCase):
                 for cap, want in ((2, 2), (5, 5), (20, 5)):
                     E.LIMITS.write_text(json.dumps({"BTCUSDT": {"max_leverage": cap}}))
                     self.assertEqual(E.max_leverage("BTCUSDT", E.CFG), want)
-                self.assertEqual(E.max_leverage("PUMPUSDT", E.CFG), 3)
+                self.assertEqual(E.max_leverage("SOLUSDT", E.CFG), 3)
             finally:
                 E.LIMITS = old
 
