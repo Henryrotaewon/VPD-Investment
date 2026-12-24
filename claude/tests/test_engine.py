@@ -125,6 +125,15 @@ class T(unittest.TestCase):
         a = self.acct(1, .5); a.replay([self.bar(0, 100, 100, 81, 81)])       # 5배 롱: 청산은 약 -19.6%
         self.assertIsNotNone(a.s["position"])
 
+    def test_raising_the_limit_does_not_enlarge_an_open_3x_position(self):
+        clock = [T0]; mk = Fake(lambda t: 100 * math.exp(.001 * (t - T0) / 8.64e7 + wiggle(t)), clock)
+        a = E.Account(E.Account.fresh(T0, 1400.0)); a.buy_or_short(T0, "BTCUSDT", 14.9e6 / 1400 / 100, 100.0, .5, "t", lev=3.0)
+        with tempfile.TemporaryDirectory() as d:
+            old, E.LIMITS = E.LIMITS, Path(d) / "l.json"; E.LIMITS.write_text('{"BTCUSDT": {"max_leverage": 20}}')
+            try:
+                clock[0] += 60 * M; self.assertEqual(E.step(a.s, mk, lambda: clock[0])[0].new_trades, [])
+            finally: E.LIMITS = old
+
     def test_opening_fits_margin_plus_fee(self):
         s, tr, _ = self.go(trend(.12), 1); t = tr[0]; n = t["qty"] * t["price_usdt"] * 1400
         self.assertLessEqual(n / 3 + n * .001, 5e6 + 1); self.assertGreater(n / 3 + n * .001, 5e6 * .999)

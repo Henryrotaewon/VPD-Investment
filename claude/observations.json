@@ -1,0 +1,14 @@
+[
+ {
+  "id": "2026-12-25-pump-app-screen",
+  "symbol": "PUMPUSDT",
+  "time_kst": "2026-12-25T08:17:31+09:00",
+  "source": "대회 주최자가 보낸 바이낸스 앱 선물 화면. 시각은 다음 펀딩(09:00)까지 남은 42분 29초에서 계산",
+  "futures_last_usdt": 0.003133,
+  "leverage_selected": 20,
+  "margin_mode": "cross",
+  "funding_rate": 0.00005,
+  "funding_interval_h": 4,
+  "note": "20배가 선택된 화면이라 적어도 20배까지 고를 수 있음을 보여 줌. 최대 배율 자체는 화면에 없음. 열려 있는 포지션과 배율 상한은 이 기록만으로 바꾸지 않음."
+ }
+]

@@ -183,6 +183,18 @@ def evidence(sym, now, get=fetch):
                 funding_estimate_check=cmp)
 
 
+def compare(o, fetch=A.candles):
+    """사람이 바이낸스 화면에서 본 선물 값과, 그 분에 장부가 쓴 현물 1분봉, 펀딩 가정을 비교."""
+    t = A.ms(o["time_kst"]) // M * M; k = fetch(o["symbol"], t, t + M).get(t)
+    if not k:
+        raise ValueError("그 분의 현물 1분봉이 없음")
+    f = o["futures_last_usdt"]
+    return dict(kind="observation", id=o["id"], symbol=o["symbol"], time_kst=o["time_kst"], source=o["source"], futures_last_usdt=f,
+                spot_candle=dict(open=k[0], high=k[1], low=k[2], close=k[3]), futures_vs_spot_close_pct=round((f / k[3] - 1) * 100, 3),
+                funding_8h_actual=o["funding_rate"] * 8 / o["funding_interval_h"], funding_8h_assumed=round(A.RATE_MIN * 480, 8),
+                leverage_selected=o["leverage_selected"], note=o["note"])
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--out", required=True); d = Path(ap.parse_args().out)
     now = int(datetime.now(timezone.utc).timestamp() * 1000)
@@ -191,6 +203,12 @@ if __name__ == "__main__":
         for sym in syms:
             if sym not in seen:
                 x = evidence(sym, now); print("선물 자료원 점검:", json.dumps(x, ensure_ascii=False))
+                with open(d / "futures_sources.jsonl", "a", encoding="utf-8") as h:
+                    h.write(json.dumps(x, ensure_ascii=False) + "\n")
+        ids = {x.get("id") for x in A.rows(d / "futures_sources.jsonl")}
+        for o in json.loads(Path(__file__).with_name("observations.json").read_text(encoding="utf-8")):
+            if o["id"] not in ids:
+                x = compare(o); print("화면 대조:", json.dumps(x, ensure_ascii=False))
                 with open(d / "futures_sources.jsonl", "a", encoding="utf-8") as h:
                     h.write(json.dumps(x, ensure_ascii=False) + "\n")
         r = check(d, now)

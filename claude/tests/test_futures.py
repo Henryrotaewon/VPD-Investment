@@ -40,6 +40,11 @@ class T(unittest.TestCase):
         self.assertAlmostEqual(F.funding_rate({t: [0, 0, 0, .003] for t in range(0, 8 * 3_600_000, M)}, 8 * 3_600_000, 8), .0025)
         out, _ = self.run_week(trend(.02), trend(.02), 160, prem=.003); self.assertGreater(out[0]["funding_paid_krw"], 0)
 
+    def test_screen_observation_is_compared_with_the_spot_minute(self):
+        for o in json.loads((Path(F.__file__).with_name("observations.json")).read_text()):
+            x = F.compare(o, lambda s, a, b: {a: (.0031, .0032, .0030, .00312)})
+            self.assertAlmostEqual(x["futures_vs_spot_close_pct"], .417, places=3); self.assertAlmostEqual(x["funding_8h_actual"], .0001)
+
     def test_futures_only_crash_and_missing_day_are_reported(self):
         px = trend(.02); crash = lambda t: px(t) * (.6 if T0 + 100 * M < t < T0 + 103 * M else 1)
         out, _ = self.run_week(px, crash, 160); self.assertFalse(out[0]["ok"]); self.assertTrue(any("손절선" in x or "청산가" in x for x in out[0]["issues"]))

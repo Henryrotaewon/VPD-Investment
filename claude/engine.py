@@ -251,6 +251,8 @@ def order(acct, mk, sym, direction, stop, now, reason):
     levels = book["asks" if direction > 0 else "bids"]; out = book["bids" if direction > 0 else "asks"][0][0]
     p = s["position"]; eq = acct.equity(out) / fx; have = abs(p["qty"]) * out if p else 0.0
     lev = max_leverage(sym, cfg, eq * max_leverage(sym, cfg))
+    if p:                    # 이미 연 포지션은 처음 정한 배율을 넘겨 늘리지 않는다
+        lev = min(lev, p["lev"])
     if lev < 1:
         return False
     usdt = (eq - have / lev) / (1 / lev + cfg["fee"])
@@ -303,7 +305,7 @@ def step(state, mk, now, cfg=CFG):
     if s["last_signal_hour"] != hour:
         p = s["position"]
         if p:
-            eq = a.equity(); want = eq * max_leverage(p["symbol"], cfg); have = abs(p["qty"]) * p["mark"] * fx
+            eq = a.equity(); want = eq * min(p["lev"], max_leverage(p["symbol"], cfg)); have = abs(p["qty"]) * p["mark"] * fx
             if have < cfg["add_below"] * want:
                 sgn = 1 if p["qty"] > 0 else -1
                 order(a, mk, p["symbol"], sgn, None, now, "이익 재투자")
