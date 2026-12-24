@@ -2,7 +2,7 @@ import json, math, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import engine as E
-E.APPROVED = Path("/nonexistent")
+E.APPROVED = Path("/nonexistent"); E.CFG["min_score"] = .8      # 약한 가짜 추세로도 거래 절차를 시험
 
 T0 = 1_800_000_000_000 // 3_600_000 * 3_600_000 + 5 * 60_000
 M = 60_000
@@ -133,6 +133,17 @@ class T(unittest.TestCase):
             try:
                 clock[0] += 60 * M; self.assertEqual(E.step(a.s, mk, lambda: clock[0])[0].new_trades, [])
             finally: E.LIMITS = old
+
+    def test_weak_trend_is_ignored_at_the_live_threshold(self):
+        E.CFG["min_score"] = 2.0
+        try: self.assertEqual(self.go(trend(.004), 1)[1], []); self.assertEqual(len(self.go(trend(.12), 1)[1]), 1)
+        finally: E.CFG["min_score"] = .8
+
+    def test_stop_fill_beyond_liquidation_counts_as_liquidation(self):
+        a = self.acct(1, .18); a.replay([self.bar(0, 100, 100, 81.9, 81.9), self.bar(1, 79, 79, 78, 78)])
+        self.assertEqual((a.new_trades[-1]["reason"], a.s["wallet_krw"]), ("강제청산", 0)) if a.new_trades[-1]["price_usdt"] < 81 else self.assertEqual(a.new_trades[-1]["reason"], "추적 손절")
+        b = self.acct(1, .18); b.replay([self.bar(0, 79, 79, 78, 78)])
+        self.assertEqual((b.new_trades[-1]["reason"], b.s["wallet_krw"]), ("강제청산", 0))
 
     def test_opening_fits_margin_plus_fee(self):
         s, tr, _ = self.go(trend(.12), 1); t = tr[0]; n = t["qty"] * t["price_usdt"] * 1400

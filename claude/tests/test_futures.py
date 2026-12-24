@@ -5,7 +5,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 import audit as A, engine as E, futures_check as F
 from test_engine import Fake, T0, M, trend, wiggle
 
-E.APPROVED = Path("/nonexistent")
+E.APPROVED = Path("/nonexistent"); E.CFG["min_score"] = .8      # 약한 가짜 추세로도 거래 절차를 시험
 
 
 class T(unittest.TestCase):
