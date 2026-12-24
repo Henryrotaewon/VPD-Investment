@@ -18,10 +18,10 @@
  },
  "last_signal_hour": 499486,
  "trades": 1,
- "usdtkrw": 1347.0,
- "last_ok_ms": 1798152601895,
+ "usdtkrw": 1346.5,
+ "last_ok_ms": 1798152628806,
  "fx_sources": {
-  "upbit": 1347.0,
+  "upbit": 1346.0,
   "bithumb": 1347.0
  },
  "last_scan": {
