@@ -251,16 +251,28 @@ def manage_positions(st):
         draw = price / pos["peak"] - 1
         age_h = (now() - datetime.fromisoformat(pos["opened_at"])).total_seconds() / 3600
         reason = None
-        if ret <= -0.06:
-            reason = "hard_stop_-6%"
-        elif draw <= -0.08 and ret > 0:
-            reason = "trailing_-8%_from_peak"
+        if ret <= -0.05:
+            reason = "hard_stop_-5%"
+        elif draw <= -0.06 and ret > 0.03:
+            reason = "trailing_-6%_from_peak"
         elif age_h >= 36:
             reason = "max_hold_36h"
         if reason:
             sell_spot(st, pos, price, 1.0, reason)
             st["positions"].remove(pos)
             continue
+        if ret >= 0.08 and not pos.get("pyramided") and st["cash"] > 300_000:
+            add = min(pos["cost"] * 0.5, st["cash"] * 0.5)
+            if add >= 200_000:
+                fill = executable_price(pos["venue"], pos["market"], "buy", krw_amount=add) * (1 + SLIP[pos["venue"]])
+                fee = add * FEES[pos["venue"]]
+                qty = (add - fee) / fill
+                pos["entry"] = (pos["entry"] * pos["qty"] + fill * qty) / (pos["qty"] + qty)
+                pos["qty"] += qty; pos["cost"] += add
+                st["cash"] -= add; st["fees_paid"] += fee; st["trades"] += 1
+                pos["pyramided"] = True
+                log_event({"type": "buy", "venue": pos["venue"], "market": pos["market"], "krw": add,
+                           "price": fill, "qty": qty, "fee": fee, "reason": "pyramid_+8%"})
         if ret >= 0.20 and not pos["half_sold"]:
             sell_spot(st, pos, price, 0.5, "take_profit_half_+20%")
             pos["half_sold"] = True
@@ -381,10 +393,10 @@ def step(st):
                 asset = c["market"].split("-")[1]
                 if asset in held or len(st["positions"]) >= 3:
                     continue
-                if c["r1"] < 0.015 or c["r4"] < 0.02:
+                if c["r1"] < 0.015 or c["r1"] > 0.10 or c["r4"] < 0.03 or c["vol_surge"] < 1.2:
                     continue  # require live momentum, not just 24h change
                 slots = 3 - len(st["positions"])
-                amount = min((spot_budget - spot_value) / slots, st["cash"] * 0.40)
+                amount = min((spot_budget - spot_value) * (0.55 if len(st["positions"]) == 0 else 1.0 / slots), st["cash"] * 0.55)
                 if amount < 200_000:
                     break
                 buy_spot(st, c["venue"], c["market"], amount, c["price"],
