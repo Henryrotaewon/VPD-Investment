@@ -373,7 +373,8 @@ def correct(a, now):
                                  qty=abs(p["qty"]), price_usdt=p["entry"], before=before, after=after, reason=c["reason"]))
         a.corrections.append(dict(time_kst=iso(now), file="trades.jsonl", trade_n=c["trade_n"], status="applied", id=c["id"],
                                   approved_at=c["approved_at"], before=before, after=after, mark_usdt=p["mark"], usdtkrw=s["usdtkrw"],
-                                  past_equity_lines=f"이 시각 전의 equity.csv 줄은 5배 기준. 3배 기준 값 = 5,000,000 + (적힌 값 - 5,000,000) x {f}",
+                                  past_equity_lines=f"이 시각 전의 equity.csv 줄은 정정 전 수량 기준. 정정 기준 값 = 5,000,000 + (적힌 값 - 5,000,000) x {f}. "
+                                                    "더 앞선 정정이 있는 줄은 그 배수도 함께 곱함",
                                   reason=c["reason"]))
     return notes
 
