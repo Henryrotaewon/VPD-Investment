@@ -1,27 +1,27 @@
 {
  "agent": "claude",
  "mode": "paper",
- "updated_at": "2026-12-25T02:01:41+09:00",
- "prices_as_of": "2026-12-25T02:01:00+09:00",
+ "updated_at": "2026-12-25T02:10:03+09:00",
+ "prices_as_of": "2026-12-25T02:10:00+09:00",
  "started_at": "2026-12-25T01:26:13+09:00",
  "ends_at": "2027-01-01T01:26:13+09:00",
  "status": "running",
  "start_krw": 5000000,
- "equity_krw": 5169515,
- "cumulative_return_pct": 3.39,
- "equity_if_closed_now_krw": 5131695,
- "cash_krw": 125185,
+ "equity_krw": 5218859,
+ "cumulative_return_pct": 4.38,
+ "equity_if_closed_now_krw": 5180965,
+ "cash_krw": 164633,
  "positions": [
   {
    "name": "PUMP",
    "exchange": "binance",
    "side": "long",
-   "value_krw": 25221647,
-   "weight_pct": 487.9,
-   "unrealized_pct": 0.78,
-   "unrealized_krw": 195102,
+   "value_krw": 25271134,
+   "weight_pct": 484.2,
+   "unrealized_pct": 0.98,
+   "unrealized_krw": 244588,
    "entry_usdt": 0.003034344855309971,
-   "mark_usdt": 0.003058,
+   "mark_usdt": 0.003064,
    "stop_usdt": 0.0028524771685236065,
    "opened_at": "2026-12-25T01:26:27+09:00"
   }
@@ -43,14 +43,14 @@
  "note": "weight_pct는 빌린 돈까지 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. cash_krw는 증거금을 뺀 여유 금액. 가격은 바이낸스 현물, 이자와 청산은 가정값.",
  "audit": {
   "ok": true,
-  "checked_at": "2026-12-25T02:01:41+09:00",
-  "rebuilt_equity_krw": 5169515,
-  "diff_krw": 0.27,
+  "checked_at": "2026-12-25T02:10:03+09:00",
+  "rebuilt_equity_krw": 5218859,
+  "diff_krw": -0.33,
   "fills_checked": 1,
   "fills_total": 1,
   "issues": [],
-  "price_now_usdt": 0.003058,
-  "upbit_diff_pct": -0.32,
-  "bithumb_diff_pct": -0.9
+  "price_now_usdt": 0.003064,
+  "upbit_diff_pct": -0.03,
+  "bithumb_diff_pct": -1.09
  }
 }
