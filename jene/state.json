@@ -6,8 +6,8 @@
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-25T01:25:24+09:00",
-    "runs": 1,
+    "last_run_kst": "2026-12-25T07:20:39+09:00",
+    "runs": 2,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -26,7 +26,7 @@
       "entry_price_eff": 71.1065,
       "cost_krw": 1216350.0,
       "opened_at_kst": "2026-12-25T01:25:24+09:00",
-      "peak_price": 71.0,
+      "peak_price": 71.6,
       "stop_price": 66.74,
       "tp1_done": false,
       "tp2_done": false,
@@ -38,7 +38,7 @@
       "chg24": 8.23,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 71.0
+      "last_price": 71.6
     },
     {
       "market": "KRW-MEW",
@@ -60,7 +60,7 @@
       "chg24": 4.14,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 0.377
+      "last_price": 0.374
     },
     {
       "market": "KRW-RITUAL",
@@ -70,7 +70,7 @@
       "entry_price_eff": 40.6609,
       "cost_krw": 1045502.9,
       "opened_at_kst": "2026-12-25T01:25:24+09:00",
-      "peak_price": 40.6,
+      "peak_price": 41.7,
       "stop_price": 38.164,
       "tp1_done": false,
       "tp2_done": false,
@@ -82,7 +82,7 @@
       "chg24": 7.98,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 40.6
+      "last_price": 41.7
     },
     {
       "market": "KRW-BABY",
@@ -104,7 +104,7 @@
       "chg24": 12.66,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 7.03
+      "last_price": 6.84
     }
   ],
   "realized_pnl_krw": 0.0,
@@ -123,32 +123,32 @@
   },
   "cooldowns": {},
   "last_briefing": {
-    "ts_kst": "2026-12-25T01:25:24+09:00",
-    "equity_krw": 4993351.0,
-    "cum_return_pct": -0.13,
+    "ts_kst": "2026-12-25T07:20:39+09:00",
+    "equity_krw": 4995364.1,
+    "cum_return_pct": -0.09,
     "cash_krw": 560711.2,
     "positions": [
       {
         "coin": "CELO",
-        "weight_pct": 24.3
+        "weight_pct": 24.5
       },
       {
         "coin": "MEW",
-        "weight_pct": 23.3
+        "weight_pct": 23.1
       },
       {
         "coin": "RITUAL",
-        "weight_pct": 20.9
+        "weight_pct": 21.5
       },
       {
         "coin": "BABY",
-        "weight_pct": 20.2
+        "weight_pct": 19.6
       }
     ],
     "btc_regime": "BULL",
     "status": "ACTIVE",
-    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 신규 진입 CELO 122만원, MEW 117만원, RITUAL 105만원, BABY 101만원"
+    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음"
   },
-  "last_equity_krw": 4993351.0,
-  "last_invested_krw": 4432639.8
+  "last_equity_krw": 4995364.1,
+  "last_invested_krw": 4434652.9
 }
