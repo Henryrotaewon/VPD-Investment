@@ -3,25 +3,25 @@
  "started_ms": 1798129573882,
  "end_ms": 1798734373882,
  "status": "running",
- "wallet_krw": 4971774.26791744,
+ "wallet_krw": 4971619.740277175,
  "position": {
   "symbol": "PUMPUSDT",
   "qty": 6132162.826093088,
   "entry": 0.003034344855309971,
-  "mark": 0.003002,
+  "mark": 0.002993,
   "best": 0.003097,
   "stop": 0.0753720685498844,
   "opened_ms": 1798129587467,
-  "checked_ms": 1798141800000,
-  "interest_krw": 3189.8834413820414,
-  "mark_ms": 1798141800000
+  "checked_ms": 1798142400000,
+  "interest_krw": 3344.4110816460666,
+  "mark_ms": 1798142400000
  },
- "last_signal_hour": 499483,
+ "last_signal_hour": 499484,
  "trades": 1,
- "usdtkrw": 1345.0,
- "last_ok_ms": 1798141802366,
+ "usdtkrw": 1345.5,
+ "last_ok_ms": 1798142403871,
  "fx_sources": {
-  "upbit": 1344.0,
+  "upbit": 1345.0,
   "bithumb": 1346.0
  },
  "last_scan": {
@@ -30,5 +30,5 @@
   "pick": "PUMPUSDT",
   "score": 1.7
  },
- "interest_total_krw": 3189.8834413820414
+ "interest_total_krw": 3344.4110816460666
 }
