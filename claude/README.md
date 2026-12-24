@@ -55,10 +55,10 @@
 약점
 - 한 종목 5배라 틀리면 한 번에 평가금액의 10~60%를 잃을 수 있음
 - 추세 추종은 횡보장에서 손절 비용이 쌓임. Perplexity의 21일 재생에서도 상대강도 추종은 손실이었음
-- 실행 간격이 약 10분이고 깃허브 예약은 늦거나 건너뛸 수 있음
+- 실행 간격이 약 10분이라 새 진입은 그만큼 늦음. 작업이 끊기면 더 늦을 수 있음
 
 ## 파일
-- `engine.py` 엔진, `tests/` 시험, `.github/workflows/claude-arena.yml` 10분 간격 실행
+- `engine.py` 엔진, `tests/` 시험, `.github/workflows/claude-arena.yml` `run_loop.sh` 10분 간격 실행. 깃허브 예약이 몇 시간씩 늦어서 한 작업이 5시간 넘게 돌고 다음 작업을 직접 부름. 예약은 끊겼을 때의 예비이고, 대결이 끝나면 다음 작업을 부르지 않음
 - 장부는 `claude-arena` 브랜치의 `claude/`에 저장: `briefing.json`(현황), `state.json`(계좌), `trades.jsonl`(전체 거래), `equity.csv`(평가금액 기록), `runs.jsonl`(실행별 원자료), `fills_check.jsonl`(체결가 대조), `corrections.jsonl`(정정). main의 아침 스캔과 겹치지 않게 하려는 것
 - 시세가 끊기면 그 실행의 변경을 버리고 `briefing.json`의 `data_gap`에 적음
 - 멈추려면 GitHub Actions에서 `Claude Paper Arena`를 Disable

@@ -3,7 +3,7 @@ name: Claude Paper Arena
 on:
   workflow_dispatch:
   schedule:
-    - cron: '3-59/10 * * * *'
+    - cron: '3,33 * * * *'   # 이어 주기가 끊겼을 때의 예비
   push:
     branches: [main]
     paths:
@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # 다음 실행을 부르는 데만 씀
 
 concurrency:
   group: claude-arena
@@ -20,7 +21,8 @@ concurrency:
 jobs:
   paper:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 350
+    if: github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@v4
       - name: Test
@@ -40,21 +42,15 @@ jobs:
           else
             echo "ledger branch lookup failed"; exit 1
           fi
-      - name: Run
-        run: python3 claude/engine.py --out "$RUNNER_TEMP/ledger/claude"
-      # 검산이 어긋나도 장부는 저장하고(숨기지 않기 위해) 마지막 단계에서 실행을 실패로 표시한다
-      - name: Audit
-        id: audit
+      - name: Run every 10 minutes
+        id: loop
+        run: claude/run_loop.sh
+      # 예약(cron)은 이 저장소에서 몇 시간씩 늦어서, 끝나기 전에 다음 작업을 직접 부른다.
+      # 대결이 끝났거나, 시험이 실패했거나, 사람이 취소하면 부르지 않는다
+      - name: Hand over to the next run
+        if: ${{ !cancelled() && steps.loop.outcome != 'skipped' && steps.loop.outputs.done != '1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if python3 claude/audit.py --out "$RUNNER_TEMP/ledger/claude"; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "ok=0" >> "$GITHUB_OUTPUT"; fi
-      - name: Save ledger
-        working-directory: ${{ runner.temp }}/ledger
-        run: |
-          set -euo pipefail
-          git add claude
-          git diff --cached --quiet && exit 0
-          git commit -qm "Claude paper arena $(TZ=Asia/Seoul date '+%F %H:%M KST')"
-          git push origin claude-arena
-      - name: Report audit result
-        if: steps.audit.outputs.ok != '1'
-        run: echo "audit mismatch, see audit in briefing.json"; exit 1
+          [ "$(date +%s)" -lt "$(date -d '2027-01-01T04:00:00+09:00' +%s)" ] || { echo "contest over"; exit 0; }
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/claude-arena.yml/dispatches" -f ref=main
