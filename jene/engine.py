@@ -5,8 +5,11 @@ Jene — 1주일 모의투자 대결 엔진 (PAPER ONLY)
 
 - 공개 시세 API만 사용한다 (Upbit KRW 현물 주력, Binance/Bithumb 공개 시세 참고).
 - 실주문·계좌·인증키 호출은 코드 어디에도 없다.
-- 전략: VPD 후보 + 5일 아래꼬리 압력(WPI5, BULLISH_WICK) + 거래대금 급증 + BTC 국면(레짐) 필터
-        + 동적 포지션 사이징(3~4슬롯) + 손절/수익보호/분할익절/트레일링 + BTC 급락 시 현금 대피.
+- 전략: VPD 후보 + 5일 아래꼬리 압력(WPI5, BULLISH_WICK) + 거래대금 급증 + BTC 대비 상대강도(RS)
+        + BTC 국면(레짐) 필터 + 동적 포지션 사이징(3~4슬롯) + 손절/수익보호/분할익절/트레일링
+        + BTC 급락 시 현금 대피.
+        v1.1.0: 낡은 VPD 스캔 자동 감가·재가중, Upbit/Bithumb/Binance 교차 상대강도 확인,
+                정체 슬롯 보수적 로테이션(36h·±1.5%·점수 70+·격차 ≥15).
 - 산출물(state.json, trades.jsonl, equity_curve.csv, briefing_latest.md)은 모두 원자적 쓰기.
 
 사용법:
@@ -217,6 +220,56 @@ class MarketData:
         except Exception:  # noqa: BLE001
             return None
 
+    # ---- 다중 거래소 24h 맵 (v1.1.0 상대강도 교차 확인용, 실패해도 실행 계속) ----
+    def _excluded_coins(self) -> set[str]:
+        return {str(c).upper() for c in self.cfg.get("universe", {}).get("exclude_coins", [])}
+
+    def binance_24h_map(self) -> dict | None:
+        """Binance USDT 마켓 전 종목 24h 변동률 (base → {chg24_pct,last}). 스테이블코인·제외코인 제외."""
+        try:
+            rows = self._get(f"{self.binance}/api/v3/ticker/24hr", timeout=30, retries=2)
+        except Exception:  # noqa: BLE001
+            return None
+        if not isinstance(rows, list):
+            return None
+        excl = self._excluded_coins()
+        out: dict[str, dict] = {}
+        for r in rows:
+            sym = str(r.get("symbol", ""))
+            if not sym.endswith("USDT"):
+                continue
+            base = sym[:-4].upper()
+            if not base or base in excl or is_stable(self.cfg, base):
+                continue
+            try:
+                out[base] = {"chg24_pct": round(float(r["priceChangePercent"]), 2),
+                             "last": float(r["lastPrice"])}
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
+
+    def bithumb_24h_map(self) -> dict | None:
+        """Bithumb 원화 마켓 전 종목 24h 변동률 (coin → {chg24_pct,last}). 스테이블코인·제외코인·BTC 제외."""
+        try:
+            d = self._get(f"{self.bithumb}/public/ticker/ALL_KRW", timeout=20, retries=2)
+        except Exception:  # noqa: BLE001
+            return None
+        data = (d or {}).get("data")
+        if not isinstance(data, dict):
+            return None
+        excl = self._excluded_coins()
+        out: dict[str, dict] = {}
+        for coin, r in data.items():
+            cu = str(coin).upper()
+            if cu == "BTC" or cu in excl or is_stable(self.cfg, cu):
+                continue
+            try:
+                out[cu] = {"chg24_pct": round(float(r.get("fluctate_rate_24H", 0) or 0), 2),
+                           "last": float(r.get("closing_price", 0) or 0)}
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return out
+
 
 # --------------------------------------------------------------------------
 # 지표 계산 (WPI5 정의는 repo scanner/wpi5_shadow.py 와 동일)
@@ -255,10 +308,11 @@ def wick_metrics(candles_oldest_to_newest: list[dict]) -> dict:
     }
 
 
-def score_candidate(c: dict, cfg: dict) -> tuple[float, dict]:
-    """0~100 종합 점수. vpd / wick / volume / momentum / liquidity 가중합."""
+def score_candidate(c: dict, cfg: dict, weights: dict | None = None) -> tuple[float, dict]:
+    """0~100 종합 점수. vpd / wick / volume / momentum / liquidity / rs 가중합.
+    weights를 지정하면 해당 가중치(예: 낡은 VPD용 stale_weights)를 적용한다."""
     s = cfg["signal"]
-    w = s["weights"]
+    w = weights if weights is not None else s["weights"]
     vpd_n = clamp(c["vpd"] / 100.0, 0.0, 1.0)
 
     wick_n = clamp(c["wpi5"] / s["wick_full_score_at"], 0.0, 1.0)
@@ -278,9 +332,12 @@ def score_candidate(c: dict, cfg: dict) -> tuple[float, dict]:
         mom_n = 0.10
 
     liq_n = clamp(math.log10(max(c["val24_krw"], 1.0) / s.get("min_daily_value_krw", 3e8)) / 2.0, 0.0, 1.0)
+    # BTC 대비 상대강도(0~1). 호출자가 rs_score를 붙이지 않으면(레거시·테스트) 중립 0.5.
+    rs_n = clamp(float(c.get("rs_score", 0.5)), 0.0, 1.0)
 
-    parts = {"vpd": vpd_n, "wick": wick_n, "volume": vol_n, "momentum": mom_n, "liquidity": liq_n}
-    score = 100.0 * sum(w[k] * parts[k] for k in w)
+    parts = {"vpd": vpd_n, "wick": wick_n, "volume": vol_n, "momentum": mom_n,
+             "liquidity": liq_n, "rs": rs_n}
+    score = 100.0 * sum(float(w.get(k, 0.0)) * parts[k] for k in parts)
     return round(score, 1), {k: round(v, 3) for k, v in parts.items()}
 
 
@@ -310,6 +367,100 @@ def compute_btc_regime(cfg: dict, btc_price: float, btc_tick: dict, btc_complete
         "ma20_krw": round(ma, 2), "ma20_gap_pct": round(ma_gap, 2),
         "table": rc["table"][regime],
     }
+
+
+# --------------------------------------------------------------------------
+# v1.1.0: VPD 스캔 신선도 기반 자동 감가·재가중 + BTC 대비 상대강도(RS)
+# --------------------------------------------------------------------------
+def parse_kst(s: str | None) -> datetime | None:
+    """'2026-12-25 07:24:14 KST' / ISO 문자열을 KST datetime으로. 실패하면 None."""
+    if not s:
+        return None
+    txt = str(s).strip()
+    for suf in (" KST", "KST"):
+        if txt.endswith(suf):
+            txt = txt[: -len(suf)].strip()
+            break
+    try:
+        return to_kst(txt)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def vpd_age_hours(asof_kst: str | None, now: datetime) -> float | None:
+    """VPD 스캔 기준 시각과 현재 시각의 경과 시간(시간). 파싱 불가/없음이면 None."""
+    asof = parse_kst(asof_kst)
+    if asof is None:
+        return None
+    return max((to_kst(now) - asof).total_seconds() / 3600.0, 0.0)
+
+
+def _normalize_weights(w: dict) -> dict:
+    out = {str(k): round(float(v), 6) for k, v in w.items()}
+    diff = round(1.0 - sum(out.values()), 6)
+    if diff and out:
+        k = max(out, key=lambda kk: out[kk])
+        out[k] = round(out[k] + diff, 6)
+    return out
+
+
+def resolve_signal_weights(cfg: dict, vpd_asof_kst: str | None, now: datetime,
+                          vpd_available: bool = True) -> dict:
+    """이번 회차에 적용할 신호 가중치를 결정한다.
+    - VPD 스캔 경과 < max_age_hours(18h): 기본(fresh) 가중치
+    - 경과 >= max_age_hours: stale_weights로 VPD 가중치를 <=10%로 감가, 실시간 신호로 재분배
+    - VPD 데이터 자체가 없음: VPD 0%로 두고 나머지 실시간 신호에 비례 재분배
+    """
+    s = cfg["signal"]
+    fresh = {str(k): float(v) for k, v in s["weights"].items()}
+    stale_cfg = s.get("stale_vpd", {}) or {}
+    stale = {str(k): float(v) for k, v in (stale_cfg.get("stale_weights") or fresh).items()}
+    max_age = float(stale_cfg.get("max_age_hours", 18.0))
+    age = vpd_age_hours(vpd_asof_kst, now) if vpd_available else None
+
+    if age is not None and age < max_age:
+        return {"profile": "fresh", "vpd_stale": False, "vpd_age_hours": round(age, 2),
+                "vpd_max_age_hours": max_age, "weights": _normalize_weights(fresh)}
+
+    if age is None:
+        w = {k: v for k, v in stale.items() if k != "vpd"}
+        w = _normalize_weights(w)
+        w["vpd"] = 0.0
+        return {"profile": "vpd_unavailable", "vpd_stale": True, "vpd_age_hours": None,
+                "vpd_max_age_hours": max_age, "weights": _normalize_weights(w)}
+
+    return {"profile": "stale_vpd", "vpd_stale": True, "vpd_age_hours": round(age, 2),
+            "vpd_max_age_hours": max_age, "weights": _normalize_weights(stale)}
+
+
+def rs_score(rs_upbit_pp: float, venue_rs: dict | None, cfg: dict) -> tuple[float, int, int, float]:
+    """BTC 대비 상대강도 점수(0~1) + 다중 거래소 확인 가점.
+    rs_upbit_pp = alt 24h% − BTC 24h%(Upbit). floor_pp 이하면 0, full_pp 이상이면 1.
+    Bithumb/Binance에도 상장돼 있으면 각 거래소의 (alt 24h% − BTC 24h%)로 확인:
+    모두 플러스면 all 보너스, 일부만 플러스면 any 보너스. 음수(언더퍼폼)면 가점 없음.
+    반환: (score, 확인 가능 거래소 수, 플러스 확인 수, 보너스)
+    """
+    rc = cfg["signal"].get("rs", {}) or {}
+    floor_pp = float(rc.get("floor_pp", -5.0))
+    full_pp = float(rc.get("full_pp", 20.0))
+    base = clamp((float(rs_upbit_pp) - floor_pp) / max(full_pp - floor_pp, 1e-9), 0.0, 1.0)
+    avail = [float(v) for v in (venue_rs or {}).values() if v is not None]
+    confirms = sum(1 for v in avail if v > 0.0)
+    bonus = 0.0
+    if avail:
+        if confirms == len(avail):
+            bonus = float(rc.get("venue_confirm_all_bonus", 0.10))
+        elif confirms >= 1:
+            bonus = float(rc.get("venue_confirm_any_bonus", 0.05))
+    return round(clamp(base + bonus, 0.0, 1.0), 3), len(avail), confirms, round(bonus, 3)
+
+
+def btc_trend_alignment(btc_views: dict) -> bool | None:
+    """여러 거래소의 BTC 24h 변동률 부호가 모두 같은지. 거래소가 2개 미만이면 None."""
+    vals = [float(v) for v in (btc_views or {}).values() if v is not None]
+    if len(vals) < 2:
+        return None
+    return len({v > 0 for v in vals}) == 1
 
 
 # --------------------------------------------------------------------------
@@ -376,11 +527,23 @@ def is_stable(cfg: dict, coin: str) -> bool:
 
 
 def build_candidates(md: MarketData, cfg: dict, tickers: dict[str, dict], vpd: dict,
-                     as_of: datetime) -> list[dict]:
-    """1) VPD≥vpd_min  2) 24h 거래대금 상위 top_volume_extra  → 일봉 지표 계산 → 점수/필터."""
+                     as_of: datetime, btc_chg24: float | None = None,
+                     venue_maps: dict | None = None,
+                     weights: dict | None = None) -> list[dict]:
+    """1) VPD≥vpd_min  2) 24h 거래대금 상위 top_volume_extra  → 일봉 지표 계산 → 점수/필터.
+    v1.1.0: BTC 대비 상대강도(Upbit 실시간) + Bithumb/Binance 교차 확인 가점을 점수에 반영."""
     uni = cfg["universe"]
     sig = cfg["signal"]
     excluded = {c.upper() for c in uni.get("exclude_coins", [])}
+    sig_weights = weights if weights is not None else sig["weights"]
+    if btc_chg24 is None:
+        bt = tickers.get("KRW-BTC")
+        btc_chg24 = float(bt.get("signed_change_rate", 0.0)) * 100.0 if bt else 0.0
+    venue_maps = venue_maps or {}
+    bithumb_map = venue_maps.get("bithumb") or {}
+    binance_map = venue_maps.get("binance") or {}
+    btc_bh = (venue_maps.get("btc_chg24") or {}).get("bithumb")
+    btc_bn = (venue_maps.get("btc_chg24") or {}).get("binance")
 
     picked: dict[str, float] = {}
     for m, info in vpd["rows"].items():
@@ -425,6 +588,11 @@ def build_candidates(md: MarketData, cfg: dict, tickers: dict[str, dict], vpd: d
         else:
             row["chg3"] = 0.0
 
+        # BTC 대비 상대강도 (Upbit 실시간 24h% − BTC 24h%). 거래소 교차 확인은 아래에서 가점.
+        row["rs_pct"] = round(chg24 - float(btc_chg24), 2)
+        row["rs_score"], row["rs_venues_n"], row["rs_confirm_n"], row["rs_bonus"] = rs_score(row["rs_pct"], {}, cfg)
+        row["rs_venues"] = {}
+
         if len(completed) >= 5:
             wm = wick_metrics(completed[-5:])
             row.update({"wpi5": wm["wpi5"], "vwpi5": wm["vwpi5"], "wick_status": wm["status"],
@@ -453,19 +621,33 @@ def build_candidates(md: MarketData, cfg: dict, tickers: dict[str, dict], vpd: d
         if row["wpi5"] < sig["min_wpi5"]:
             row["rejects"].append("WPI5_LOW")
 
-        score, parts = score_candidate(row, cfg)
+        score, parts = score_candidate(row, cfg, sig_weights)
         row["score"] = score
         row["score_parts"] = parts
         rows.append(row)
 
-    # --- 스프레드 필터: 점수 상위 후보의 호가만 확인 ---
-    prelim = sorted([r for r in rows if not r["rejects"]], key=lambda r: -r["score"])[:14]
+    # --- 다중 거래소 RS 확인 + 스프레드 필터: 점수 상위 후보만 확인 ---
+    check_n = int((sig.get("rs", {}) or {}).get("venue_check_top_n", 20))
+    prelim = sorted([r for r in rows if not r["rejects"]], key=lambda r: -r["score"])[:max(14, check_n)]
     if prelim:
         try:
             obs = md.orderbooks([r["market"] for r in prelim])
         except Exception:  # noqa: BLE001
             obs = {}
         for r in prelim:
+            # (B) Bithumb·Binance 24h 시세로 상대강도 교차 확인 → 확인 가점 반영 후 재점수
+            coin_u = str(r.get("coin", "")).upper()
+            v_rs: dict[str, float] = {}
+            bh = bithumb_map.get(coin_u)
+            if bh is not None and btc_bh is not None:
+                v_rs["bithumb"] = round(float(bh["chg24_pct"]) - float(btc_bh), 2)
+            bn = binance_map.get(coin_u) if binance_map else None
+            if bn is not None and btc_bn is not None:
+                v_rs["binance"] = round(float(bn["chg24_pct"]) - float(btc_bn), 2)
+            r["rs_venues"] = v_rs
+            r["rs_score"], r["rs_venues_n"], r["rs_confirm_n"], r["rs_bonus"] = rs_score(r["rs_pct"], v_rs, cfg)
+            r["score"], r["score_parts"] = score_candidate(r, cfg, sig_weights)
+
             ob = obs.get(r["market"])
             if not ob or not ob.get("orderbook_units"):
                 r["spread_pct"] = None
@@ -513,6 +695,7 @@ def new_state(cfg: dict, now: datetime) -> dict:
                   "gross_win_krw": 0.0, "gross_loss_krw": 0.0, "profit_factor": None},
         "cooldowns": {},
         "last_briefing": {},
+        "signal_state": {},
     }
 
 
@@ -583,6 +766,51 @@ def plan_exit(pos: dict, price: float, now: datetime, cfg: dict) -> tuple[float,
     if held_h >= rk["max_hold_hours"] and gain < rk["time_stop_min_gain_pct"]:
         return (1.0, "TIME_STOP")
     return None
+
+
+def plan_rotation(state: dict, passed: list[dict], tickers: dict[str, dict],
+                  now: datetime, cfg: dict) -> list[tuple[dict, dict]]:
+    """정체 슬롯 로테이션(v1.1.0): (매도할 포지션, 교체 진입할 후보) 쌍 목록.
+    - 보유 시간 >= min_hold_hours(36h) 이고 수익률이 ±band_pct(1.5%) 이내로 정체
+    - 대기 후보(하드필터·점수 통과)가 min_candidate_score(70) 이상
+    - 후보 점수 − 보유 진입점수 >= min_score_gap(15) (왕복 비용 0.30% 감안한 보수적 조건)
+    호출자(run_cycle)가 슬롯이 가득 찼을 때만 호출한다."""
+    rc = (cfg["risk"].get("rotation") or {})
+    if not rc.get("enabled", False):
+        return []
+    held = {p["market"] for p in state["positions"]}
+    cooldowns = state.get("cooldowns", {}) or {}
+    cands = [c for c in passed
+             if c["market"] not in held and c["market"] not in cooldowns
+             and float(c.get("score", 0.0)) >= float(rc["min_candidate_score"])]
+    if not cands:
+        return []
+    cands.sort(key=lambda c: -float(c.get("score", 0.0)))
+
+    stagnant: list[tuple[dict, float]] = []
+    for p in state["positions"]:
+        t = tickers.get(p["market"])
+        entry = float(p.get("entry_price", 0.0))
+        if not t or entry <= 0:
+            continue
+        px = float(t["trade_price"])
+        held_h = (to_kst(now) - to_kst(p["opened_at_kst"])).total_seconds() / 3600.0
+        gain = (px / entry - 1.0) * 100.0
+        if held_h >= float(rc["min_hold_hours"]) and abs(gain) <= float(rc["band_pct"]):
+            stagnant.append((p, held_h))
+    stagnant.sort(key=lambda x: (-x[1], float(x[0].get("score", 0.0))))
+
+    out: list[tuple[dict, dict]] = []
+    used: set[str] = set()
+    for p, _held_h in stagnant:
+        for c in cands:
+            if c["market"] in used:
+                continue
+            if float(c.get("score", 0.0)) - float(p.get("score", 0.0)) >= float(rc["min_score_gap"]):
+                used.add(c["market"])
+                out.append((p, c))
+                break
+    return out
 
 
 def apply_status(state: dict, equity: float, now: datetime, cfg: dict) -> None:
@@ -685,6 +913,7 @@ def execute_buy(state: dict, cand: dict, price: float, amount_krw: float, now: d
         "tp1_done": False, "tp2_done": False,
         "score": cand["score"], "vpd": cand["vpd"], "wpi5": cand["wpi5"], "vwpi5": cand["vwpi5"],
         "vol_ratio": cand["vol_ratio"], "chg24": cand["chg24"], "wick_status": cand["wick_status"],
+        "rs_pct": cand.get("rs_pct"), "rs_score": cand.get("rs_score"),
         "regime_at_entry": regime, "last_price": price,
     }
     state["positions"].append(pos)
@@ -695,7 +924,9 @@ def execute_buy(state: dict, cand: dict, price: float, amount_krw: float, now: d
         "reason": "ENTRY_SIGNAL",
         "signal": {"score": cand["score"], "vpd": cand["vpd"], "wpi5": cand["wpi5"], "vwpi5": cand["vwpi5"],
                    "vol_ratio": cand["vol_ratio"], "chg24": cand["chg24"], "chg3": cand.get("chg3"),
-                   "spread_pct": cand.get("spread_pct"), "regime": regime},
+                   "spread_pct": cand.get("spread_pct"), "regime": regime,
+                   "rs_pct": cand.get("rs_pct"), "rs_score": cand.get("rs_score"),
+                   "rs_venues": cand.get("rs_venues")},
     }
     trades.append(rec)
     return rec
@@ -705,12 +936,15 @@ def execute_buy(state: dict, cand: dict, price: float, amount_krw: float, now: d
 # 상태 요약 / 브리핑
 # --------------------------------------------------------------------------
 STRATEGY_SUMMARY_TMPL = (
-    "① VPD 상위(≥{vpd_min}) 후보와 24h 거래대금 상위 종목을 모아 ② 5일 아래꼬리 압력 WPI5(≥20=BULLISH_WICK, VWPI5 양수 가점) "
-    "③ 거래대금 급증(24h 거래대금 ÷ 7일 평균) ④ 24h/3일 모멘텀 ⑤ 유동성을 가중합한 0~100 점수(기준 {min_score}점)로 진입. "
+    "[v{version}] ① VPD 상위(≥{vpd_min}) 후보와 24h 거래대금 상위 종목을 모아 ② 5일 아래꼬리 압력 WPI5(≥20=BULLISH_WICK, VWPI5 양수 가점) "
+    "③ 거래대금 급증(24h 거래대금 ÷ 7일 평균) ④ 24h/3일 모멘텀 ⑤ 유동성 ⑥ BTC 대비 상대강도 RS(alt 24h − BTC 24h, Bithumb·Binance 교차 확인 가점)를 "
+    "가중합한 0~100 점수(기준 {min_score}점)로 진입. "
+    "VPD 스캔이 {stale_h}시간 이상 오래되면 VPD 가중치를 {vpd_w}%→{vpd_stale_w}%로 자동 감가하고 그 몫을 실시간 신호(WPI5·거래대금·모멘텀·RS)로 재분배(적용 가중치는 3-1절). "
     "BTC 20일선·3일 수익률로 국면을 나눠 BULL {bull_n}슬롯·슬롯 {bull_slot}%(최대 노출 {bull_exp}%), NEUTRAL {neu_n}슬롯·{neu_slot}%(최대 {neu_exp}%), "
     "BEAR {bear_n}슬롯·{bear_slot}%(최대 {bear_exp}%), CRASH 신규진입 중지+전량 청산. "
     "손절 −{sl}%, +{pl_trig}% 수익보호(손절선 +{pl_floor}%), +{tp1}% 1차 익절 {tp1_frac}%·트레일 {trail}%, "
     "+{tp2}% 2차 익절 {tp2_frac}% ({trail_tight}%로 조임), 보유 {hold_h}시간 내 +{time_gain}% 미달 시 시간손절. "
+    "정체 슬롯 로테이션: 보유 {rot_hold}시간 이상·수익률 ±{rot_band}% 정체 + 점수 {rot_min}점 이상·보유 진입점수 대비 ≥{rot_gap}점 높은 신규 후보 대기 시 교체(왕복비용 {rt_cost}% 감안). "
     "스테이블코인·초저유동성(24h {liq}억 미만)·신규상장(완료일봉 {new_d}일 미만)·스프레드 {spread}% 초과 제외. "
     "점수 높은 슬롯은 확신 배수({conv}~1.0)로 비중 확대. 매수·매도 모두 Upbit 수수료 {fee}% + 슬리피지 {slip}% 차감(PAPER 전용, 공개 시세만 사용)."
 )
@@ -722,8 +956,16 @@ def strategy_summary(cfg: dict) -> str:
     s = cfg["signal"]
     u = cfg["universe"]
     c = cfg["costs"]
+    stv = s.get("stale_vpd", {}) or {}
+    w_fresh = s["weights"]
+    w_stale = stv.get("stale_weights") or w_fresh
+    rot = rk.get("rotation", {}) or {}
     return STRATEGY_SUMMARY_TMPL.format(
+        version=cfg.get("version", ""),
         vpd_min=u["vpd_min"], min_score=s["min_entry_score"],
+        stale_h=int(float(stv.get("max_age_hours", 18))),
+        vpd_w=f"{float(w_fresh.get('vpd', 0.0)) * 100:.0f}",
+        vpd_stale_w=f"{float(w_stale.get('vpd', 0.0)) * 100:.0f}",
         bull_n=t["BULL"]["max_positions"], bull_slot=t["BULL"]["slot_pct"], bull_exp=t["BULL"]["max_exposure_pct"],
         neu_n=t["NEUTRAL"]["max_positions"], neu_slot=t["NEUTRAL"]["slot_pct"], neu_exp=t["NEUTRAL"]["max_exposure_pct"],
         bear_n=t["BEAR"]["max_positions"], bear_slot=t["BEAR"]["slot_pct"], bear_exp=t["BEAR"]["max_exposure_pct"],
@@ -731,6 +973,10 @@ def strategy_summary(cfg: dict) -> str:
         tp1=rk["tp1_pct"], tp1_frac=int(rk["tp1_sell_fraction"] * 100), trail=rk["trail_pct"],
         tp2=rk["tp2_pct"], tp2_frac=int(rk["tp2_sell_fraction"] * 100), trail_tight=rk["trail_tight_pct"],
         hold_h=int(rk["max_hold_hours"]), time_gain=rk["time_stop_min_gain_pct"],
+        rot_hold=int(float(rot.get("min_hold_hours", 36))), rot_band=rot.get("band_pct", 1.5),
+        rot_min=f"{float(rot.get('min_candidate_score', 70)):.0f}",
+        rot_gap=f"{float(rot.get('min_score_gap', 15)):.0f}",
+        rt_cost=f"{float(rot.get('assumed_round_trip_cost_pct', 0.30)):.2f}",
         liq=u["min_daily_value_krw"] / 1e8, new_d=u["min_completed_days"], spread=u["max_spread_pct"],
         conv=rk["conviction_floor"], fee=c["upbit_fee_pct"], slip=c["slippage_pct"],
     )
@@ -814,7 +1060,8 @@ def build_briefing(state: dict, now: datetime, cfg: dict, regime: dict, refs: di
                 if t["side"] == "BUY":
                     sig = t.get("signal", {})
                     L.append(f"- **매수** {t['coin']} {t['amount_krw']:,.0f}원 (체결가 {t['price_krw']:,.4f}원, 수량 {t['qty']:,.4f}, "
-                             f"score {sig.get('score')}, VPD {sig.get('vpd')}, WPI5 {sig.get('wpi5')}, 거래대금배수 {sig.get('vol_ratio')}x)")
+                             f"score {sig.get('score')}, VPD {sig.get('vpd')}, WPI5 {sig.get('wpi5')}, "
+                             f"BTC대비RS {sig.get('rs_pct')}%p, 거래대금배수 {sig.get('vol_ratio')}x)")
                 else:
                     L.append(f"- **매도** {t['coin']} {t['qty']:,.4f}개 @ {t['price_krw']:,.4f}원 — {t['reason']} "
                              f"(실현손익 {t['pnl_krw']:+,.0f}원 / {t['pnl_pct']:+.2f}%)")
@@ -838,18 +1085,49 @@ def build_briefing(state: dict, now: datetime, cfg: dict, regime: dict, refs: di
         b = refs["bithumb"]
         L.append(f"- 참고 Bithumb BTC {b['btc_krw']:,.0f}원 ({b['btc_chg24_pct']:+.2f}%)")
     L.append("")
+    ss = state.get("signal_state") or {}
+    if ss:
+        L.append("### 3-1. 신호 가중치 적용 내역 (v1.1.0)")
+        L.append("")
+        age = ss.get("vpd_age_hours")
+        age_txt = f"{float(age):.1f}시간 경과" if age is not None else "경과 확인 불가"
+        prof = ss.get("weight_profile")
+        max_age = float(ss.get("vpd_max_age_hours", 18) or 18)
+        if prof == "fresh":
+            prof_txt = f"**신선(<{max_age:g}시간) → 기본 가중치**"
+        elif prof == "stale_vpd":
+            prof_txt = f"**낡음(≥{max_age:g}시간) → VPD 자동 감가·실시간 신호로 재분배**"
+        elif prof == "vpd_unavailable":
+            prof_txt = "**VPD 스캔 없음 → VPD 0%·실시간 신호로 재분배**"
+        else:
+            prof_txt = str(prof)
+        L.append(f"- VPD 스캔 기준: {ss.get('vpd_asof_kst') or '확인 불가'} ({age_txt}) → {prof_txt}")
+        w = ss.get("applied_weights", {}) or {}
+        ko = {"vpd": "VPD", "wick": "WPI5 아래꼬리", "volume": "거래대금 급증", "momentum": "모멘텀",
+              "liquidity": "유동성", "rs": "BTC 상대강도"}
+        L.append("- 적용 가중치: " + " · ".join(
+            f"{ko.get(k, k)} {float(w[k]) * 100:.1f}%" for k in ["vpd", "wick", "volume", "momentum", "liquidity", "rs"] if k in w))
+        bv = ss.get("btc_chg24_by_venue", {}) or {}
+        if bv:
+            al = ss.get("btc_trend_aligned")
+            al_txt = "일치" if al is True else ("불일치" if al is False else "판단 보류")
+            L.append("- BTC 24h 추세 다중 거래소 확인(Upbit·Bithumb·Binance, Bitget 제외): "
+                     + " · ".join(f"{k} {float(v):+.2f}%" for k, v in bv.items()) + f" → **{al_txt}**")
+        L.append("")
     L.append("## 4. 상위 후보 스캔 (점수순)")
     L.append("")
-    L.append("| 순위 | 종목 | 점수 | VPD | WPI5 | 상태 | 거래대금(억) | 24h% | 거래대금배수 | 스프레드 | 판정 |")
-    L.append("| ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |")
+    L.append("| 순위 | 종목 | 점수 | VPD | WPI5 | RS(%p) | 확인 | 상태 | 거래대금(억) | 24h% | 거래대금배수 | 스프레드 | 판정 |")
+    L.append("| ---: | --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | --- |")
     top_rows = sorted(scan_rows, key=lambda r: -r.get("score", 0))[:10]
     for i, r in enumerate(top_rows, 1):
         verdict = "통과" if r.get("passed") else (",".join(r.get("rejects", [])) or "보류")
-        L.append(f"| {i} | {r['coin']} | {r.get('score', 0):.1f} | {r.get('vpd', 0):.0f} | {r.get('wpi5', 0):.1f} | {r.get('wick_status', '')} | "
+        conf = f"{r.get('rs_confirm_n', 0)}/{r.get('rs_venues_n', 0)}" if r.get("rs_venues_n") else "—"
+        L.append(f"| {i} | {r['coin']} | {r.get('score', 0):.1f} | {r.get('vpd', 0):.0f} | {r.get('wpi5', 0):.1f} | "
+                 f"{r.get('rs_pct', 0):+.1f} | {conf} | {r.get('wick_status', '')} | "
                  f"{r.get('val24_krw', 0)/1e8:,.1f} | {r.get('chg24', 0):+.1f}% | {r.get('vol_ratio', 0):.1f}x | "
                  f"{(str(r.get('spread_pct')) + '%') if r.get('spread_pct') is not None else '—'} | {verdict} |")
     if not top_rows:
-        L.append("| — | 후보 없음 | | | | | | | | | |")
+        L.append("| — | 후보 없음 | | | | | | | | | | | |")
     L.append("")
     L.append("## 5. 매매방식 (요약)")
     L.append("")
@@ -892,6 +1170,10 @@ def run_cycle(cfg: dict, args) -> int:
     btc_price = float(btc_tick["trade_price"])
     regime = compute_btc_regime(cfg, btc_price, btc_tick, btc_completed)
     refs = {"binance": md.binance_ref(), "bithumb": md.bithumb_ref()}
+    # v1.1.0: Bithumb·Binance 24h 맵 (BTC 대비 상대강도 교차 확인, 실패 시 Upbit 단독 RS로 진행)
+    venue_maps = {"binance": md.binance_24h_map(), "bithumb": md.bithumb_24h_map(),
+                  "btc_chg24": {"binance": refs["binance"]["btc_chg24_pct"] if refs.get("binance") else None,
+                                "bithumb": refs["bithumb"]["btc_chg24_pct"] if refs.get("bithumb") else None}}
 
     # ---- 2. 기존 포지션 평가·리스크 갱신 ----
     trades: list[dict] = []
@@ -923,36 +1205,73 @@ def run_cycle(cfg: dict, args) -> int:
     # ---- 3. 후보 스캔 ----
     vpd = load_vpd(cfg)
     state["meta"]["vpd_asof_kst"] = vpd.get("asof_kst")
-    scan_rows = build_candidates(md, cfg, tickers, vpd, now)
+    state["meta"]["engine_version"] = cfg["version"]
+    # (A) VPD 스캔 나이에 따라 가중치 결정 (18h 이상 낡으면 VPD 감가·실시간 신호로 재분배)
+    sig_state = resolve_signal_weights(cfg, vpd.get("asof_kst"), now, bool(vpd.get("available")))
+    weights = sig_state["weights"]
+    btc_views = {"upbit": round(float(regime["chg24_pct"]), 2)}
+    if refs.get("binance"):
+        btc_views["binance"] = round(float(refs["binance"]["btc_chg24_pct"]), 2)
+    if refs.get("bithumb"):
+        btc_views["bithumb"] = round(float(refs["bithumb"]["btc_chg24_pct"]), 2)
+    signal_state = {
+        "ts_kst": iso_kst(now), "engine_version": cfg["version"],
+        "vpd_asof_kst": vpd.get("asof_kst"), "vpd_age_hours": sig_state["vpd_age_hours"],
+        "vpd_stale": sig_state["vpd_stale"], "vpd_max_age_hours": sig_state["vpd_max_age_hours"],
+        "weight_profile": sig_state["profile"], "applied_weights": weights,
+        "base_weights": dict(cfg["signal"]["weights"]),
+        "stale_weights": dict((cfg["signal"].get("stale_vpd") or {}).get("stale_weights") or {}),
+        "btc_chg24_by_venue": btc_views,
+        "btc_trend_aligned": btc_trend_alignment(btc_views),
+    }
+    state["signal_state"] = signal_state
+    scan_rows = build_candidates(md, cfg, tickers, vpd, now, btc_chg24=regime["chg24_pct"],
+                                 venue_maps=venue_maps, weights=weights)
     scan_rows.sort(key=lambda r: -r.get("score", 0))
     passed = [r for r in scan_rows if r.get("passed")]
     if args.scan_only:
-        print(f"[scan-only] {fmt_kst(now)} · BTC {regime['regime']} · 후보 {len(scan_rows)} · 기준통과 {len(passed)}")
-        print(f"{'coin':10s} {'score':>6s} {'vpd':>4s} {'wpi5':>6s} {'vwpi':>6s} {'val24억':>8s} {'24h%':>7s} {'volx':>5s} {'spread':>7s}  status / rejects")
+        print(f"[scan-only] {fmt_kst(now)} · BTC {regime['regime']} · 후보 {len(scan_rows)} · 기준통과 {len(passed)} · "
+              f"가중치 {signal_state['weight_profile']} (VPD {signal_state['vpd_age_hours']}h 경과)")
+        print(f"{'coin':10s} {'score':>6s} {'vpd':>4s} {'wpi5':>6s} {'vwpi':>6s} {'rs%p':>7s} {'val24억':>8s} {'24h%':>7s} {'volx':>5s} {'spread':>7s}  status / rejects")
         for r in scan_rows[:30]:
-            print(f"{r['coin']:10s} {r['score']:6.1f} {r['vpd']:4.0f} {r['wpi5']:6.1f} {r['vwpi5']:6.1f} {r['val24_krw']/1e8:8.1f} "
+            print(f"{r['coin']:10s} {r['score']:6.1f} {r['vpd']:4.0f} {r['wpi5']:6.1f} {r['vwpi5']:6.1f} {r.get('rs_pct', 0):+7.1f} {r['val24_krw']/1e8:8.1f} "
                   f"{r['chg24']:+7.2f} {r['vol_ratio']:5.1f} {str(r.get('spread_pct')):>7s}  {r['wick_status']} {'OK' if r['passed'] else ','.join(r['rejects'])}")
         return 0
 
-    # ---- 4. 신규 진입 ----
+    # ---- 4. 신규 진입 (+ v1.1.0 정체 슬롯 로테이션) ----
     bought: list[dict] = []
+    rotated: list[dict] = []
     if state["meta"]["status"] == "ACTIVE" and regime["regime"] != "CRASH":
         tbl = regime["table"]
-        equity_now = float(state["cash_krw"]) + sum(
-            p["qty"] * float(tickers.get(p["market"], {}).get("trade_price", p.get("last_price", p["entry_price"])))
-            for p in state["positions"])
-        invested_now = equity_now - float(state["cash_krw"])
         max_pos = int(tbl["max_positions"])
         slot_pct = float(tbl["slot_pct"])
         max_exp_pct = float(tbl["max_exposure_pct"])
         rk = cfg["risk"]
         sig = cfg["signal"]
-        held = {p["market"] for p in state["positions"]}
         cooldowns = state.get("cooldowns", {})
         # 만료된 쿨다운 정리
         for m in list(cooldowns):
             if to_kst(cooldowns[m]) <= now:
                 cooldowns.pop(m, None)
+
+        # (C) 정체 슬롯 로테이션: 슬롯이 가득 찼고 더 강한 대기 후보가 있을 때만 보수적으로 교체
+        if len(state["positions"]) >= max_pos:
+            for pos, cand in plan_rotation(state, passed, tickers, now, cfg):
+                t = tickers.get(pos["market"])
+                if not t:
+                    continue
+                px = float(t["trade_price"])
+                rec = execute_sell(
+                    state, pos, px, 1.0, "SLOT_ROTATION", now, cfg, trades,
+                    note=(f"정체 슬롯 교체 → {cand['coin']} 대기 "
+                          f"(보유 진입점수 {float(pos.get('score', 0.0)):.1f} / 대기 점수 {float(cand['score']):.1f})"))
+                rotated.append(rec)
+
+        equity_now = float(state["cash_krw"]) + sum(
+            p["qty"] * float(tickers.get(p["market"], {}).get("trade_price", p.get("last_price", p["entry_price"])))
+            for p in state["positions"])
+        invested_now = equity_now - float(state["cash_krw"])
+        held = {p["market"] for p in state["positions"]}
 
         for cand in passed:
             if len(state["positions"]) >= max_pos:
@@ -1014,6 +1333,9 @@ def run_cycle(cfg: dict, args) -> int:
         "positions": [{"coin": p["coin"], "weight_pct": round(p["qty"] * float(p.get("last_price", p["entry_price"])) / equity * 100.0, 1) if equity > 0 else 0}
                       for p in state["positions"]],
         "btc_regime": regime["regime"], "status": meta["status"], "decision": note,
+        "weight_profile": signal_state["weight_profile"], "vpd_stale": signal_state["vpd_stale"],
+        "vpd_age_hours": signal_state["vpd_age_hours"], "applied_weights": signal_state["applied_weights"],
+        "btc_trend_aligned": signal_state["btc_trend_aligned"],
     }
     eq_row = {
         "ts_kst": iso_kst(now), "equity_krw": round(equity, 1), "cash_krw": round(float(state["cash_krw"]), 1),
@@ -1040,7 +1362,8 @@ def run_cycle(cfg: dict, args) -> int:
 
     print(f"[{fmt_kst(now)}] Jene paper run 완료 | 등급 {regime['regime']} | 평가액 {won(equity)} "
           f"| 누적 {(equity / float(comp['initial_capital_krw']) - 1.0) * 100.0:+.2f}% | 보유 {len(state['positions'])}종목 "
-          f"| 체결 {len([t for t in trades if t.get('type') == 'fill'])}건 | 상태 {meta['status']}")
+          f"| 체결 {len([t for t in trades if t.get('type') == 'fill'])}건 | 상태 {meta['status']} "
+          f"| 가중치 {signal_state['weight_profile']} (VPD {signal_state['vpd_age_hours']}h 경과)")
     print(f"저장: {state_path} / {trades_path} / {equity_path} / {briefing_path}")
     return 0
 

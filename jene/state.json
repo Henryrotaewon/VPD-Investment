@@ -1,20 +1,20 @@
 {
   "meta": {
     "agent": "Jene",
-    "engine_version": "1.0.0",
+    "engine_version": "1.1.0",
     "mode": "PAPER_ONLY",
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-25T07:20:39+09:00",
-    "runs": 2,
+    "last_run_kst": "2026-12-25T08:37:05+09:00",
+    "runs": 3,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
     "status_reason": null,
     "target_reached_at_kst": null,
     "eliminated_at_kst": null,
-    "vpd_asof_kst": "2026-12-24 07:28:21 KST"
+    "vpd_asof_kst": "2026-12-25 07:24:14 KST"
   },
   "cash_krw": 560711.2006909715,
   "positions": [
@@ -60,7 +60,7 @@
       "chg24": 4.14,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 0.374
+      "last_price": 0.375
     },
     {
       "market": "KRW-RITUAL",
@@ -82,7 +82,7 @@
       "chg24": 7.98,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 41.7
+      "last_price": 41.6
     },
     {
       "market": "KRW-BABY",
@@ -104,13 +104,13 @@
       "chg24": 12.66,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 6.84
+      "last_price": 6.93
     }
   ],
   "realized_pnl_krw": 0.0,
   "fees_paid_krw": 2216.319919774852,
   "slippage_paid_krw": 4432.639839549704,
-  "peak_equity_krw": 5000000.0,
+  "peak_equity_krw": 5008796.904282555,
   "mdd_pct": -0.13,
   "stats": {
     "closed_trades": 0,
@@ -123,9 +123,9 @@
   },
   "cooldowns": {},
   "last_briefing": {
-    "ts_kst": "2026-12-25T07:20:39+09:00",
-    "equity_krw": 4995364.1,
-    "cum_return_pct": -0.09,
+    "ts_kst": "2026-12-25T08:37:05+09:00",
+    "equity_krw": 5008796.9,
+    "cum_return_pct": 0.18,
     "cash_krw": 560711.2,
     "positions": [
       {
@@ -138,17 +138,68 @@
       },
       {
         "coin": "RITUAL",
-        "weight_pct": 21.5
+        "weight_pct": 21.4
       },
       {
         "coin": "BABY",
-        "weight_pct": 19.6
+        "weight_pct": 19.9
       }
     ],
     "btc_regime": "BULL",
     "status": "ACTIVE",
-    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음"
+    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음",
+    "weight_profile": "fresh",
+    "vpd_stale": false,
+    "vpd_age_hours": 1.21,
+    "applied_weights": {
+      "vpd": 0.25,
+      "wick": 0.22,
+      "volume": 0.17,
+      "momentum": 0.11,
+      "liquidity": 0.1,
+      "rs": 0.15
+    },
+    "btc_trend_aligned": true
   },
-  "last_equity_krw": 4995364.1,
-  "last_invested_krw": 4434652.9
+  "last_equity_krw": 5008796.9,
+  "last_invested_krw": 4448085.7,
+  "signal_state": {
+    "ts_kst": "2026-12-25T08:37:05+09:00",
+    "engine_version": "1.1.0",
+    "vpd_asof_kst": "2026-12-25 07:24:14 KST",
+    "vpd_age_hours": 1.21,
+    "vpd_stale": false,
+    "vpd_max_age_hours": 18.0,
+    "weight_profile": "fresh",
+    "applied_weights": {
+      "vpd": 0.25,
+      "wick": 0.22,
+      "volume": 0.17,
+      "momentum": 0.11,
+      "liquidity": 0.1,
+      "rs": 0.15
+    },
+    "base_weights": {
+      "vpd": 0.25,
+      "wick": 0.22,
+      "volume": 0.17,
+      "momentum": 0.11,
+      "liquidity": 0.1,
+      "rs": 0.15
+    },
+    "stale_weights": {
+      "vpd": 0.05,
+      "wick": 0.29,
+      "volume": 0.23,
+      "momentum": 0.15,
+      "liquidity": 0.12,
+      "rs": 0.16
+    },
+    "btc_chg24_by_venue": {
+      "upbit": 4.36,
+      "binance": 4.86,
+      "bithumb": 4.55
+    },
+    "btc_trend_aligned": true
+  }
 }
