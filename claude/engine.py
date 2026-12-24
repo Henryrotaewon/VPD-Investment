@@ -1,0 +1,351 @@
+"""일주일 모의 대결 엔진 (claude/). 실제 주문, 거래소 키, 계좌 연결 코드는 없다.
+
+공개 시세만 읽는다. 표준 라이브러리만 쓴다. MAGI1/2/3 코드와 자료는 읽지도 쓰지도 않는다.
+"""
+import argparse, csv, json, math, os, statistics as st, urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+KST = timezone(timedelta(hours=9))
+CFG = dict(
+    start_krw=5_000_000, target_mult=2.0, days=7,
+    leverage=5.0,            # 평가금액 대비 최대 포지션 배율 (바이낸스 격리 마진 가정)
+    fee=0.0010,              # 한쪽 수수료
+    slip=0.0005,             # 호가를 훑은 체결가에 더하는 불리한 미끄러짐, 한쪽
+    interest_per_min=0.0003 / 480,  # 8시간 0.03% 가정, 포지션 전체 금액에 부과
+    maintenance=0.10,        # 평가금액이 포지션 금액의 10% 이하면 강제청산
+    liq_fee=0.015,
+    stop_days=1.0,           # 추적 손절 폭 = 하루치 변동성 x 1
+    min_stop=0.02, max_stop=0.12,
+    add_below=0.75,          # 포지션이 목표의 75% 아래로 줄면 채움 (이익 재투자)
+    min_score=0.8, universe=20, min_quote_volume=20_000_000, min_order_usdt=10,
+)
+STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 PYUSD RLUSD USDS USDG XUSD BFUSD USDD GUSD LUSD FRAX EUR EURI AEUR GBP TRY BRL JPY AUD "
+             "PAXG XAUT WBTC WBETH BNSOL WETH STETH".split())
+STRATEGY = ("1일과 3일 추세가 비트코인 방향과 함께 가는 거래대금 상위 코인 하나에 최대 5배로 롱 또는 숏을 잡아요. "
+            "익절선 없이 하루 변동폭만큼 되밀리면 팔고, 오르면 이익을 다시 실어요.")
+
+
+class DataGap(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- 공개 시세
+class Live:
+    BN = "https://data-api.binance.vision/api/v3/"
+
+    def _get(self, url):
+        req = urllib.request.Request(url, headers={"User-Agent": "paper-arena/1.0", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return json.load(r)
+        except Exception as e:
+            raise DataGap(f"{url.split('/')[2]}: {type(e).__name__} {getattr(e, 'code', '')}".strip())
+
+    def usdtkrw(self):
+        """업비트와 빗썸의 KRW-USDT. 하나만 되면 그 값을, 둘 다 되면 평균을 쓴다."""
+        out, err = {}, []
+        for name, host in (("upbit", "api.upbit.com"), ("bithumb", "api.bithumb.com")):
+            try:
+                out[name] = float(self._get(f"https://{host}/v1/ticker?markets=KRW-USDT")[0]["trade_price"])
+            except (DataGap, KeyError, IndexError, TypeError, ValueError) as e:
+                err.append(f"{name}: {e}")
+        if not out:
+            raise DataGap("KRW-USDT 없음 " + "; ".join(err))
+        if len(out) == 2 and abs(out["upbit"] / out["bithumb"] - 1) > 0.03:
+            raise DataGap(f"KRW-USDT 두 거래소 값이 3% 넘게 다름 {out}")
+        return sum(out.values()) / len(out), out, err
+
+    def universe(self, cfg):
+        info = self._get(self.BN + "exchangeInfo")
+        ok = {s["symbol"] for s in info["symbols"] if s["quoteAsset"] == "USDT" and s["status"] == "TRADING"
+              and s.get("isMarginTradingAllowed") and s["baseAsset"] not in STABLE}
+        t = [x for x in self._get(self.BN + "ticker/24hr") if x["symbol"] in ok]
+        t = [x for x in t if float(x["quoteVolume"]) >= cfg["min_quote_volume"]]
+        t.sort(key=lambda x: -float(x["quoteVolume"]))
+        names = [x["symbol"] for x in t[:cfg["universe"]]]
+        return ["BTCUSDT"] + [n for n in names if n != "BTCUSDT"]
+
+    def klines(self, sym, interval, start_ms=None, limit=100):
+        q = f"klines?symbol={sym}&interval={interval}&limit={limit}" + (f"&startTime={start_ms}" if start_ms else "")
+        return [dict(t=k[0], o=float(k[1]), h=float(k[2]), l=float(k[3]), c=float(k[4]), end=k[6])
+                for k in self._get(self.BN + q)]
+
+    def book(self, sym):
+        b = self._get(self.BN + f"depth?symbol={sym}&limit=500")
+        return {s: [(float(p), float(q)) for p, q in b[s]] for s in ("bids", "asks")}
+
+
+# ---------------------------------------------------------------- 계산
+def walk(levels, qty):
+    """호가를 위에서부터 채운 평균 체결가. 물량이 모자라면 체결하지 않는다."""
+    left, cost = qty, 0.0
+    for p, q in levels:
+        take = min(left, q); cost += take * p; left -= take
+        if left <= 1e-12:
+            return cost / qty
+    raise DataGap("호가 물량 부족")
+
+
+def signal(hours):
+    """닫힌 1시간봉 73개 이상 -> (점수, 하루 변동성). 24시간과 72시간 방향이 다르면 0점."""
+    c = [k["c"] for k in hours][-73:]
+    if len(c) < 73:
+        return 0.0, None
+    v = st.pstdev([math.log(b / a) for a, b in zip(c[-49:], c[-48:])])
+    if v < 0.0005:           # 사실상 움직이지 않는 코인(스테이블 등)은 제외
+        return 0.0, None
+    z24 = math.log(c[-1] / c[-25]) / (v * 24 ** .5)
+    z72 = math.log(c[-1] / c[-73]) / (v * 72 ** .5)
+    return (0.5 * z24 + 0.5 * z72 if z24 * z72 > 0 else 0.0), v * 24 ** .5
+
+
+def iso(ms):
+    return datetime.fromtimestamp(ms / 1000, KST).isoformat(timespec="seconds")
+
+
+class Account:
+    def __init__(self, state, cfg=CFG):
+        self.s, self.cfg, self.new_trades = state, cfg, []
+
+    @staticmethod
+    def fresh(now, fx, cfg=CFG):
+        return dict(version=1, started_ms=now, end_ms=now + cfg["days"] * 86_400_000, status="running",
+                    wallet_krw=float(cfg["start_krw"]), position=None, last_signal_hour=None,
+                    trades=0, usdtkrw=fx, last_ok_ms=now)
+
+    def equity(self, px=None):
+        p = self.s["position"]
+        if not p:
+            return self.s["wallet_krw"]
+        px = px or p["mark"]
+        return self.s["wallet_krw"] + p["qty"] * (px - p["entry"]) * self.s["usdtkrw"]
+
+    def net(self, px):
+        """지금 이 가격에 닫았을 때 남는 금액."""
+        p = self.s["position"]
+        if not p:
+            return self.s["wallet_krw"]
+        f = px * (1 - math.copysign(self.cfg["slip"], p["qty"]))
+        return self.equity(f) - abs(p["qty"]) * f * self.s["usdtkrw"] * self.cfg["fee"]
+
+    def _log(self, ms, action, sym, qty, price, fee, reason, pnl=None):
+        self.s["trades"] += 1
+        self.new_trades.append(dict(n=self.s["trades"], time_kst=iso(ms), action=action, exchange="binance", symbol=sym,
+                                    side="long" if qty > 0 else "short", qty=abs(qty), price_usdt=price,
+                                    usdtkrw=self.s["usdtkrw"], notional_krw=round(abs(qty) * price * self.s["usdtkrw"]),
+                                    fee_krw=round(fee), realized_krw=None if pnl is None else round(pnl),
+                                    wallet_krw=round(self.s["wallet_krw"]), reason=reason))
+
+    def buy_or_short(self, ms, sym, dqty, price, stop, reason):
+        fx, p = self.s["usdtkrw"], self.s["position"]
+        fee = abs(dqty) * price * fx * self.cfg["fee"]
+        self.s["wallet_krw"] -= fee
+        if p:
+            q = p["qty"] + dqty
+            p["entry"] = (p["entry"] * p["qty"] + price * dqty) / q
+            p["qty"], p["checked_ms"] = q, ms     # 늘린 물량에 늘리기 전 가격을 적용하지 않는다
+        else:
+            self.s["position"] = dict(symbol=sym, qty=dqty, entry=price, mark=price, best=price, stop=stop,
+                                      opened_ms=ms, checked_ms=ms, interest_krw=0.0)
+        self._log(ms, "add" if p else "open", sym, dqty, price, fee, reason)
+
+    def close(self, ms, raw, reason, extra_fee=0.0):
+        p, fx = self.s["position"], self.s["usdtkrw"]
+        f = raw * (1 - math.copysign(self.cfg["slip"], p["qty"]))
+        n = abs(p["qty"]) * f * fx
+        fee = n * (self.cfg["fee"] + extra_fee)
+        pnl = p["qty"] * (f - p["entry"]) * fx
+        self.s["wallet_krw"] = max(0.0, self.s["wallet_krw"] + pnl - fee)   # 빚은 남지 않는다고 가정
+        self.s["position"] = None
+        self._log(ms, "close", p["symbol"], p["qty"], f, fee, reason, pnl)
+
+    # 지난 실행 뒤의 1분봉을 순서대로 되짚는다. 손절과 청산은 미리 걸어 둔 주문으로 본다.
+    def replay(self, bars):
+        cfg = self.cfg; pending = False
+        for b in bars:
+            p = self.s["position"]
+            if not p:
+                return
+            if b["t"] < p["checked_ms"]:      # 진입한 분의 봉은 진입 전 가격이 섞여 있어 건너뛴다
+                continue
+            if b["t"] >= self.s["end_ms"]:
+                return self.close(b["t"], b["o"], "일주일 종료")
+            if pending:
+                self.close(b["t"], b["o"], "목표 2배 도달"); return
+            sgn = 1 if p["qty"] > 0 else -1
+            worst, top = (b["l"], b["h"]) if sgn > 0 else (b["h"], b["l"])
+            cost = abs(p["qty"]) * b["o"] * self.s["usdtkrw"] * cfg["interest_per_min"]
+            self.s["wallet_krw"] -= cost; p["interest_krw"] += cost
+            stop = p["best"] * (1 - sgn * p["stop"])
+            # 청산가: 평가금액 = 유지비율 x 포지션 금액이 되는 가격
+            q, w = p["qty"], self.s["wallet_krw"] / self.s["usdtkrw"]
+            liq = (q * p["entry"] - w) / (q - cfg["maintenance"] * abs(q))
+            hit_stop, hit_liq = sgn * (worst - stop) <= 0, sgn * (worst - liq) <= 0
+            if hit_stop and sgn * (stop - liq) > 0:
+                gap = sgn * (b["o"] - stop) < 0
+                return self.close(b["t"], b["o"] if gap else stop, "추적 손절")
+            if hit_liq:
+                gap = sgn * (b["o"] - liq) < 0
+                return self.close(b["t"], b["o"] if gap else liq, "강제청산", cfg["liq_fee"])
+            if sgn * (top - p["best"]) > 0:
+                p["best"] = top
+            p["mark"], p["checked_ms"] = b["c"], b["t"] + 60_000
+            pending = self.net(b["c"]) >= cfg["start_krw"] * cfg["target_mult"]
+
+
+def order(acct, mk, sym, direction, target_notional_krw, stop, now, reason):
+    """신호가 정해진 뒤 새로 받은 호가로만 체결한다."""
+    cfg, s = acct.cfg, acct.s
+    book = mk.book(sym)
+    levels = book["asks" if direction > 0 else "bids"]
+    qty = target_notional_krw / s["usdtkrw"] / levels[0][0]
+    if qty * levels[0][0] < cfg["min_order_usdt"]:
+        return False
+    price = walk(levels, qty) * (1 + direction * cfg["slip"])
+    acct.buy_or_short(now(), sym, direction * qty, price, stop, reason)
+    return True
+
+
+def step(state, mk, now, cfg=CFG):
+    """한 번 실행. now는 현재 시각(ms)을 돌려주는 함수. (계좌, 메모 목록)을 돌려준다."""
+    notes = []
+    fx, sources, err = mk.usdtkrw()
+    notes += [f"환율 자료 빠짐 {e}" for e in err]
+    if state is None:
+        mk.klines("BTCUSDT", "1h", limit=2)      # 바이낸스 시세까지 확인된 뒤에만 대결을 시작한다
+        state = Account.fresh(now(), fx, cfg)
+    a = Account(state, cfg); s = a.s
+    s["usdtkrw"], s["fx_sources"] = fx, sources
+    if s["status"] != "running":
+        return a, notes
+
+    # 1) 보유 포지션을 지난 실행 시점부터 1분 단위로 점검
+    while s["position"]:
+        since = s["position"]["checked_ms"]
+        bars = [b for b in mk.klines(s["position"]["symbol"], "1m", start_ms=since, limit=1000) if b["end"] < now()]
+        if not bars:
+            if now() - since > 10 * 60_000:
+                raise DataGap(f"{s['position']['symbol']} 1분봉이 10분 넘게 비어 있음")
+            break
+        a.replay(bars)
+        if len(bars) < 900:
+            break
+    done = finish(a, now())
+    if done:
+        s["last_ok_ms"] = now(); return a, notes
+
+    # 2) 새 1시간봉이 닫힌 뒤 첫 실행에서만 신호를 계산
+    hour = now() // 3_600_000
+    if s["last_signal_hour"] != hour:
+        p = s["position"]
+        if p:
+            eq = a.equity(); want = eq * cfg["leverage"]; have = abs(p["qty"]) * p["mark"] * fx
+            if have < cfg["add_below"] * want:
+                sgn = 1 if p["qty"] > 0 else -1
+                order(a, mk, p["symbol"], sgn, want - have, None, now, "이익 재투자")
+        else:
+            best, btc = None, 0.0
+            for sym in mk.universe(cfg):
+                h = [k for k in mk.klines(sym, "1h", limit=80) if k["end"] < now()]
+                z, dv = signal(h)
+                if sym == "BTCUSDT":
+                    btc = math.log(h[-1]["c"] / h[-25]["c"]) if len(h) > 24 else 0.0
+                if dv and abs(z) >= cfg["min_score"] and z * btc > 0 and (best is None or abs(z) > abs(best[1])):
+                    best = (sym, z, dv)
+            s["last_scan"] = dict(time_kst=iso(now()), btc_24h_pct=round((math.exp(btc) - 1) * 100, 2),
+                                  pick=best and best[0], score=best and round(best[1], 2))
+            if best:
+                sym, z, dv = best; d = 1 if z > 0 else -1
+                stop = min(cfg["max_stop"], max(cfg["min_stop"], dv * cfg["stop_days"]))
+                order(a, mk, sym, d, a.equity() * cfg["leverage"], stop, now, f"추세 점수 {z:.2f}")
+        s["last_signal_hour"] = hour
+    finish(a, now())
+    s["last_ok_ms"] = now()
+    return a, notes
+
+
+def finish(a, now):
+    s, cfg = a.s, a.cfg
+    if s["position"]:
+        return False
+    w = s["wallet_krw"]
+    if w >= cfg["start_krw"] * cfg["target_mult"]:
+        s["status"] = "target_reached"
+    elif w * cfg["leverage"] < cfg["min_order_usdt"] * s["usdtkrw"]:
+        s["status"] = "eliminated"      # 0원이거나 최소 주문도 낼 수 없음
+    elif now >= s["end_ms"]:
+        s["status"] = "week_finished"
+    else:
+        return False
+    s["finished_ms"] = now
+    return True
+
+
+# ---------------------------------------------------------------- 저장
+def put(path, obj):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def briefing(s, now, notes, cfg=CFG):
+    a = Account(s, cfg); p, fx = s["position"], s["usdtkrw"]
+    eq, pos, used = a.equity(), [], 0.0
+    if p:
+        val = abs(p["qty"]) * p["mark"] * fx; used = val / cfg["leverage"]
+        sgn = 1 if p["qty"] > 0 else -1
+        pos = [dict(name=p["symbol"].removesuffix("USDT"), exchange="binance", side="long" if sgn > 0 else "short",
+                    value_krw=round(val), weight_pct=round(val / eq * 100, 1) if eq > 0 else None,
+                    unrealized_pct=round(sgn * (p["mark"] / p["entry"] - 1) * 100, 2),
+                    unrealized_krw=round(p["qty"] * (p["mark"] - p["entry"]) * fx),
+                    entry_usdt=p["entry"], mark_usdt=p["mark"], stop_usdt=p["best"] * (1 - sgn * p["stop"]),
+                    opened_at=iso(p["opened_ms"]))]
+    return dict(agent="claude", mode="paper", updated_at=iso(now), prices_as_of=iso(s["last_ok_ms"]),
+                started_at=iso(s["started_ms"]), ends_at=iso(s["end_ms"]), status=s["status"],
+                start_krw=cfg["start_krw"], equity_krw=round(eq),
+                cumulative_return_pct=round((eq / cfg["start_krw"] - 1) * 100, 2),
+                equity_if_closed_now_krw=round(a.net(p["mark"])) if p else round(eq),
+                cash_krw=round(max(0.0, eq - used)), positions=pos, strategy_summary=STRATEGY,
+                trades_since_start=s["trades"], usdtkrw=round(fx, 2), fx_sources=s.get("fx_sources"),
+                last_scan=s.get("last_scan"), data_gap="; ".join(notes) or None,
+                note="weight_pct는 빌린 돈까지 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. "
+                     "cash_krw는 증거금을 뺀 여유 금액. 가격은 바이낸스 현물, 이자와 청산은 가정값.")
+
+
+def main(out, mk=None, now=None):
+    now = now or (lambda: int(datetime.now(timezone.utc).timestamp() * 1000))
+    mk = mk or Live(); out = Path(out); out.mkdir(parents=True, exist_ok=True)
+    f = out / "state.json"
+    state = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+    before = json.dumps(state)
+    if state and state["status"] != "running":
+        print("대결 종료:", state["status"]); return 0
+    try:
+        a, notes = step(state, mk, now)
+    except DataGap as e:
+        if before == "null":
+            print("시작하지 못함:", e); return 1
+        # 중간에 자료가 끊기면 이번 실행의 변경을 모두 버리고 지난 장부를 그대로 둔다
+        s = json.loads(before)
+        put(out / "briefing.json", briefing(s, now(), [f"이번 실행 실패: {e}"]))
+        print("자료 끊김:", e); return 0
+    s = a.s
+    if a.new_trades:
+        with open(out / "trades.jsonl", "a", encoding="utf-8") as h:
+            h.writelines(json.dumps(t, ensure_ascii=False) + "\n" for t in a.new_trades)
+    b = briefing(s, now(), notes)
+    e = out / "equity.csv"; new = not e.exists()
+    with open(e, "a", newline="", encoding="utf-8") as h:
+        w = csv.writer(h)
+        if new:
+            w.writerow(["time_kst", "equity_krw", "return_pct", "position", "status"])
+        p = b["positions"][0] if b["positions"] else None
+        w.writerow([b["updated_at"], b["equity_krw"], b["cumulative_return_pct"], f"{p['name']} {p['side']}" if p else "", b["status"]])
+    put(out / "briefing.json", b); put(f, s)
+    print(json.dumps(b, ensure_ascii=False, indent=1)); return 0
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(); ap.add_argument("--out", required=True)
+    raise SystemExit(main(ap.parse_args().out))

@@ -1,0 +1,117 @@
+import json, math, sys, tempfile, unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import engine as E
+
+T0 = 1_800_000_000_000 // 3_600_000 * 3_600_000 + 5 * 60_000
+M = 60_000
+
+
+class Fake:
+    """가격 함수 하나로 움직이는 가짜 거래소."""
+    def __init__(self, price, clock, down=False):
+        self.price, self.clock, self.down, self.calls = price, clock, down, []
+
+    def usdtkrw(self):
+        if self.down: raise E.DataGap("down")
+        return 1400.0, {"upbit": 1400.0, "bithumb": 1400.0}, []
+
+    def universe(self, cfg): return ["BTCUSDT"]
+
+    def klines(self, sym, interval, start_ms=None, limit=100):
+        self.calls.append(interval)
+        w = M if interval == "1m" else 60 * M
+        t = start_ms if start_ms is not None else (self.clock[0] // w - limit + 1) * w
+        t = -(-t // w) * w; out = []
+        while t <= self.clock[0] and len(out) < limit:
+            a, b = self.price(t), self.price(t + w)
+            out.append(dict(t=t, o=a, h=max(a, b), l=min(a, b), c=b, end=t + w - 1)); t += w
+        return out
+
+    def book(self, sym):
+        self.calls.append("book"); p = self.price(self.clock[0])
+        return dict(asks=[(p * 1.0001, 1e9)], bids=[(p * .9999, 1e9)])
+
+
+def wiggle(t, amp=.003): return amp * math.sin(t / 3.6e6 * 2.1)
+def trend(rate): return lambda t: 100 * math.exp(rate * (t - T0) / 86_400_000 + wiggle(t))
+
+
+class T(unittest.TestCase):
+    def go(self, price, steps, gap=10):
+        clock = [T0]; mk = Fake(price, clock); s = None; tr = []
+        for _ in range(steps):
+            a, _n = E.step(s, mk, lambda: clock[0]); s = json.loads(json.dumps(a.s)); tr += a.new_trades
+            clock[0] += gap * M
+        return s, tr, mk
+
+    def test_uptrend_long_reaches_target_and_stops_trading(self):
+        s, tr, _ = self.go(trend(.12), 900)
+        self.assertEqual(s["status"], "target_reached"); self.assertGreaterEqual(s["wallet_krw"], 1e7 * .99)
+        self.assertEqual(tr[0]["side"], "long"); self.assertIsNone(s["position"])
+
+    def test_downtrend_goes_short(self):
+        s, tr, _ = self.go(trend(-.12), 900)
+        self.assertEqual(tr[0]["side"], "short"); self.assertEqual(s["status"], "target_reached")
+
+    def test_entry_pays_ask_plus_slippage_after_signal(self):
+        s, tr, mk = self.go(trend(.12), 1)
+        p = mk.price(T0)
+        self.assertAlmostEqual(tr[0]["price_usdt"], p * 1.0001 * 1.0005, places=6)
+        self.assertLess(mk.calls.index("1h"), mk.calls.index("book"))
+        self.assertAlmostEqual(s["wallet_krw"], 5e6 - 5e6 * 5 * .001, delta=60)
+
+    def test_leverage_cap(self):
+        s, _, _ = self.go(trend(.12), 1); p = s["position"]
+        self.assertLessEqual(p["qty"] * p["mark"] * 1400 / 5e6, 5.01)
+
+    def acct(self, qty_sign=1, stop=.05):
+        a = E.Account(E.Account.fresh(T0, 1400.0))
+        a.buy_or_short(T0, "XUSDT", qty_sign * 25e6 / 1400 / 100, 100.0, stop, "t"); return a
+
+    def bar(self, i, o, h, l, c): return dict(t=T0 + i * M, o=o, h=h, l=l, c=c, end=T0 + i * M + M - 1)
+
+    def test_stop_uses_level_before_the_bar_and_gap_fills_at_open(self):
+        a = self.acct(); a.replay([self.bar(0, 100, 110, 104, 105)])     # 같은 봉의 고가로 손절선을 올려 되팔지 않는다
+        self.assertIsNotNone(a.s["position"])
+        a.replay([self.bar(1, 90, 91, 89, 90)])                          # 손절선 104.5 아래에서 시작 -> 시가 체결
+        self.assertAlmostEqual(a.new_trades[-1]["price_usdt"], 90 * .9995)
+
+    def test_long_and_short_liquidation(self):
+        for sgn, bar in ((1, self.bar(0, 100, 100, 80, 80)), (-1, self.bar(0, 100, 125, 100, 125))):
+            a = self.acct(sgn, .5); a.replay([bar])
+            self.assertEqual(a.new_trades[-1]["reason"], "강제청산"); self.assertGreaterEqual(a.s["wallet_krw"], 0)
+            self.assertLess(a.s["wallet_krw"], 2.6e6)
+
+    def test_gap_through_zero_eliminates(self):
+        a = self.acct(1, .5); a.replay([self.bar(0, 70, 70, 70, 70)])
+        self.assertEqual(a.s["wallet_krw"], 0); E.finish(a, T0); self.assertEqual(a.s["status"], "eliminated")
+
+    def test_flat_round_trip_loses_costs_only(self):
+        a = self.acct(); a.close(T0, 100.0, "x")
+        self.assertAlmostEqual(a.s["wallet_krw"], 5e6 - 25e6 * (.001 + .0005 + .001), delta=20)
+
+    def test_week_end_closes(self):
+        s, _, _ = self.go(lambda t: 100 * math.exp(.002 * (t - T0) / 8.64e7 + wiggle(t, .004)), 1100)
+        self.assertEqual(s["status"], "week_finished"); self.assertIsNone(s["position"])
+
+    def test_sparse_and_frequent_runs_catch_the_same_stop(self):
+        px = lambda t: 100 * math.exp((.12 * (t - T0) / 8.64e7 + wiggle(t)) if t < T0 + 300 * M else -.2)
+        x = [next(t for t in self.go(px, n, g)[1] if t["action"] == "close") for n, g in ((60, 10), (6, 100))]
+        self.assertEqual(x[0]["time_kst"], x[1]["time_kst"]); self.assertEqual(x[0]["reason"], x[1]["reason"])
+
+    def test_data_gap_keeps_ledger_and_no_start_without_prices(self):
+        with tempfile.TemporaryDirectory() as d:
+            clock = [T0]; mk = Fake(trend(.12), clock, down=True); d = Path(d)
+            self.assertEqual(E.main(d, mk, lambda: clock[0]), 1); self.assertFalse((d / "state.json").exists())
+            mk.down = False; E.main(d, mk, lambda: clock[0]); before = (d / "state.json").read_bytes()
+            mk.down = True; clock[0] += 10 * M; self.assertEqual(E.main(d, mk, lambda: clock[0]), 0)
+            self.assertEqual(before, (d / "state.json").read_bytes())
+            b = json.loads((d / "briefing.json").read_text())
+            self.assertIn("실패", b["data_gap"])
+            for k in "updated_at started_at equity_krw cumulative_return_pct cash_krw positions strategy_summary trades_since_start status".split():
+                self.assertIn(k, b)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,52 @@
+name: Claude Paper Arena
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '3-59/10 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'claude/**'
+      - '.github/workflows/claude-arena.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: claude-arena
+  cancel-in-progress: false
+
+jobs:
+  paper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: python3 -m unittest discover -s claude/tests -v
+      # 장부는 main이 아니라 claude-arena 브랜치에만 쌓는다 (아침 스캔, Pages 빌드와 겹치지 않게)
+      - name: Open ledger branch
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          set +e; git ls-remote --exit-code --heads origin claude-arena >/dev/null; rc=$?; set -e
+          if [ "$rc" = 0 ]; then
+            git fetch --depth 1 origin claude-arena
+            git worktree add -B claude-arena "$RUNNER_TEMP/ledger" FETCH_HEAD
+          elif [ "$rc" = 2 ]; then
+            git worktree add --orphan -b claude-arena "$RUNNER_TEMP/ledger"
+          else
+            echo "ledger branch lookup failed"; exit 1
+          fi
+      - name: Run
+        run: python3 claude/engine.py --out "$RUNNER_TEMP/ledger/claude"
+      - name: Save ledger
+        working-directory: ${{ runner.temp }}/ledger
+        run: |
+          set -euo pipefail
+          git add claude
+          git diff --cached --quiet && exit 0
+          git commit -qm "Claude paper arena $(TZ=Asia/Seoul date '+%F %H:%M KST')"
+          git push origin claude-arena
