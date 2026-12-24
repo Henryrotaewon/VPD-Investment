@@ -7,6 +7,7 @@ LOOP_SECONDS="${LOOP_SECONDS:-19200}"      # 5시간 20분 (작업 한도 6시�
 INTERVAL="${INTERVAL:-600}"
 ENGINE="${ENGINE:-python3 claude/engine.py}"
 AUDIT="${AUDIT:-python3 claude/audit.py}"
+FUTURES="${FUTURES:-python3 claude/futures_check.py}"
 begin=$(date +%s); last_ok=1
 
 status() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["status"])' "$LEDGER/claude/briefing.json" 2>/dev/null || echo none; }
@@ -17,6 +18,7 @@ while true; do
   if $ENGINE --out "$LEDGER/claude" > "$RUNNER_TEMP/engine.log" 2>&1; then
     tail -n 3 "$RUNNER_TEMP/engine.log"
     if $AUDIT --out "$LEDGER/claude"; then last_ok=1; else last_ok=0; echo "::error::검산 불일치, briefing.json의 audit 참고"; fi
+    $FUTURES --out "$LEDGER/claude" || true      # 전날 선물 자료와 대조, 결과는 다음 실행의 briefing.json에 실림
     git -C "$LEDGER" add claude
     if ! git -C "$LEDGER" diff --cached --quiet; then
       git -C "$LEDGER" commit -qm "Claude paper arena $(TZ=Asia/Seoul date '+%F %H:%M KST')"

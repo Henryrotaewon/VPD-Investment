@@ -62,7 +62,7 @@ class T(unittest.TestCase):
         p = mk.price(T0)
         self.assertAlmostEqual(tr[0]["price_usdt"], p * 1.0001 * 1.0005, places=6)
         self.assertLess(mk.calls.index("1h"), mk.calls.index("book"))
-        self.assertAlmostEqual(s["wallet_krw"], 5e6 - 5e6 * 3 * .001, delta=60)
+        self.assertAlmostEqual(s["wallet_krw"], 5e6 - 5e6 * .001 / (1 / 3 + .001), delta=60)
 
     def test_leverage_cap(self):
         s, _, _ = self.go(trend(.12), 1); p = s["position"]
@@ -82,15 +82,14 @@ class T(unittest.TestCase):
                 E.LIMITS = old
 
     def test_position_opened_at_5x_is_never_added_to_beyond_the_verified_cap(self):
-        a = self.acct(); a.s["position"]["symbol"] = "BTCUSDT"; del a.s["position"]["lev"]
+        a = self.acct(); self.assertEqual(a.s["position"]["lev"], 5)
         clock = [T0 + 60 * M]; mk = Fake(lambda t: 100.0, clock)
         n = E.step(a.s, mk, lambda: clock[0])[0].new_trades
         self.assertEqual(n, [])
-        self.assertIn("확인하지 못함", E.briefing(a.s, clock[0], [])["data_gap"])
 
     def acct(self, qty_sign=1, stop=.05):
         a = E.Account(E.Account.fresh(T0, 1400.0))
-        a.buy_or_short(T0, "XUSDT", qty_sign * 25e6 / 1400 / 100, 100.0, stop, "t"); return a
+        a.buy_or_short(T0, "BTCUSDT", qty_sign * 25e6 / 1400 / 100, 100.0, stop, "t"); return a
 
     def bar(self, i, o, h, l, c): return dict(t=T0 + i * M, o=o, h=h, l=l, c=c, end=T0 + i * M + M - 1)
 
@@ -122,8 +121,17 @@ class T(unittest.TestCase):
     def test_long_and_short_liquidation(self):
         for sgn, bar in ((1, self.bar(0, 100, 100, 80, 80)), (-1, self.bar(0, 100, 125, 100, 125))):
             a = self.acct(sgn, .5); a.replay([bar])
-            self.assertEqual(a.new_trades[-1]["reason"], "강제청산"); self.assertGreaterEqual(a.s["wallet_krw"], 0)
-            self.assertLess(a.s["wallet_krw"], 2.6e6)
+            self.assertEqual(a.new_trades[-1]["reason"], "강제청산"); self.assertEqual(a.s["wallet_krw"], 0)
+        a = self.acct(1, .5); a.replay([self.bar(0, 100, 100, 81, 81)])       # 5배 롱: 청산은 약 -19.6%
+        self.assertIsNotNone(a.s["position"])
+
+    def test_opening_fits_margin_plus_fee(self):
+        s, tr, _ = self.go(trend(.12), 1); t = tr[0]; n = t["qty"] * t["price_usdt"] * 1400
+        self.assertLessEqual(n / 3 + n * .001, 5e6 + 1); self.assertGreater(n / 3 + n * .001, 5e6 * .999)
+
+    def test_tiers(self):
+        self.assertEqual(E.tier("PUMPUSDT", 11_000)[0], 75); self.assertEqual(E.tier("PUMPUSDT", 6e6)[:2], (5, .1))
+        self.assertEqual(E.tier("PUMPUSDT", 1e12)[0], 0); self.assertEqual(E.max_leverage("NOPEUSDT", E.CFG), 0)
 
     def test_gap_through_zero_eliminates(self):
         a = self.acct(1, .5); a.replay([self.bar(0, 70, 70, 70, 70)])

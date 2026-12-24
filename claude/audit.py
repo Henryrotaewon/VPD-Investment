@@ -8,6 +8,29 @@ from pathlib import Path
 
 START, FEE, SLIP, RATE_MIN = 5_000_000, 0.001, 0.0005, 0.0003 / 480
 KST = timezone(timedelta(hours=9)); M = 60_000
+TIERS = json.loads(Path(__file__).with_name("futures_rules.json").read_text(encoding="utf-8"))["symbols"]
+
+
+def bracket(sym, usdt):
+    return next((t for t in TIERS.get(sym, []) if usdt <= t[1]), [0, 0, 0.0, 1.0, 0.0])
+
+
+def margin_issues(trades):
+    """열거나 늘릴 때마다 배율이 구간표 한도 안인지, 개시증거금과 수수료가 그때 가진 돈 안인지 다시 계산."""
+    w, q, e, bad = float(START), 0.0, 0.0, []
+    for t in trades:
+        s, x, p, fx = (1 if t["side"] == "long" else -1), t["qty"], t["price_usdt"], t["usdtkrw"]
+        fee = x * p * fx * FEE
+        if t["action"] == "close":
+            w = 0.0 if t.get("liquidated") else max(0.0, w - fee + q * (p - e) * fx); q = e = 0.0; continue
+        total, lev = (abs(q) + x) * p, t.get("leverage_limit", 5.0)
+        have = w + q * (p - e) * fx
+        if lev > bracket(t["symbol"], total)[2]:
+            bad.append(f"{t['n']}번 거래의 {lev:g}배가 선물 구간표 한도를 넘음")
+        if total * fx / lev + fee > have * 1.001 + 5:       # 이자를 빼지 않은 값이라 0.1% 여유
+            bad.append(f"{t['n']}번 거래의 개시증거금과 수수료가 가진 돈보다 {total * fx / lev + fee - have:,.0f}원 많음")
+        e = (e * abs(q) + p * x) / (abs(q) + x); q += s * x; w -= fee
+    return bad
 
 
 def get(url):
@@ -55,11 +78,11 @@ def rebuild(trades):
     for t in trades:
         i = t["n"]
         s, x, p, fx = (1 if t["side"] == "long" else -1), t["qty"], t["price_usdt"], t["usdtkrw"]
-        w -= x * p * fx * (FEE + t.get("extra_fee_rate", 0.0))
+        w -= x * p * fx * FEE
         if t["action"] == "close":
             if abs(x - abs(q)) > 1e-9 * x:
                 bad.append(f"{i}번 청산 수량이 보유 수량과 다름")
-            w = max(0.0, w + q * (p - e) * fx); q = e = 0.0; opened = None
+            w = 0.0 if t.get("liquidated") else max(0.0, w + q * (p - e) * fx); q = e = 0.0; opened = None
         else:
             e = (e * abs(q) + p * x) / (abs(q) + x); q += s * x
             if t["action"] == "open":
@@ -78,7 +101,7 @@ def check_fill(t, bar):
                 candle=dict(open=o, high=h, low=l, close=c), ok=not (better or far))
 
 
-def missed_exit(bars, q, entry, best, stop, opened, wallet, fx, liq_from, maint):
+def missed_exit(bars, q, entry, best, stop, opened, wallet, fx, liq_from, sym):
     """보유 중이라고 적힌 동안 손절선이나 청산선을 넘은 분이 있으면 그 시각을 돌려준다."""
     s = 1 if q > 0 else -1
     for t in sorted(bars):
@@ -87,7 +110,8 @@ def missed_exit(bars, q, entry, best, stop, opened, wallet, fx, liq_from, maint)
         o, h, l, c = bars[t]; worst, top = (l, h) if s > 0 else (h, l)
         line = best * (1 - s * stop)
         eq = wallet + q * (worst - entry) * fx
-        if s * (worst - line) <= 0 or t >= liq_from and eq <= maint * abs(q) * worst * fx * 0.999:
+        n = abs(q) * worst; b = bracket(sym, n)
+        if s * (worst - line) <= 0 or t >= liq_from and eq <= max(0.0, n * b[3] - b[4]) * fx * 0.999:
             return t
         best = max(best, top) if s > 0 else min(best, top)
     return None
@@ -134,7 +158,7 @@ def audit(d, now, fetch=candles, ticker=get, previous=lambda name: None):
         live = {t: v for t, v in bars.items() if first <= t < end // M * M}
         if stop:                                      # 청산선은 지금 수량이 된 뒤(마지막 거래 뒤)부터 점검
             hit = missed_exit(live, q, e, opened["price_usdt"], stop, first, w, fx, ms(trades[-1]["time_kst"]) // M * M + M,
-                              1 - 1 / 1.18 if opened.get("leverage_limit", 5) <= 3 else 1 - 1 / 1.15)
+                              sym)
             if hit:
                 issues.append(f"{datetime.fromtimestamp(hit / 1000, KST):%m-%d %H:%M}에 손절선이나 청산선을 넘었는데 보유 중")
         # 이자: 보유한 분 수 x 포지션 금액으로 따로 계산
@@ -158,9 +182,7 @@ def audit(d, now, fetch=candles, ticker=get, previous=lambda name: None):
             est += held * t["price_usdt"] * t["usdtkrw"] * RATE_MIN * ((ms(nxt["time_kst"]) if nxt else end) - ms(t["time_kst"])) / M
         if abs(est - interest) > max(100 * len(trades), est * .35):
             issues.append(f"이자 {interest:.0f}원이 어림값 {est:.0f}원과 크게 다름")
-    for t in trades:                                  # 2번 거래부터는 연 순간의 배율이 한도 안이었는지 확인
-        if t["n"] > 1 and t["action"] == "open" and t["notional_krw"] > (t["wallet_krw"] + t["fee_krw"]) * t["leverage_limit"] * 1.002:
-            issues.append(f"{t['n']}번 거래가 배율 한도를 넘음")
+    issues += margin_issues(trades)
     diff = b["equity_krw"] - eq
     if abs(diff) > 2:
         issues.append(f"평가금액 {b['equity_krw']:,}원이 장부로 다시 계산한 {eq:,.0f}원과 다름")

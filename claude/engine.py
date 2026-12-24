@@ -10,13 +10,10 @@ KST = timezone(timedelta(hours=9))
 CFG = dict(
     start_krw=5_000_000, target_mult=2.0, days=7,
     leverage=5.0,            # 전략이 원하는 배율. 실제로는 아래 확인된 한도를 넘지 않는다
-    unverified_cap=3.0,      # 종목별 한도를 확인하지 못했을 때의 상한 (격리 마진의 가장 낮은 단계)
+    unverified_cap=3.0,      # 바이낸스 화면에서 직접 확인해 limits.json에 적기 전까지의 상한
     fee=0.0010,              # 한쪽 수수료
     slip=0.0005,             # 호가를 훑은 체결가에 더하는 불리한 미끄러짐, 한쪽
     interest_per_min=0.0003 / 480,  # 8시간 0.03% 가정, 포지션 전체 금액에 부과
-    # 강제청산: 자산/부채가 3배 단계 1.18, 그보다 높은 배율 1.15가 될 때. 평가금액/포지션 비율로 바꾸면 아래 값
-    maint_3x=1 - 1 / 1.18, maint_5x=1 - 1 / 1.15,
-    liq_fee=0.015,
     stop_days=1.0,           # 추적 손절 폭 = 하루치 변동성 x 1
     min_stop=0.02, max_stop=0.12,
     add_below=0.75,          # 포지션이 목표의 75% 아래로 줄면 채움 (이익 재투자)
@@ -24,7 +21,7 @@ CFG = dict(
 )
 STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 PYUSD RLUSD USDS USDG XUSD BFUSD USDD GUSD LUSD FRAX EUR EURI AEUR GBP TRY BRL JPY AUD "
              "PAXG XAUT WBTC WBETH BNSOL WETH STETH".split())
-STRATEGY = ("1일과 3일 추세가 비트코인 방향과 함께 가는 거래대금 상위 코인 하나를 롱 또는 숏으로 잡아요. 배율은 5배까지, 한도를 확인하지 못한 종목은 3배까지예요. "
+STRATEGY = ("1일과 3일 추세가 비트코인 방향과 함께 가는 거래대금 상위 코인 하나를 롱 또는 숏으로 잡아요. 선물 교차 증거금으로 계산하고, 최대 배율을 바이낸스에서 직접 확인하기 전에는 3배까지만 써요. "
             "익절선 없이 하루 변동폭만큼 되밀리면 팔고, 오르면 이익을 다시 실어요.")
 
 
@@ -32,17 +29,30 @@ LIMITS = Path(__file__).with_name("limits.json")
 APPROVED = Path(__file__).with_name("approved_corrections.json")
 
 
-def max_leverage(sym, cfg):
-    """사람이 바이낸스에서 확인해 limits.json에 적은 종목만 3배를 넘길 수 있다."""
+_R = json.loads(Path(__file__).with_name("futures_rules.json").read_text(encoding="utf-8"))
+RULES, RULES_DATE = _R["symbols"], _R["as_of"]
+
+
+def tier(sym, notional_usdt):
+    """USDT 무기한 배율 구간표에서 이 포지션 금액의 (최대 배율, 유지증거금률, 공제액)."""
+    for lo, hi, lev, mmr, cum in RULES[sym]:
+        if notional_usdt <= hi:
+            return lev, mmr, cum
+    return 0.0, 1.0, 0.0        # 표의 가장 큰 구간보다 크면 열 수 없음
+
+
+def max_leverage(sym, cfg, notional_usdt=0.0):
+    """전략 상한, 직접 확인한 한도(없으면 3배), 구간표 한도 중 가장 작은 값."""
     known = json.loads(LIMITS.read_text(encoding="utf-8")) if LIMITS.exists() else {}
     cap = known.get(sym, {}).get("max_leverage", cfg["unverified_cap"])
-    return min(cfg["leverage"], float(cap))
+    return min(cfg["leverage"], float(cap), tier(sym, notional_usdt)[0] if sym in RULES else 0.0)
 
 
-def held(p):
-    """보유 포지션의 배율과 유지비율. 이 칸이 생기기 전에 연 포지션은 5배로 열렸다."""
-    lev = p.get("lev", 5.0)
-    return lev, CFG["maint_3x"] if lev <= 3 else CFG["maint_5x"]
+def liquidation_price(p, wallet_usdt):
+    """교차 증거금: 지갑 + 미실현손익 = 유지증거금이 되는 가격."""
+    q = p["qty"]
+    _, mmr, cum = tier(p["symbol"], abs(q) * p["mark"])
+    return (q * p["entry"] - wallet_usdt - cum) / (q - mmr * abs(q))
 
 
 class DataGap(Exception):
@@ -77,12 +87,14 @@ class Live:
 
     def margin_ok(self, sym):
         s = self._get(self.BN + "exchangeInfo?symbol=" + sym)["symbols"][0]
+        if sym not in RULES:
+            return False
         return s["status"] == "TRADING" and bool(s.get("isMarginTradingAllowed"))
 
     def universe(self, cfg):
         info = self._get(self.BN + "exchangeInfo")
         ok = {s["symbol"] for s in info["symbols"] if s["quoteAsset"] == "USDT" and s["status"] == "TRADING"
-              and s.get("isMarginTradingAllowed") and s["baseAsset"] not in STABLE}
+              and s.get("isMarginTradingAllowed") and s["baseAsset"] not in STABLE and s["symbol"] in RULES}
         t = [x for x in self._get(self.BN + "ticker/24hr") if x["symbol"] in ok]
         t = [x for x in t if float(x["quoteVolume"]) >= cfg["min_quote_volume"]]
         t.sort(key=lambda x: -float(x["quoteVolume"]))
@@ -177,16 +189,18 @@ class Account:
         self._log(ms, "add" if p else "open", sym, dqty, price, fee, reason, stop_frac=self.s["position"]["stop"],
                   leverage_limit=self.s["position"].get("lev", 5.0))
 
-    def close(self, ms, raw, reason, extra_fee=0.0):
+    def close(self, ms, raw, reason, wiped=False):
         p, fx = self.s["position"], self.s["usdtkrw"]
         f = raw * (1 - math.copysign(self.cfg["slip"], p["qty"]))
         n = abs(p["qty"]) * f * fx
-        fee = n * (self.cfg["fee"] + extra_fee)
+        fee = n * self.cfg["fee"]
         pnl = p["qty"] * (f - p["entry"]) * fx
         self.s["wallet_krw"] = max(0.0, self.s["wallet_krw"] + pnl - fee)   # 빚은 남지 않는다고 가정
+        if wiped:            # 교차 증거금 강제청산: 남은 증거금을 모두 잃는 것으로 본다
+            self.s["wallet_krw"] = 0.0
         self.s["position"] = None
         self._log(ms, "close", p["symbol"], p["qty"], f, fee, reason, pnl,
-                  extra_fee_rate=extra_fee, interest_krw=round(p["interest_krw"], 2), raw_price_usdt=raw)
+                  liquidated=wiped, interest_krw=round(p["interest_krw"], 2), raw_price_usdt=raw)
 
     # 지난 실행 뒤의 1분봉을 순서대로 되짚는다. 손절과 청산은 미리 걸어 둔 주문으로 본다.
     def replay(self, bars):
@@ -209,16 +223,14 @@ class Account:
             self.s["wallet_krw"] -= cost; p["interest_krw"] += cost
             self.s["interest_total_krw"] = self.s.get("interest_total_krw", 0.0) + cost
             stop = p["best"] * (1 - sgn * p["stop"])
-            # 청산가: 평가금액 = 유지비율 x 포지션 금액이 되는 가격
-            q, w = p["qty"], self.s["wallet_krw"] / self.s["usdtkrw"]
-            liq = (q * p["entry"] - w) / (q - held(p)[1] * abs(q))
+            liq = liquidation_price(p, self.s["wallet_krw"] / self.s["usdtkrw"])
             hit_stop, hit_liq = sgn * (worst - stop) <= 0, sgn * (worst - liq) <= 0
             # 체결가는 기준선, 그 분의 시가, 종가 중 가장 불리한 값. 있었던 가격보다 좋게 체결하지 않는다
             bad = min if sgn > 0 else max
             if hit_stop and sgn * (stop - liq) > 0:
                 return self.close(b["t"], bad(stop, b["o"], b["c"]), "추적 손절")
             if hit_liq:
-                return self.close(b["t"], bad(liq, b["o"], b["c"]), "강제청산", cfg["liq_fee"])
+                return self.close(b["t"], bad(liq, b["o"], b["c"]), "강제청산", wiped=True)
             if sgn * (top - p["best"]) > 0:
                 p["best"] = top
                 if sgn * (b["c"] - top * (1 - sgn * p["stop"])) <= 0:   # 새 고점 뒤 같은 분에 되밀려 끝난 경우
@@ -227,20 +239,29 @@ class Account:
             pending = self.net(b["c"]) >= cfg["start_krw"] * cfg["target_mult"]
 
 
-def order(acct, mk, sym, direction, target_notional_krw, stop, now, reason):
-    """신호가 정해진 뒤 새로 받은 호가로만 체결한다."""
+def order(acct, mk, sym, direction, stop, now, reason):
+    """신호가 정해진 뒤 새로 받은 호가로만 체결한다. 크기는 증거금이 허락하는 만큼.
+
+    열린 뒤 포지션/배율(개시증거금) + 이번 수수료가 평가금액을 넘지 않아야 한다.
+    """
     cfg, s = acct.cfg, acct.s
     if not mk.margin_ok(sym):
         return False
-    cap = max_leverage(sym, cfg)
-    book = mk.book(sym)
-    levels = book["asks" if direction > 0 else "bids"]
-    qty = target_notional_krw / s["usdtkrw"] / levels[0][0]
-    if qty * levels[0][0] < cfg["min_order_usdt"]:
+    book = mk.book(sym); fx = s["usdtkrw"]
+    levels = book["asks" if direction > 0 else "bids"]; out = book["bids" if direction > 0 else "asks"][0][0]
+    p = s["position"]; eq = acct.equity(out) / fx; have = abs(p["qty"]) * out if p else 0.0
+    lev = max_leverage(sym, cfg, eq * max_leverage(sym, cfg))
+    if lev < 1:
         return False
+    usdt = (eq - have / lev) / (1 / lev + cfg["fee"])
+    if usdt < cfg["min_order_usdt"]:
+        return False
+    qty = usdt / levels[0][0]
+    for _ in range(3):       # 호가를 훑은 실제 체결가로 증거금을 다시 맞춘다
+        price = walk(levels, qty) * (1 + direction * cfg["slip"])
+        qty = min(qty, usdt / price)
     price = walk(levels, qty) * (1 + direction * cfg["slip"])
-    acct.buy_or_short(now(), sym, direction * qty, price, stop, reason,
-                      mark=book["bids" if direction > 0 else "asks"][0][0], lev=cap)
+    acct.buy_or_short(now(), sym, direction * qty, price, stop, reason, mark=out, lev=lev)
     return True
 
 
@@ -285,7 +306,7 @@ def step(state, mk, now, cfg=CFG):
             eq = a.equity(); want = eq * max_leverage(p["symbol"], cfg); have = abs(p["qty"]) * p["mark"] * fx
             if have < cfg["add_below"] * want:
                 sgn = 1 if p["qty"] > 0 else -1
-                order(a, mk, p["symbol"], sgn, want - have, None, now, "이익 재투자")
+                order(a, mk, p["symbol"], sgn, None, now, "이익 재투자")
         else:
             best, btc = None, 0.0
             for sym in mk.universe(cfg):
@@ -300,7 +321,7 @@ def step(state, mk, now, cfg=CFG):
             if best:
                 sym, z, dv = best; d = 1 if z > 0 else -1
                 stop = min(cfg["max_stop"], max(cfg["min_stop"], dv * cfg["stop_days"]))
-                order(a, mk, sym, d, a.equity() * max_leverage(sym, cfg), stop, now, f"추세 점수 {z:.2f}")
+                order(a, mk, sym, d, stop, now, f"추세 점수 {z:.2f}")
         s["last_signal_hour"] = hour
     finish(a, now())
     s["last_ok_ms"] = now()
@@ -334,7 +355,7 @@ def correct(a, now):
         if c["id"] in done:
             continue
         p = s["position"]
-        if not p or p["symbol"] != c["symbol"] or s["trades"] != c["trade_n"]:
+        if not p or p["symbol"] != c["symbol"] or s["trades"] - len(done) != c["trade_n"]:
             notes.append(f"승인된 정정 {c['id']}을 자동으로 적용하지 못함")
             continue
         f, fee0 = c["factor"], s["start_wallet_krw"] - (s["wallet_krw"] + p["interest_krw"])
@@ -368,18 +389,21 @@ def briefing(s, now, notes, cfg=CFG):
     a = Account(s, cfg); p, fx = s["position"], s["usdtkrw"]
     eq, pos, used = a.equity(), [], 0.0
     if p:
-        val = abs(p["qty"]) * p["mark"] * fx; used = val / held(p)[0]
+        val = abs(p["qty"]) * p["mark"] * fx; used = val / p["lev"]; usdt = abs(p["qty"]) * p["mark"]
+        lim, mmr, cum = tier(p["symbol"], usdt); keep = max(0.0, usdt * mmr - cum) * fx
         sgn = 1 if p["qty"] > 0 else -1
         pos = [dict(name=p["symbol"].removesuffix("USDT"), exchange="binance", side="long" if sgn > 0 else "short",
                     value_krw=round(val), weight_pct=round(val / eq * 100, 1) if eq > 0 else None,
                     unrealized_pct=round(sgn * (p["mark"] / p["entry"] - 1) * 100, 2),
                     unrealized_krw=round(p["qty"] * (p["mark"] - p["entry"]) * fx),
                     entry_usdt=p["entry"], mark_usdt=p["mark"], stop_usdt=p["best"] * (1 - sgn * p["stop"]),
-                    opened_at=iso(p["opened_ms"]), leverage_limit_used=held(p)[0],
-                    leverage_basis="limits.json에 적은 확인된 한도" if max_leverage(p["symbol"], cfg) > cfg["unverified_cap"]
-                    else "종목별 한도를 확인하지 못해 격리 마진의 가장 낮은 단계인 3배로 제한")]
-        if held(p)[0] > max_leverage(p["symbol"], cfg):
-            notes = notes + [f"{pos[0]['name']}를 {held(p)[0]:g}배까지 거래할 수 있는지 확인하지 못함"]
+                    opened_at=iso(p["opened_ms"]), leverage=p["lev"],
+                    initial_margin_krw=round(used), maintenance_margin_krw=round(keep),
+                    margin_ratio_pct=round(keep / eq * 100, 2) if eq > 0 else None,
+                    liquidation_usdt=max(0.0, liquidation_price(p, s["wallet_krw"] / fx)),
+                    futures_max_leverage_at_size=lim, futures_rules_as_of=RULES_DATE,
+                    leverage_basis="바이낸스 화면에서 직접 확인한 한도" if p["symbol"] in json.loads(LIMITS.read_text(encoding="utf-8"))
+                    else "구간표 한도 안이지만 바이낸스에서 직접 확인하기 전이라 3배로 제한")]
     return dict(agent="claude", mode="paper", updated_at=iso(now), prices_as_of=iso(p.get("mark_ms", s["last_ok_ms"]) if p else s["last_ok_ms"]),
                 started_at=iso(s["started_ms"]), ends_at=iso(s["end_ms"]), status=s["status"],
                 start_krw=cfg["start_krw"], equity_krw=round(eq),
@@ -388,9 +412,10 @@ def briefing(s, now, notes, cfg=CFG):
                 cash_krw=round(max(0.0, eq - used)), positions=pos, strategy_summary=STRATEGY,
                 trades_since_start=s["trades"] - len(s.get("corrections_applied", [])),
                 corrections_applied=s.get("corrections_applied", []), usdtkrw=round(fx, 2), fx_sources=s.get("fx_sources"),
-                last_scan=s.get("last_scan"), data_gap="; ".join(notes) or None,
-                note="weight_pct는 빌린 돈까지 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. "
-                     "cash_krw는 증거금을 뺀 여유 금액. 가격은 바이낸스 현물, 이자와 청산은 가정값.")
+                last_scan=s.get("last_scan"), data_gap="; ".join(notes) or None, futures_check=s.get("futures_check"),
+                note="weight_pct는 배율을 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. cash_krw는 개시증거금을 뺀 "
+                     "사용 가능 금액. 바이낸스 USDT 무기한 선물의 교차 증거금 규칙으로 계산하되, 실시간 가격은 바이낸스 현물을 대신 쓰고 "
+                     "선물 가격과 펀딩은 다음 날 공개 자료로 대조함(futures_check).")
 
 
 def main(out, mk=None, now=None):
@@ -398,6 +423,9 @@ def main(out, mk=None, now=None):
     mk = mk or Live(); out = Path(out); out.mkdir(parents=True, exist_ok=True)
     f = out / "state.json"
     state = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+    g = out / "futures_check.jsonl"
+    if state and g.exists():
+        state["futures_check"] = json.loads(g.read_text(encoding="utf-8").splitlines()[-1])
     before = json.dumps(state)
     if state and state["status"] != "running":
         print("대결 종료:", state["status"]); return 0
@@ -423,7 +451,7 @@ def main(out, mk=None, now=None):
         h.write(json.dumps(dict(time_kst=b["updated_at"], usdtkrw=s["usdtkrw"], fx_sources=s["fx_sources"],
                                 symbol=p and p["symbol"], qty=p and p["qty"], entry_usdt=p and p["entry"],
                                 mark_usdt=p and p["mark"], mark_ms=p and p["mark_ms"], best_usdt=p and p["best"],
-                                stop_frac=p and p["stop"], maint=p and held(p)[1], interest_total_krw=s.get("interest_total_krw", 0.0),
+                                stop_frac=p and p["stop"], lev=p and p["lev"], interest_total_krw=s.get("interest_total_krw", 0.0),
                                 wallet_krw=s["wallet_krw"], equity_krw=a.equity(), last_scan=s.get("last_scan")),
                            ensure_ascii=False) + "\n")
     e = out / "equity.csv"; new = not e.exists()

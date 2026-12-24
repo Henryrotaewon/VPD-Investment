@@ -44,11 +44,11 @@ class T(unittest.TestCase):
 
     def test_approved_correction_equals_a_3x_position_from_the_start(self):
         px = lambda t: 100 * math.exp(.02 * (t - T0) / 8.64e7 + wiggle(t)); old = E.APPROVED, E.max_leverage
-        c = [dict(id="x", trade_n=1, symbol="BTCUSDT", factor=.6, leverage=3.0, approved_at="", reason="r")]
+        c = [dict(id="x", trade_n=1, symbol="BTCUSDT", factor=.201 / (1 / 3 + .001), leverage=3.0, approved_at="", reason="r")]
         try:
             E.APPROVED = self.d / "none.json"; b3 = self.play(px, 30)[0]            # 처음부터 3배
             for f in self.d.iterdir(): f.unlink()
-            E.max_leverage = lambda s, c: 5.0; clock0 = self.play(px, 12, check=False)[0]
+            E.max_leverage = lambda s, c, n=0: 5.0; clock0 = self.play(px, 12, check=False)[0]
             self.assertGreater(clock0["positions"][0]["weight_pct"], 450)
             past = {n: (self.d / n).read_bytes() for n in ("trades.jsonl", "equity.csv", "runs.jsonl")}
             E.max_leverage = old[1]; f = self.d.parent / (self.d.name + "-ok.json"); f.write_text(json.dumps(c)); E.APPROVED = f
