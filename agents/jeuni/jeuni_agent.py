@@ -6,7 +6,7 @@ eliminated at 0 valuation, first to 2x (10,000,000 KRW) within one week wins.
 Venues: Upbit, Bithumb, Binance (Bitget excluded).
 Public market data only. No real orders, no credentials.
 """
-import argparse, json, math, os, sys, time, urllib.request
+import argparse, fcntl, json, math, os, sys, time, urllib.request
 from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
@@ -435,8 +435,15 @@ def main():
     if args.report:
         print(json.dumps(report(st), ensure_ascii=False, indent=1))
         return
+    lock = open(os.path.join(HERE, ".lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("another runner holds the lock; exiting", file=sys.stderr)
+        return
     while True:
         try:
+            st = load_state()
             rep = step(st)
             print(json.dumps(rep, ensure_ascii=False), flush=True)
             if st["status"] != "running":

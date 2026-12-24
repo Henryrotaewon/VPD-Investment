@@ -8,8 +8,14 @@ cash = st["start_capital"]
 spot = {}
 lev_margin = 0.0
 fees = 0.0
-for line in open(os.path.join(HERE, "ledger.jsonl"), encoding="utf-8"):
-    ev = json.loads(line)
+events = [json.loads(l) for l in open(os.path.join(HERE, "ledger.jsonl"), encoding="utf-8")]
+voided = set()
+for ev in events:
+    if ev["type"] == "correction":
+        voided.update(ev.get("void_ts", []))
+for ev in events:
+    if ev.get("ts") in voided:
+        continue
     t = ev["type"]
     if t == "buy":
         cash -= ev["krw"]; fees += ev["fee"]
