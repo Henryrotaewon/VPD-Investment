@@ -428,7 +428,7 @@ def report(st, eq=None):
     if st["lev"]:
         value = lev_margin_value(st)
         lev = {"symbol": st["lev"]["symbol"], "side": st["lev"]["side"],
-               "leverage": lev.get("leverage", 5.0), "margin_value": value,
+               "leverage": st["lev"].get("leverage", 5.0), "margin_value": value,
                "weight_pct": value / eq * 100 if eq else 0}
     return {"agent": st["agent"], "status": st["status"], "ts": now().isoformat(),
             "started_at": st["started_at"], "ends_at": st["ends_at"],
