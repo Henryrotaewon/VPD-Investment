@@ -18,6 +18,8 @@ class Fake:
 
     def universe(self, cfg): return ["BTCUSDT"]
 
+    def margin_ok(self, sym): return getattr(self, "margin", True)
+
     def klines(self, sym, interval, start_ms=None, limit=100):
         self.calls.append(interval)
         w = M if interval == "1m" else 60 * M
@@ -59,11 +61,31 @@ class T(unittest.TestCase):
         p = mk.price(T0)
         self.assertAlmostEqual(tr[0]["price_usdt"], p * 1.0001 * 1.0005, places=6)
         self.assertLess(mk.calls.index("1h"), mk.calls.index("book"))
-        self.assertAlmostEqual(s["wallet_krw"], 5e6 - 5e6 * 5 * .001, delta=60)
+        self.assertAlmostEqual(s["wallet_krw"], 5e6 - 5e6 * 3 * .001, delta=60)
 
     def test_leverage_cap(self):
         s, _, _ = self.go(trend(.12), 1); p = s["position"]
-        self.assertLessEqual(p["qty"] * p["mark"] * 1400 / 5e6, 5.01)
+        self.assertLessEqual(p["qty"] * p["mark"] * 1400 / 5e6, 3.01)
+
+    def test_limit_is_checked_before_opening(self):
+        clock = [T0]; mk = Fake(trend(.12), clock); mk.margin = False
+        self.assertIsNone(E.step(None, mk, lambda: clock[0])[0].s["position"])       # 마진 거래가 안 되면 열지 않음
+        with tempfile.TemporaryDirectory() as d:
+            old, E.LIMITS = E.LIMITS, Path(d) / "limits.json"
+            try:
+                for cap, want in ((2, 2), (5, 5), (20, 5)):
+                    E.LIMITS.write_text(json.dumps({"BTCUSDT": {"max_leverage": cap}}))
+                    self.assertEqual(E.max_leverage("BTCUSDT", E.CFG), want)
+                self.assertEqual(E.max_leverage("PUMPUSDT", E.CFG), 3)
+            finally:
+                E.LIMITS = old
+
+    def test_position_opened_at_5x_is_never_added_to_beyond_the_verified_cap(self):
+        a = self.acct(); a.s["position"]["symbol"] = "BTCUSDT"; del a.s["position"]["lev"]
+        clock = [T0 + 60 * M]; mk = Fake(lambda t: 100.0, clock)
+        n = E.step(a.s, mk, lambda: clock[0])[0].new_trades
+        self.assertEqual(n, [])
+        self.assertIn("확인하지 못함", E.briefing(a.s, clock[0], [])["data_gap"])
 
     def acct(self, qty_sign=1, stop=.05):
         a = E.Account(E.Account.fresh(T0, 1400.0))

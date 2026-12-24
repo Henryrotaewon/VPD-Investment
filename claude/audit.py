@@ -6,7 +6,7 @@ import argparse, json, os, subprocess, urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-START, FEE, SLIP, RATE_MIN, MAINT, LEV = 5_000_000, 0.001, 0.0005, 0.0003 / 480, 0.10, 5.0
+START, FEE, SLIP, RATE_MIN = 5_000_000, 0.001, 0.0005, 0.0003 / 480
 KST = timezone(timedelta(hours=9)); M = 60_000
 
 
@@ -64,7 +64,7 @@ def check_fill(t, bar):
                 candle=dict(open=o, high=h, low=l, close=c), ok=not (better or far))
 
 
-def missed_exit(bars, q, entry, best, stop, opened, wallet, fx, liq_from):
+def missed_exit(bars, q, entry, best, stop, opened, wallet, fx, liq_from, maint):
     """보유 중이라고 적힌 동안 손절선이나 청산선을 넘은 분이 있으면 그 시각을 돌려준다."""
     s = 1 if q > 0 else -1
     for t in sorted(bars):
@@ -73,7 +73,7 @@ def missed_exit(bars, q, entry, best, stop, opened, wallet, fx, liq_from):
         o, h, l, c = bars[t]; worst, top = (l, h) if s > 0 else (h, l)
         line = best * (1 - s * stop)
         eq = wallet + q * (worst - entry) * fx
-        if s * (worst - line) <= 0 or t >= liq_from and eq <= MAINT * abs(q) * worst * fx * 0.999:
+        if s * (worst - line) <= 0 or t >= liq_from and eq <= maint * abs(q) * worst * fx * 0.999:
             return t
         best = max(best, top) if s > 0 else min(best, top)
     return None
@@ -119,7 +119,8 @@ def audit(d, now, fetch=candles, ticker=get, previous=lambda name: None):
         first = t0 // M * M + M
         live = {t: v for t, v in bars.items() if first <= t < end // M * M}
         if stop:                                      # 청산선은 지금 수량이 된 뒤(마지막 거래 뒤)부터 점검
-            hit = missed_exit(live, q, e, opened["price_usdt"], stop, first, w, fx, ms(trades[-1]["time_kst"]) // M * M + M)
+            hit = missed_exit(live, q, e, opened["price_usdt"], stop, first, w, fx, ms(trades[-1]["time_kst"]) // M * M + M,
+                              1 - 1 / 1.18 if opened.get("leverage_limit", 5) <= 3 else 1 - 1 / 1.15)
             if hit:
                 issues.append(f"{datetime.fromtimestamp(hit / 1000, KST):%m-%d %H:%M}에 손절선이나 청산선을 넘었는데 보유 중")
         # 이자: 보유한 분 수 x 포지션 금액으로 따로 계산
@@ -143,6 +144,9 @@ def audit(d, now, fetch=candles, ticker=get, previous=lambda name: None):
             est += held * t["price_usdt"] * t["usdtkrw"] * RATE_MIN * ((ms(nxt["time_kst"]) if nxt else end) - ms(t["time_kst"])) / M
         if abs(est - interest) > max(100 * len(trades), est * .35):
             issues.append(f"이자 {interest:.0f}원이 어림값 {est:.0f}원과 크게 다름")
+    for t in trades:                                  # 2번 거래부터는 연 순간의 배율이 한도 안이었는지 확인
+        if t["n"] > 1 and t["action"] == "open" and t["notional_krw"] > (t["wallet_krw"] + t["fee_krw"]) * t["leverage_limit"] * 1.002:
+            issues.append(f"{t['n']}번 거래가 배율 한도를 넘음")
     diff = b["equity_krw"] - eq
     if abs(diff) > 2:
         issues.append(f"평가금액 {b['equity_krw']:,}원이 장부로 다시 계산한 {eq:,.0f}원과 다름")
