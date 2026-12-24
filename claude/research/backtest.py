@@ -147,6 +147,7 @@ def main():
     cells = {n: list(range(a, b, 12)) for n, a, b in (("앞", 96, sp - 168), ("뒤", sp, H - 168))}
     print("대결 수", {k: len(v) for k, v in cells.items()}); G = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
     def row(name, P, **kw):
+        nonlocal cells
         o = []
         for c in cells.values():
             r = np.array([contest(A, P, h, **kw) for h in c]); x = r[:, 0]; g = kw.get("goal", 2.0)
@@ -154,20 +155,22 @@ def main():
         print(f"{name:34s} 앞: {o[0]}   뒤: {o[1]}", flush=True)
     kinds = ["trend", "trend_nobtc", "trend_accel", "trend_vol", "surge", "reversal", "rev6", "short_only", "long_only", "random"]
     PP = {k: picks(F, btc, k) for k in kinds}
-    print("== 신호 비교 (5배, 하루 변동폭 손절)")
-    for k in kinds: row(k, PP[k], lev=5, k=1.0)
-    print("== 현재 신호: 배율 x 손절 폭 x 문턱")
-    Z = {z: picks(F, btc, "trend", z) for z in (.8, 1.2, 1.6, 2.0)}
-    for lev in (3, 5, 10):
-        for k in (1.0, 1.5, 2.0):
-            for z in Z: row(f"{lev}배 손절 {k} 문턱 {z}", Z[z], lev=lev, k=k, hi=.12 if k <= 1 else .18 if k < 2 else .24)
-    print("== 지금 위치에서 남은 목표 1.70배, 6일")
-    for lev in (3, 5):
-        for k in (1.0, 1.5):
-            for z in Z: row(f"1.70배 목표 {lev}배 손절 {k} 문턱 {z}", Z[z], lev=lev, k=k, hi=.12 if k <= 1 else .18, goal=1.7, days=6)
-    N1 = {z: picks(F, btc, "trend_nobtc", z) for z in (1.2, 1.6)}
-    for z in N1: row(f"비트코인 조건 없음 5배 문턱 {z}", N1[z], lev=5, k=1.0)
-    for v in (.04, .06): row(f"5배 변동성 {v} 이상 문턱 1.2", picks(F, btc, "trend", 1.2, v), lev=5, k=1.0)
+    old = dict(cells); Z = {z: picks(F, btc, "trend", z) for z in (.8, 1.6, 1.8, 2.0, 2.2, 2.5)}
+    print("== 고른 값 주변, 12시간 간격 시작 (원래 표본)")
+    for lev in (5, 3):
+        for k, hi in ((1.0, .12), (1.25, .15), (1.5, .18), (1.75, .21)):
+            for z in ((.8, 1.8, 2.0, 2.2, 2.5) if k > 1 else (.8,)): row(f"{lev}배 손절 {k} 문턱 {z}", Z[z], lev=lev, k=k, hi=hi)
+    cells = {n: [h + 5 for h in v] for n, v in old.items()}
+    print("== 시작 시각을 5시간 옮긴 표본")
+    for lev in (5, 3):
+        for k, hi, z in ((1.0, .12, .8), (1.5, .18, 2.0)):
+            row(f"{lev}배 손절 {k} 문턱 {z}", Z[z], lev=lev, k=k, hi=hi); row(f"1.70배 목표 {lev}배 손절 {k} 문턱 {z}", Z[z], lev=lev, k=k, hi=hi, goal=1.7, days=6)
+    print("== 겹치지 않는 주 단위")
+    for lev, k, hi, z in ((5, 1.0, .12, .8), (5, 1.5, .18, 2.0), (3, 1.0, .12, .8), (3, 1.5, .18, 2.0)):
+        out = []
+        for off in range(0, 168, 24):
+            w = [contest(A, Z[z], h, lev=lev, k=k, hi=hi)[0] for h in range(96 + off, H - 168, 168)]; out.append((sum(x >= 2 for x in w), len(w), sum(x < .2 for x in w)))
+        print(f"{lev}배 손절 {k} 문턱 {z} 요일별 (2배, 주 수, 20%미만)", out, flush=True)
 
 
 if __name__ == "__main__":
