@@ -1,37 +1,39 @@
 {
  "agent": "claude",
  "mode": "paper",
- "updated_at": "2026-12-25T02:30:03+09:00",
+ "updated_at": "2026-12-25T02:30:29+09:00",
  "prices_as_of": "2026-12-25T02:30:00+09:00",
  "started_at": "2026-12-25T01:26:13+09:00",
  "ends_at": "2027-01-01T01:26:13+09:00",
  "status": "running",
  "start_krw": 5000000,
- "equity_krw": 5284524,
+ "equity_krw": 5284409,
  "cumulative_return_pct": 5.69,
- "equity_if_closed_now_krw": 5246531,
- "cash_krw": 217101,
+ "equity_if_closed_now_krw": 5246430,
+ "cash_krw": 218870,
  "positions": [
   {
    "name": "PUMP",
    "exchange": "binance",
    "side": "long",
-   "value_krw": 25337116,
-   "weight_pct": 479.5,
+   "value_krw": 25327697,
+   "weight_pct": 479.3,
    "unrealized_pct": 1.24,
-   "unrealized_krw": 310571,
+   "unrealized_krw": 310455,
    "entry_usdt": 0.003034344855309971,
    "mark_usdt": 0.003072,
    "stop_usdt": 0.002863572703701008,
-   "opened_at": "2026-12-25T01:26:27+09:00"
+   "opened_at": "2026-12-25T01:26:27+09:00",
+   "leverage_limit_used": 5.0,
+   "leverage_limit_verified": false
   }
  ],
- "strategy_summary": "1일과 3일 추세가 비트코인 방향과 함께 가는 거래대금 상위 코인 하나에 최대 5배로 롱 또는 숏을 잡아요. 익절선 없이 하루 변동폭만큼 되밀리면 팔고, 오르면 이익을 다시 실어요.",
+ "strategy_summary": "1일과 3일 추세가 비트코인 방향과 함께 가는 거래대금 상위 코인 하나를 롱 또는 숏으로 잡아요. 배율은 5배까지, 한도를 확인하지 못한 종목은 3배까지예요. 익절선 없이 하루 변동폭만큼 되밀리면 팔고, 오르면 이익을 다시 실어요.",
  "trades_since_start": 1,
- "usdtkrw": 1345.0,
+ "usdtkrw": 1344.5,
  "fx_sources": {
   "upbit": 1344.0,
-  "bithumb": 1346.0
+  "bithumb": 1345.0
  },
  "last_scan": {
   "time_kst": "2026-12-25T01:26:26+09:00",
@@ -39,18 +41,18 @@
   "pick": "PUMPUSDT",
   "score": 1.7
  },
- "data_gap": null,
+ "data_gap": "PUMP를 5배까지 거래할 수 있는지 확인하지 못함",
  "note": "weight_pct는 빌린 돈까지 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. cash_krw는 증거금을 뺀 여유 금액. 가격은 바이낸스 현물, 이자와 청산은 가정값.",
  "audit": {
   "ok": true,
-  "checked_at": "2026-12-25T02:30:03+09:00",
-  "rebuilt_equity_krw": 5284524,
-  "diff_krw": -0.4,
+  "checked_at": "2026-12-25T02:30:29+09:00",
+  "rebuilt_equity_krw": 5284409,
+  "diff_krw": 0.05,
   "fills_checked": 1,
   "fills_total": 1,
   "issues": [],
   "price_now_usdt": 0.003072,
-  "upbit_diff_pct": -0.29,
-  "bithumb_diff_pct": -1.35
+  "upbit_diff_pct": -0.25,
+  "bithumb_diff_pct": -1.31
  }
 }
