@@ -1,0 +1,9 @@
+{"type": "start", "capital": 5000000.0, "target": 10000000.0, "ts": "2026-12-25T01:11:29.912182+09:00"}
+{"type": "buy", "venue": "upbit", "market": "KRW-XCN", "krw": 1166666.6666666667, "price": 7.5675599999999985, "qty": 154089.7374230708, "fee": 583.3333333333334, "reason": "momentum r1=0.050 r4=1.211 volx=0.1", "ts": "2026-12-25T01:12:34.453384+09:00"}
+{"type": "lev_open", "symbol": "XRPUSDT", "side": "long", "margin": 1500000.0, "entry": 0.8173, "change24h": 0.07187, "ts": "2026-12-25T01:12:42.936419+09:00"}
+{"type": "data_error", "venue": "upbit", "error": "<urlopen error [SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)>", "ts": "2026-12-25T01:13:10.050756+09:00"}
+{"type": "data_error", "venue": "bithumb", "error": "<urlopen error [SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)>", "ts": "2026-12-25T01:13:10.051759+09:00"}
+{"type": "data_error", "venue": "upbit", "error": "<urlopen error [SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)>", "ts": "2026-12-25T01:18:10.062997+09:00"}
+{"type": "data_error", "venue": "bithumb", "error": "<urlopen error [SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)>", "ts": "2026-12-25T01:18:10.064002+09:00"}
+{"type": "data_error", "venue": "upbit", "error": "<urlopen error [SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)>", "ts": "2026-12-25T01:34:34.195013+09:00"}
+{"type": "data_error", "venue": "bithumb", "error": "<urlopen error [SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1000)>", "ts": "2026-12-25T01:34:34.196037+09:00"}

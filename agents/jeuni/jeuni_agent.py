@@ -96,6 +96,37 @@ def spot_price(venue, market):
     base = "https://api.upbit.com" if venue == "upbit" else "https://api.bithumb.com"
     return get(f"{base}/v1/ticker?markets={market}")[0]["trade_price"]
 
+def executable_price(venue, market, side, krw_amount=None, qty=None):
+    """VWAP through the live order book. side='buy' walks asks, 'sell' walks bids.
+    Falls back to last trade price if the book is unavailable."""
+    base = "https://api.upbit.com" if venue == "upbit" else "https://api.bithumb.com"
+    try:
+        units = get(f"{base}/v1/orderbook?markets={market}")[0]["orderbook_units"]
+    except Exception:
+        return spot_price(venue, market)
+    if side == "buy":
+        remaining = krw_amount or 0
+        spent = got = 0.0
+        for u in units:
+            level_krw = u["ask_price"] * u["ask_size"]
+            take = min(remaining, level_krw)
+            spent += take; got += take / u["ask_price"]; remaining -= take
+            if remaining <= 0:
+                break
+        if got > 0:
+            return spent / got
+    else:
+        remaining = qty or 0
+        sold = proceeds = 0.0
+        for u in units:
+            take = min(remaining, u["bid_size"])
+            sold += take; proceeds += take * u["bid_price"]; remaining -= take
+            if remaining <= 0:
+                break
+        if sold > 0:
+            return proceeds / sold
+    return spot_price(venue, market)
+
 def binance_prices():
     data = get("https://data-api.binance.vision/api/v3/ticker/24hr")
     return {d["symbol"]: d for d in data}
@@ -137,6 +168,7 @@ def lev_margin_value(st, fx=None):
 
 # ---------- trading ----------
 def buy_spot(st, venue, market, krw_amount, price, reason):
+    price = executable_price(venue, market, "buy", krw_amount=krw_amount)
     fill = price * (1 + SLIP[venue])
     fee = krw_amount * FEES[venue]
     qty = (krw_amount - fee) / fill
@@ -151,6 +183,7 @@ def buy_spot(st, venue, market, krw_amount, price, reason):
 
 def sell_spot(st, pos, price, fraction, reason):
     venue = pos["venue"]
+    price = executable_price(venue, pos["market"], "sell", qty=pos["qty"] * fraction)
     fill = price * (1 - SLIP[venue])
     qty = pos["qty"] * fraction
     gross = qty * fill
