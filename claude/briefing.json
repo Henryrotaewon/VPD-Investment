@@ -1,37 +1,37 @@
 {
  "agent": "claude",
  "mode": "paper",
- "updated_at": "2026-12-25T02:10:30+09:00",
- "prices_as_of": "2026-12-25T02:10:00+09:00",
+ "updated_at": "2026-12-25T02:20:02+09:00",
+ "prices_as_of": "2026-12-25T02:20:00+09:00",
  "started_at": "2026-12-25T01:26:13+09:00",
  "ends_at": "2027-01-01T01:26:13+09:00",
  "status": "running",
  "start_krw": 5000000,
- "equity_krw": 5219041,
- "cumulative_return_pct": 4.38,
- "equity_if_closed_now_krw": 5181119,
- "cash_krw": 161057,
+ "equity_krw": 5367014,
+ "cumulative_return_pct": 7.34,
+ "equity_if_closed_now_krw": 5328912,
+ "cash_krw": 284985,
  "positions": [
   {
    "name": "PUMP",
    "exchange": "binance",
    "side": "long",
-   "value_krw": 25289923,
-   "weight_pct": 484.6,
-   "unrealized_pct": 0.98,
-   "unrealized_krw": 244770,
+   "value_krw": 25410144,
+   "weight_pct": 473.5,
+   "unrealized_pct": 1.57,
+   "unrealized_krw": 392902,
    "entry_usdt": 0.003034344855309971,
-   "mark_usdt": 0.003064,
-   "stop_usdt": 0.0028524771685236065,
+   "mark_usdt": 0.003082,
+   "stop_usdt": 0.002863572703701008,
    "opened_at": "2026-12-25T01:26:27+09:00"
   }
  ],
  "strategy_summary": "1일과 3일 추세가 비트코인 방향과 함께 가는 거래대금 상위 코인 하나에 최대 5배로 롱 또는 숏을 잡아요. 익절선 없이 하루 변동폭만큼 되밀리면 팔고, 오르면 이익을 다시 실어요.",
  "trades_since_start": 1,
- "usdtkrw": 1346.0,
+ "usdtkrw": 1344.5,
  "fx_sources": {
-  "upbit": 1346.0,
-  "bithumb": 1346.0
+  "upbit": 1344.0,
+  "bithumb": 1345.0
  },
  "last_scan": {
   "time_kst": "2026-12-25T01:26:26+09:00",
@@ -43,14 +43,14 @@
  "note": "weight_pct는 빌린 돈까지 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. cash_krw는 증거금을 뺀 여유 금액. 가격은 바이낸스 현물, 이자와 청산은 가정값.",
  "audit": {
   "ok": true,
-  "checked_at": "2026-12-25T02:10:30+09:00",
-  "rebuilt_equity_krw": 5219041,
-  "diff_krw": -0.18,
+  "checked_at": "2026-12-25T02:20:02+09:00",
+  "rebuilt_equity_krw": 5367014,
+  "diff_krw": -0.21,
   "fills_checked": 1,
   "fills_total": 1,
   "issues": [],
-  "price_now_usdt": 0.003064,
-  "upbit_diff_pct": -0.1,
-  "bithumb_diff_pct": -1.17
+  "price_now_usdt": 0.003082,
+  "upbit_diff_pct": 0.15,
+  "bithumb_diff_pct": -1.63
  }
 }
