@@ -17,7 +17,7 @@ START_CAPITAL = 5_000_000.0
 TARGET = 10_000_000.0
 FEES = {"upbit": 0.0005, "bithumb": 0.0004, "binance": 0.0005}
 SLIP = {"upbit": 0.0010, "bithumb": 0.0010, "binance": 0.0005}
-LEVERAGE = 5.0
+LEVERAGE = 8.0  # for new opens; existing positions keep their own leverage
 LEV_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT"]
 STABLE = {"USDT", "USDC", "DAI", "TUSD", "BUSD", "FDUSD", "PYUSD"}
 
@@ -162,7 +162,7 @@ def lev_margin_value(st, fx=None):
     except Exception:
         px = lev["entry"]
     direction = 1 if lev["side"] == "long" else -1
-    pnl_pct = direction * (px / lev["entry"] - 1) * LEVERAGE
+    pnl_pct = direction * (px / lev["entry"] - 1) * lev.get("leverage", 5.0)
     value = lev["margin"] * (1 + pnl_pct)
     return max(0.0, value)
 
@@ -288,12 +288,12 @@ def manage_lev(st, fx):
     except Exception:
         return
     direction = 1 if lev["side"] == "long" else -1
-    pnl_pct = direction * (px / lev["entry"] - 1) * LEVERAGE
+    pnl_pct = direction * (px / lev["entry"] - 1) * lev.get("leverage", 5.0)
     lev["peak_pnl_pct"] = max(lev.get("peak_pnl_pct", pnl_pct), pnl_pct)
     # funding every 8h: 0.01% of notional charged to long (conservative)
     last = datetime.fromisoformat(lev["last_funding"])
     while now() - last >= timedelta(hours=8):
-        funding = lev["margin"] * LEVERAGE * 0.0001
+        funding = lev["margin"] * lev.get("leverage", 5.0) * 0.0001
         lev["margin"] -= funding if lev["side"] == "long" else -funding * 0.5
         st["fees_paid"] += funding
         last += timedelta(hours=8)
@@ -302,7 +302,7 @@ def manage_lev(st, fx):
     reason = None
     if pnl_pct <= -0.85:
         reason = "liquidation"
-    elif pnl_pct <= -0.30:
+    elif pnl_pct <= -0.25:
         reason = "lev_stop_-30%_margin"
     elif lev["peak_pnl_pct"] >= 0.50 and pnl_pct <= lev["peak_pnl_pct"] - 0.25:
         reason = "lev_trailing"
@@ -310,7 +310,7 @@ def manage_lev(st, fx):
         reason = "lev_take_profit_+150%_margin"
     if reason:
         value = max(0.0, lev["margin"] * (1 + pnl_pct)) if reason != "liquidation" else 0.0
-        fee = lev["margin"] * LEVERAGE * FEES["binance"] if value > 0 else 0.0
+        fee = lev["margin"] * lev.get("leverage", 5.0) * FEES["binance"] if value > 0 else 0.0
         st["cash"] += max(0.0, value - fee)
         st["realized_pnl"] += max(0.0, value - fee) - lev["margin"]
         st["fees_paid"] += fee
@@ -337,7 +337,7 @@ def maybe_open_lev(st, eq):
     if not best or abs(best[1]) < 0.03:
         return  # need a real trend day
     sym, chg, px = best
-    margin = min(eq * 0.30, st["cash"] * 0.45)
+    margin = min(eq * 0.35, st["cash"] * 0.50)
     if margin < 100_000:
         return
     fee = margin * LEVERAGE * FEES["binance"]
@@ -428,7 +428,7 @@ def report(st, eq=None):
     if st["lev"]:
         value = lev_margin_value(st)
         lev = {"symbol": st["lev"]["symbol"], "side": st["lev"]["side"],
-               "leverage": LEVERAGE, "margin_value": value,
+               "leverage": lev.get("leverage", 5.0), "margin_value": value,
                "weight_pct": value / eq * 100 if eq else 0}
     return {"agent": st["agent"], "status": st["status"], "ts": now().isoformat(),
             "started_at": st["started_at"], "ends_at": st["ends_at"],
