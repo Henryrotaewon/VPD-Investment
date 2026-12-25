@@ -6,8 +6,8 @@
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-25T13:51:27+09:00",
-    "runs": 8,
+    "last_run_kst": "2026-12-25T14:51:27+09:00",
+    "runs": 9,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -38,7 +38,7 @@
       "chg24": 8.23,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 69.0
+      "last_price": 69.2
     },
     {
       "market": "KRW-MEW",
@@ -60,7 +60,7 @@
       "chg24": 4.14,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 0.373
+      "last_price": 0.374
     },
     {
       "market": "KRW-RITUAL",
@@ -82,7 +82,7 @@
       "chg24": 7.98,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 43.9
+      "last_price": 43.8
     },
     {
       "market": "KRW-BABY",
@@ -104,7 +104,7 @@
       "chg24": 12.66,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 6.76
+      "last_price": 6.77
     }
   ],
   "realized_pnl_krw": 0.0,
@@ -123,14 +123,14 @@
   },
   "cooldowns": {},
   "last_briefing": {
-    "ts_kst": "2026-12-25T13:51:27+09:00",
-    "equity_krw": 4992887.1,
-    "cum_return_pct": -0.14,
+    "ts_kst": "2026-12-25T14:51:27+09:00",
+    "equity_krw": 4998263.4,
+    "cum_return_pct": -0.03,
     "cash_krw": 560711.2,
     "positions": [
       {
         "coin": "CELO",
-        "weight_pct": 23.6
+        "weight_pct": 23.7
       },
       {
         "coin": "MEW",
@@ -138,7 +138,7 @@
       },
       {
         "coin": "RITUAL",
-        "weight_pct": 22.6
+        "weight_pct": 22.5
       },
       {
         "coin": "BABY",
@@ -150,7 +150,7 @@
     "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음",
     "weight_profile": "fresh",
     "vpd_stale": false,
-    "vpd_age_hours": 6.45,
+    "vpd_age_hours": 7.45,
     "applied_weights": {
       "vpd": 0.25,
       "wick": 0.22,
@@ -161,13 +161,13 @@
     },
     "btc_trend_aligned": true
   },
-  "last_equity_krw": 4992887.1,
-  "last_invested_krw": 4432175.9,
+  "last_equity_krw": 4998263.4,
+  "last_invested_krw": 4437552.2,
   "signal_state": {
-    "ts_kst": "2026-12-25T13:51:27+09:00",
+    "ts_kst": "2026-12-25T14:51:27+09:00",
     "engine_version": "1.1.0",
     "vpd_asof_kst": "2026-12-25 07:24:14 KST",
-    "vpd_age_hours": 6.45,
+    "vpd_age_hours": 7.45,
     "vpd_stale": false,
     "vpd_max_age_hours": 18.0,
     "weight_profile": "fresh",
@@ -196,9 +196,9 @@
       "rs": 0.16
     },
     "btc_chg24_by_venue": {
-      "upbit": 0.54,
-      "binance": 4.47,
-      "bithumb": 4.29
+      "upbit": 1.26,
+      "binance": 4.11,
+      "bithumb": 3.92
     },
     "btc_trend_aligned": true
   }
