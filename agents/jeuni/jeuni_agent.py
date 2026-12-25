@@ -226,7 +226,7 @@ def scan_candidates():
             r1 = closes[-1] / closes[-2] - 1
             r4 = closes[-1] / closes[-5] - 1
             vol_surge = vols[-1] / (sum(vols[:-1]) / max(1, len(vols) - 1) + 1e-9)
-            score = r1 * 2.0 + r4 * 1.0 + min(vol_surge, 5) * 0.01
+            score = r1 * 2.0 + min(r4, 0.12) * 0.5 + min(vol_surge, 5) * 0.01  # v4: cap extension in ranking
             cands.append({"venue": venue, "market": t["market"], "price": t["trade_price"],
                           "r1": r1, "r4": r4, "vol_surge": vol_surge, "score": score,
                           "change24h": t.get("signed_change_rate", 0)})
@@ -253,6 +253,8 @@ def manage_positions(st):
         reason = None
         if ret <= -0.05:
             reason = "hard_stop_-5%"
+        elif age_h >= 3 and ret < 0.01:
+            reason = "time_stop_3h_no_follow_through"  # v4: momentum must work fast
         elif draw <= -0.06 and ret > 0.03:
             reason = "trailing_-6%_from_peak"
         elif age_h >= 36:
@@ -260,6 +262,9 @@ def manage_positions(st):
         if reason:
             sell_spot(st, pos, price, 1.0, reason)
             st["positions"].remove(pos)
+            if reason.startswith(("hard_stop", "time_stop")):
+                # v4: 45-min cooldown stops immediate replacement churn after a failed entry
+                st["cooldown_until"] = (now() + timedelta(minutes=45)).isoformat()
             continue
         if ret >= 0.08 and not pos.get("pyramided") and st["cash"] > 300_000:
             add = min(pos["cost"] * 0.5, st["cash"] * 0.5)
@@ -349,7 +354,7 @@ def maybe_open_lev(st, eq):
                  "opened_at": now().isoformat(), "last_funding": now().isoformat(),
                  "leverage": LEVERAGE}
     log_event({"type": "lev_open", "symbol": sym, "side": st["lev"]["side"],
-               "margin": margin, "entry": px, "change24h": chg})
+               "margin": margin, "entry": px, "change24h": chg, "leverage": LEVERAGE})
 
 def step(st):
     if st["status"] != "running":
@@ -386,21 +391,24 @@ def step(st):
     else:
         # entries
         held = {p["market"].split("-")[1] for p in st["positions"]}
-        spot_budget = eq * 0.70
+        spot_budget = eq * 0.45
         spot_value = sum(p["qty"] * prices.get((p["venue"], p["market"]), p["entry"]) for p in st["positions"])
-        if daily_ret > -0.15 and len(st["positions"]) < 3 and spot_value < spot_budget:
+        cooldown = st.get("cooldown_until")
+        in_cooldown = bool(cooldown) and now() < datetime.fromisoformat(cooldown)
+        if daily_ret > -0.10 and not in_cooldown and len(st["positions"]) < 3 and spot_value < spot_budget:
             for c in scan_candidates():
                 asset = c["market"].split("-")[1]
                 if asset in held or len(st["positions"]) >= 3:
                     continue
-                if c["r1"] < 0.015 or c["r1"] > 0.10 or c["r4"] < 0.03 or c["vol_surge"] < 1.2:
+                if (c["r1"] < -0.02 or c["r1"] > 0.02 or c["r4"] < 0.03 or c["r4"] > 0.15
+                        or c["vol_surge"] < 1.2 or c.get("change24h", 0) > 0.30):  # v5 pullback entry
                     continue  # require live momentum, not just 24h change
                 slots = 3 - len(st["positions"])
                 amount = min((spot_budget - spot_value) * (0.55 if len(st["positions"]) == 0 else 1.0 / slots), st["cash"] * 0.55)
                 if amount < 200_000:
                     break
                 buy_spot(st, c["venue"], c["market"], amount, c["price"],
-                         f"momentum r1={c['r1']:.3f} r4={c['r4']:.3f} volx={c['vol_surge']:.1f}")
+                         f"pullback r1={c['r1']:.3f} r4={c['r4']:.3f} volx={c['vol_surge']:.1f}")
                 held.add(asset)
                 spot_value += amount
         if daily_ret > -0.15:
