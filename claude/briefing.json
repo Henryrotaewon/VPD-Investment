@@ -1,34 +1,34 @@
 {
  "agent": "claude",
  "mode": "paper",
- "updated_at": "2026-12-25T09:00:02+09:00",
- "prices_as_of": "2026-12-25T09:00:00+09:00",
+ "updated_at": "2026-12-25T09:10:02+09:00",
+ "prices_as_of": "2026-12-25T09:10:00+09:00",
  "started_at": "2026-12-25T01:26:13+09:00",
  "ends_at": "2027-01-01T01:26:13+09:00",
  "status": "running",
  "start_krw": 5000000,
- "equity_krw": 6203559,
- "cumulative_return_pct": 24.07,
- "equity_if_closed_now_krw": 6164392,
- "cash_krw": 979480,
+ "equity_krw": 6294100,
+ "cumulative_return_pct": 25.88,
+ "equity_if_closed_now_krw": 6254783,
+ "cash_krw": 1050031,
  "positions": [
   {
    "name": "PUMP",
    "exchange": "binance",
    "side": "long",
-   "value_krw": 26120399,
-   "weight_pct": 421.1,
-   "unrealized_pct": 4.96,
-   "unrealized_krw": 1235533,
+   "value_krw": 26220347,
+   "weight_pct": 416.6,
+   "unrealized_pct": 5.33,
+   "unrealized_krw": 1326237,
    "entry_usdt": 0.003034344855309971,
-   "mark_usdt": 0.003185,
-   "stop_usdt": 0.002954186240983119,
+   "mark_usdt": 0.003196,
+   "stop_usdt": 0.0029615832644347205,
    "opened_at": "2026-12-25T01:26:27+09:00",
    "leverage": 5.0,
-   "initial_margin_krw": 5224080,
-   "maintenance_margin_krw": 261204,
-   "margin_ratio_pct": 4.21,
-   "liquidation_usdt": 0.0024530977883316465,
+   "initial_margin_krw": 5244069,
+   "maintenance_margin_krw": 262203,
+   "margin_ratio_pct": 4.17,
+   "liquidation_usdt": 0.0024533451479838634,
    "futures_max_leverage_at_size": 75.0,
    "futures_rules_as_of": "2026-11-30",
    "leverage_basis": "바이낸스 화면에서 직접 확인한 한도"
@@ -41,9 +41,9 @@
   "2026-12-25-pump-margin",
   "2026-12-25-pump-restore-5x"
  ],
- "usdtkrw": 1346.0,
+ "usdtkrw": 1346.5,
  "fx_sources": {
-  "upbit": 1345.0,
+  "upbit": 1346.0,
   "bithumb": 1347.0
  },
  "last_scan": {
@@ -57,14 +57,14 @@
  "note": "weight_pct는 배율을 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. cash_krw는 개시증거금을 뺀 사용 가능 금액. 바이낸스 USDT 무기한 선물의 교차 증거금 규칙으로 계산하되, 실시간 가격은 바이낸스 현물을 대신 쓰고 선물 가격과 펀딩은 다음 날 공개 자료로 대조함(futures_check).",
  "audit": {
   "ok": true,
-  "checked_at": "2026-12-25T09:00:02+09:00",
-  "rebuilt_equity_krw": 6203559,
-  "diff_krw": -0.36,
+  "checked_at": "2026-12-25T09:10:02+09:00",
+  "rebuilt_equity_krw": 6294100,
+  "diff_krw": 0.02,
   "fills_checked": 1,
   "fills_total": 1,
   "issues": [],
-  "price_now_usdt": 0.003185,
-  "upbit_diff_pct": 0.07,
-  "bithumb_diff_pct": -0.75
+  "price_now_usdt": 0.003196,
+  "upbit_diff_pct": -0.31,
+  "bithumb_diff_pct": -1.17
  }
 }
