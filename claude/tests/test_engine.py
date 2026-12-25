@@ -2,7 +2,7 @@ import json, math, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import engine as E
-E.APPROVED = Path("/nonexistent"); E.CFG["min_score"] = .8      # 약한 가짜 추세로도 거래 절차를 시험
+E.APPROVED = Path("/nonexistent"); E.CFG["min_score"] = .8; E.CFG["leverage"] = 3.0      # 약한 가짜 추세로도 거래 절차를 시험
 
 T0 = 1_800_000_000_000 // 3_600_000 * 3_600_000 + 5 * 60_000
 M = 60_000
@@ -72,14 +72,17 @@ class T(unittest.TestCase):
         clock = [T0]; mk = Fake(trend(.12), clock); mk.margin = False
         self.assertIsNone(E.step(None, mk, lambda: clock[0])[0].s["position"])       # 마진 거래가 안 되면 열지 않음
         with tempfile.TemporaryDirectory() as d:
-            old, E.LIMITS = E.LIMITS, Path(d) / "limits.json"
+            old, E.LIMITS = E.LIMITS, Path(d) / "limits.json"; E.CFG["leverage"] = 5.0
             try:
                 for cap, want in ((2, 2), (5, 5), (20, 5)):
                     E.LIMITS.write_text(json.dumps({"BTCUSDT": {"max_leverage": cap}}))
                     self.assertEqual(E.max_leverage("BTCUSDT", E.CFG), want)
-                self.assertEqual(E.max_leverage("SOLUSDT", E.CFG), 3)
+                self.assertEqual(E.max_leverage("SOLUSDT", E.CFG), 5)                    # 표를 근거로 5배
+                self.assertEqual(E.max_leverage("SOLUSDT", E.CFG, 1e12), 0); self.assertEqual(E.max_leverage("PUMPUSDT", E.CFG, 8e6), 4)
+                self.assertTrue(E.limit_source("SOLUSDT").startswith("table"))
             finally:
-                E.LIMITS = old
+                E.LIMITS = old; E.CFG["leverage"] = 3.0
+            self.assertTrue(E.limit_source("PUMPUSDT").startswith("screen"))
 
     def test_position_opened_at_5x_is_never_added_to_beyond_the_verified_cap(self):
         a = self.acct(); self.assertEqual(a.s["position"]["lev"], 5)
@@ -131,8 +134,8 @@ class T(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             old, E.LIMITS = E.LIMITS, Path(d) / "l.json"; E.LIMITS.write_text('{"BTCUSDT": {"max_leverage": 20}}')
             try:
-                clock[0] += 60 * M; self.assertEqual(E.step(a.s, mk, lambda: clock[0])[0].new_trades, [])
-            finally: E.LIMITS = old
+                E.CFG["leverage"] = 5.0; clock[0] += 60 * M; self.assertEqual(E.step(a.s, mk, lambda: clock[0])[0].new_trades, [])
+            finally: E.LIMITS = old; E.CFG["leverage"] = 3.0
 
     def test_weak_trend_is_ignored_at_the_live_threshold(self):
         E.CFG["min_score"] = 2.0
