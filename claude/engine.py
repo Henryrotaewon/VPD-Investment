@@ -10,19 +10,19 @@ KST = timezone(timedelta(hours=9))
 CFG = dict(
     start_krw=5_000_000, target_mult=2.0, days=7,
     leverage=5.0,            # 전략이 원하는 배율. 실제로는 아래 확인된 한도를 넘지 않는다
-    unverified_cap=3.0,      # 바이낸스 화면에서 직접 확인해 limits.json에 적기 전까지의 상한
     fee=0.0010,              # 한쪽 수수료
     slip=0.0005,             # 호가를 훑은 체결가에 더하는 불리한 미끄러짐, 한쪽
     interest_per_min=0.0003 / 480,  # 8시간 0.03% 가정, 포지션 전체 금액에 부과
-    stop_days=1.0,           # 추적 손절 폭 = 하루치 변동성 x 1
-    min_stop=0.02, max_stop=0.12,
+    strategy="v3",           # 바뀐 시각과 이유는 CHANGES.md. 이미 열린 포지션에는 적용하지 않는다
+    stop_days=1.5,           # 추적 손절 폭 = 하루치 변동성 x 1.5
+    min_stop=0.02, max_stop=0.18,
     add_below=0.75,          # 포지션이 목표의 75% 아래로 줄면 채움 (이익 재투자)
-    min_score=0.8, universe=20, min_quote_volume=20_000_000, min_order_usdt=10,
+    min_score=2.0, universe=20, min_quote_volume=20_000_000, min_order_usdt=10,
 )
 STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 PYUSD RLUSD USDS USDG XUSD BFUSD USDD GUSD LUSD FRAX EUR EURI AEUR GBP TRY BRL JPY AUD "
              "PAXG XAUT WBTC WBETH BNSOL WETH STETH".split())
-STRATEGY = ("1일과 3일 추세가 비트코인 방향과 함께 가는 거래대금 상위 코인 하나를 롱 또는 숏으로 잡아요. 선물 교차 증거금으로 계산하고, 최대 배율을 바이낸스에서 직접 확인하기 전에는 3배까지만 써요. "
-            "익절선 없이 하루 변동폭만큼 되밀리면 팔고, 오르면 이익을 다시 실어요.")
+STRATEGY = ("1일과 3일 추세가 뚜렷하고 비트코인 방향과 함께 가는 거래대금 상위 코인 하나를 롱 또는 숏으로 잡아요. 선물 교차 증거금으로 계산하고, 배율은 5배까지예요(PUMP는 바이낸스 화면, 다른 종목은 11월 30일 자 공개 한도 표가 근거). "
+            "익절선 없이 하루 변동폭의 1.5배(12월 25일 9시 전에 연 PUMP는 1배)만큼 되밀리면 팔고, 오르면 이익을 다시 실어요.")
 
 
 LIMITS = Path(__file__).with_name("limits.json")
@@ -42,10 +42,16 @@ def tier(sym, notional_usdt):
 
 
 def max_leverage(sym, cfg, notional_usdt=0.0):
-    """전략 상한, 직접 확인한 한도(없으면 3배), 구간표 한도 중 가장 작은 값."""
+    """전략 상한, 화면에서 확인한 한도(있으면), 이 포지션 크기의 구간표 한도 중 가장 작은 값. 표에 없는 종목은 열지 않는다."""
     known = json.loads(LIMITS.read_text(encoding="utf-8")) if LIMITS.exists() else {}
-    cap = known.get(sym, {}).get("max_leverage", cfg["unverified_cap"])
+    cap = known.get(sym, {}).get("max_leverage", cfg["leverage"])
     return min(cfg["leverage"], float(cap), tier(sym, notional_usdt)[0] if sym in RULES else 0.0)
+
+
+def limit_source(sym):
+    """배율 한도의 근거: 바이낸스 화면(screen) 또는 공개 구간표(table)."""
+    known = json.loads(LIMITS.read_text(encoding="utf-8")) if LIMITS.exists() else {}
+    return f"screen {known[sym]['checked_at']}" if known.get(sym, {}).get("checked_at") else f"table {RULES_DATE}"
 
 
 def liquidation_price(p, wallet_usdt):
@@ -187,7 +193,8 @@ class Account:
         if mark:             # 내 체결가가 아니라 지금 되팔 수 있는 반대편 호가로 평가한다
             self.s["position"]["mark"], self.s["position"]["mark_ms"] = mark, ms
         self._log(ms, "add" if p else "open", sym, dqty, price, fee, reason, stop_frac=self.s["position"]["stop"],
-                  leverage_limit=self.s["position"].get("lev", 5.0))
+                  leverage_limit=self.s["position"].get("lev", 5.0), strategy=self.cfg["strategy"],
+                  leverage_limit_source=limit_source(sym))
 
     def close(self, ms, raw, reason, wiped=False):
         p, fx = self.s["position"], self.s["usdtkrw"]
@@ -228,7 +235,8 @@ class Account:
             # 체결가는 기준선, 그 분의 시가, 종가 중 가장 불리한 값. 있었던 가격보다 좋게 체결하지 않는다
             bad = min if sgn > 0 else max
             if hit_stop and sgn * (stop - liq) > 0:
-                return self.close(b["t"], bad(stop, b["o"], b["c"]), "추적 손절")
+                out = bad(stop, b["o"], b["c"])       # 손절 체결가가 이미 청산가 너머면 청산으로 본다
+                return self.close(b["t"], out, "추적 손절" if sgn * (out - liq) > 0 else "강제청산", wiped=sgn * (out - liq) <= 0)
             if hit_liq:
                 return self.close(b["t"], bad(liq, b["o"], b["c"]), "강제청산", wiped=True)
             if sgn * (top - p["best"]) > 0:
@@ -337,7 +345,7 @@ def finish(a, now):
     w = s["wallet_krw"]
     if w >= cfg["start_krw"] * cfg["target_mult"]:
         s["status"] = "target_reached"
-    elif w * cfg["unverified_cap"] < cfg["min_order_usdt"] * s["usdtkrw"]:
+    elif w * 3 < cfg["min_order_usdt"] * s["usdtkrw"]:
         s["status"] = "eliminated"      # 0원이거나 최소 주문도 낼 수 없음
     elif now >= s["end_ms"]:
         s["status"] = "week_finished"
@@ -405,8 +413,9 @@ def briefing(s, now, notes, cfg=CFG):
                     margin_ratio_pct=round(keep / eq * 100, 2) if eq > 0 else None,
                     liquidation_usdt=max(0.0, liquidation_price(p, s["wallet_krw"] / fx)),
                     futures_max_leverage_at_size=lim, futures_rules_as_of=RULES_DATE,
-                    leverage_basis="바이낸스 화면에서 직접 확인한 한도" if p["symbol"] in json.loads(LIMITS.read_text(encoding="utf-8"))
-                    else "구간표 한도 안이지만 바이낸스에서 직접 확인하기 전이라 3배로 제한")]
+                    leverage_limit_source=limit_source(p["symbol"]),
+                    leverage_basis="바이낸스 화면에서 확인한 한도" if limit_source(p["symbol"]).startswith("screen")
+                    else f"{RULES_DATE} 자 공개 구간표의 한도, 바이낸스에서 직접 확인한 값은 아님")]
     return dict(agent="claude", mode="paper", updated_at=iso(now), prices_as_of=iso(p.get("mark_ms", s["last_ok_ms"]) if p else s["last_ok_ms"]),
                 started_at=iso(s["started_ms"]), ends_at=iso(s["end_ms"]), status=s["status"],
                 start_krw=cfg["start_krw"], equity_krw=round(eq),
