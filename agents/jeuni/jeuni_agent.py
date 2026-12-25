@@ -253,8 +253,8 @@ def manage_positions(st):
         reason = None
         if ret <= -0.05:
             reason = "hard_stop_-5%"
-        elif age_h >= 3 and ret < 0.01:
-            reason = "time_stop_3h_no_follow_through"  # v4: momentum must work fast
+        elif age_h >= 12 and ret < 0.01:
+            reason = "time_stop_12h_no_follow_through"  # v6: reduce churn
         elif draw <= -0.06 and ret > 0.03:
             reason = "trailing_-6%_from_peak"
         elif age_h >= 36:
@@ -391,19 +391,19 @@ def step(st):
     else:
         # entries
         held = {p["market"].split("-")[1] for p in st["positions"]}
-        spot_budget = eq * 0.45
+        spot_budget = eq * 0.35
         spot_value = sum(p["qty"] * prices.get((p["venue"], p["market"]), p["entry"]) for p in st["positions"])
         cooldown = st.get("cooldown_until")
         in_cooldown = bool(cooldown) and now() < datetime.fromisoformat(cooldown)
-        if daily_ret > -0.10 and not in_cooldown and len(st["positions"]) < 3 and spot_value < spot_budget:
+        if daily_ret > -0.10 and not in_cooldown and len(st["positions"]) < 2 and spot_value < spot_budget:
             for c in scan_candidates():
                 asset = c["market"].split("-")[1]
-                if asset in held or len(st["positions"]) >= 3:
+                if asset in held or len(st["positions"]) >= 2:
                     continue
                 if (c["r1"] < -0.02 or c["r1"] > 0.02 or c["r4"] < 0.03 or c["r4"] > 0.15
                         or c["vol_surge"] < 1.2 or c.get("change24h", 0) > 0.30):  # v5 pullback entry
                     continue  # require live momentum, not just 24h change
-                slots = 3 - len(st["positions"])
+                slots = 2 - len(st["positions"])
                 amount = min((spot_budget - spot_value) * (0.55 if len(st["positions"]) == 0 else 1.0 / slots), st["cash"] * 0.55)
                 if amount < 200_000:
                     break
