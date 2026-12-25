@@ -6,8 +6,8 @@
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-26T00:51:36+09:00",
-    "runs": 19,
+    "last_run_kst": "2026-12-26T01:51:42+09:00",
+    "runs": 20,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -16,7 +16,7 @@
     "eliminated_at_kst": null,
     "vpd_asof_kst": "2026-12-25 07:24:14 KST"
   },
-  "cash_krw": 492906.1721281535,
+  "cash_krw": 233024.1829931771,
   "positions": [
     {
       "market": "KRW-CELO",
@@ -38,7 +38,7 @@
       "chg24": 8.23,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 67.7
+      "last_price": 68.1
     },
     {
       "market": "KRW-MEW",
@@ -63,28 +63,6 @@
       "last_price": 0.368
     },
     {
-      "market": "KRW-BABY",
-      "coin": "BABY",
-      "qty": 143470.61685716003,
-      "entry_price": 7.03,
-      "entry_price_eff": 7.040545,
-      "cost_krw": 1010111.3,
-      "opened_at_kst": "2026-12-25T01:25:24+09:00",
-      "peak_price": 7.03,
-      "stop_price": 6.6082,
-      "tp1_done": false,
-      "tp2_done": false,
-      "score": 59.9,
-      "vpd": 0.0,
-      "wpi5": 31.82,
-      "vwpi5": 29.58,
-      "vol_ratio": 20.45,
-      "chg24": 12.66,
-      "wick_status": "BULLISH_WICK",
-      "regime_at_entry": "BULL",
-      "last_price": 6.7
-    },
-    {
       "market": "KRW-MOODENG",
       "coin": "MOODENG",
       "qty": 32542.393754671517,
@@ -106,82 +84,107 @@
       "rs_pct": 1.92,
       "rs_score": 0.377,
       "regime_at_entry": "BULL",
-      "last_price": 32.9
+      "last_price": 33.2
+    },
+    {
+      "market": "KRW-SUPER",
+      "coin": "SUPER",
+      "qty": 8721.466360498,
+      "entry_price": 138.0,
+      "entry_price_eff": 138.207,
+      "cost_krw": 1205367.7,
+      "opened_at_kst": "2026-12-26T01:51:42+09:00",
+      "peak_price": 138.0,
+      "stop_price": 129.72,
+      "tp1_done": false,
+      "tp2_done": false,
+      "score": 86.1,
+      "vpd": 0.0,
+      "wpi5": 65.85,
+      "vwpi5": 57.18,
+      "vol_ratio": 118.09,
+      "chg24": 11.29,
+      "wick_status": "BULLISH_WICK",
+      "rs_pct": 10.48,
+      "rs_score": 0.719,
+      "regime_at_entry": "BULL",
+      "last_price": 138.0
     }
   ],
-  "realized_pnl_krw": 4570.483381092665,
-  "fees_paid_krw": 3300.247402502768,
-  "slippage_paid_krw": 6600.494805005536,
+  "realized_pnl_krw": -60055.10446853726,
+  "fees_paid_krw": 4375.481617005758,
+  "slippage_paid_krw": 8750.963234011517,
   "peak_equity_krw": 5020215.406312822,
-  "mdd_pct": -3.98,
+  "mdd_pct": -3.99,
   "stats": {
-    "closed_trades": 1,
+    "closed_trades": 2,
     "wins": 1,
-    "losses": 0,
-    "win_rate_pct": 100.0,
+    "losses": 1,
+    "win_rate_pct": 50.0,
     "gross_win_krw": 4570.483381092665,
-    "gross_loss_krw": 0.0,
-    "profit_factor": null
+    "gross_loss_krw": 64625.58784962993,
+    "profit_factor": 0.07
   },
   "cooldowns": {
-    "KRW-RITUAL": "2026-12-26T04:51:34+09:00"
+    "KRW-RITUAL": "2026-12-26T04:51:34+09:00",
+    "KRW-BABY": "2026-12-26T13:51:42+09:00"
   },
   "last_briefing": {
-    "ts_kst": "2026-12-26T00:51:36+09:00",
-    "equity_krw": 4820633.1,
-    "cum_return_pct": -3.59,
-    "cash_krw": 492906.2,
+    "ts_kst": "2026-12-26T01:51:42+09:00",
+    "equity_krw": 4819665.5,
+    "cum_return_pct": -3.61,
+    "cash_krw": 233024.2,
     "positions": [
       {
         "coin": "CELO",
-        "weight_pct": 24.0
+        "weight_pct": 24.2
       },
       {
         "coin": "MEW",
         "weight_pct": 23.6
       },
       {
-        "coin": "BABY",
-        "weight_pct": 19.9
+        "coin": "MOODENG",
+        "weight_pct": 22.4
       },
       {
-        "coin": "MOODENG",
-        "weight_pct": 22.2
+        "coin": "SUPER",
+        "weight_pct": 25.0
       }
     ],
     "btc_regime": "BULL",
     "status": "ACTIVE",
-    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음",
-    "weight_profile": "fresh",
-    "vpd_stale": false,
-    "vpd_age_hours": 17.46,
+    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 청산 BABY HARD_STOP / 신규 진입 SUPER 121만원",
+    "weight_profile": "stale_vpd",
+    "vpd_stale": true,
+    "vpd_age_hours": 18.46,
     "applied_weights": {
-      "vpd": 0.25,
-      "wick": 0.22,
-      "volume": 0.17,
-      "momentum": 0.11,
-      "liquidity": 0.1,
-      "rs": 0.15
+      "vpd": 0.05,
+      "wick": 0.29,
+      "volume": 0.23,
+      "momentum": 0.15,
+      "liquidity": 0.12,
+      "rs": 0.16
     },
     "btc_trend_aligned": false
   },
-  "last_equity_krw": 4820633.1,
-  "last_invested_krw": 4327726.9,
+  "last_equity_krw": 4819665.5,
+  "last_invested_krw": 4586641.3,
   "signal_state": {
-    "ts_kst": "2026-12-26T00:51:36+09:00",
+    "ts_kst": "2026-12-26T01:51:42+09:00",
     "engine_version": "1.1.0",
     "vpd_asof_kst": "2026-12-25 07:24:14 KST",
-    "vpd_age_hours": 17.46,
-    "vpd_stale": false,
+    "vpd_age_hours": 18.46,
+    "vpd_stale": true,
     "vpd_max_age_hours": 18.0,
-    "weight_profile": "fresh",
+    "weight_profile": "stale_vpd",
     "applied_weights": {
-      "vpd": 0.25,
-      "wick": 0.22,
-      "volume": 0.17,
-      "momentum": 0.11,
-      "liquidity": 0.1,
-      "rs": 0.15
+      "vpd": 0.05,
+      "wick": 0.29,
+      "volume": 0.23,
+      "momentum": 0.15,
+      "liquidity": 0.12,
+      "rs": 0.16
     },
     "base_weights": {
       "vpd": 0.25,
@@ -200,9 +203,9 @@
       "rs": 0.16
     },
     "btc_chg24_by_venue": {
-      "upbit": 0.35,
-      "binance": -0.09,
-      "bithumb": 0.13
+      "upbit": 0.81,
+      "binance": -0.54,
+      "bithumb": -0.29
     },
     "btc_trend_aligned": false
   }
