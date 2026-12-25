@@ -3,27 +3,27 @@
  "started_ms": 1798129573882,
  "end_ms": 1798734373882,
  "status": "running",
- "wallet_krw": 4959292.429601842,
+ "wallet_krw": 4959132.302779986,
  "position": {
   "symbol": "PUMPUSDT",
   "qty": 6092917.624395656,
   "entry": 0.003034344855309971,
-  "mark": 0.003125,
+  "mark": 0.003118,
   "best": 0.003275,
   "stop": 0.0753720685498844,
   "opened_ms": 1798129587467,
-  "checked_ms": 1798189200000,
-  "interest_krw": 15831.94857374861,
-  "mark_ms": 1798189200000,
+  "checked_ms": 1798189800000,
+  "interest_krw": 15992.075395605223,
+  "mark_ms": 1798189800000,
   "lev": 5.0
  },
  "last_signal_hour": 499497,
  "trades": 4,
- "usdtkrw": 1348.0,
- "last_ok_ms": 1798189203803,
+ "usdtkrw": 1347.0,
+ "last_ok_ms": 1798189802643,
  "fx_sources": {
-  "upbit": 1348.0,
-  "bithumb": 1348.0
+  "upbit": 1347.0,
+  "bithumb": 1347.0
  },
  "last_scan": {
   "time_kst": "2026-12-25T01:26:26+09:00",
@@ -31,11 +31,35 @@
   "pick": "PUMPUSDT",
   "score": 1.7
  },
- "interest_total_krw": 15831.94857374861,
+ "interest_total_krw": 15992.075395605223,
  "start_wallet_krw": 5000000.0,
  "corrections_applied": [
   "2026-12-25-pump-3x",
   "2026-12-25-pump-margin",
   "2026-12-25-pump-restore-5x"
- ]
+ ],
+ "futures_check": {
+  "checked_at": "2026-12-25T18:00:06+09:00",
+  "through_ms": 1798156800000,
+  "through_kst": "2026-12-25T09:00+09:00",
+  "source": "data.binance.vision USDT 무기한 1분봉",
+  "futures_equity_krw": 6205422,
+  "futures_return_pct": 24.11,
+  "ledger_equity_krw": 6203559,
+  "ledger_time_kst": "2026-12-25T09:00:02+09:00",
+  "funding_interval_h": 4,
+  "funding_paid_krw": 1226,
+  "ledger_interest_krw": 7098,
+  "fills": [
+   {
+    "n": 1,
+    "ledger_usdt": 0.003034344855309971,
+    "futures_vwap_usdt": 0.0030313196,
+    "futures_low": 0.003024,
+    "futures_high": 0.00304
+   }
+  ],
+  "ok": true,
+  "issues": []
+ }
 }
