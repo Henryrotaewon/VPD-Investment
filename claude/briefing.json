@@ -1,34 +1,34 @@
 {
  "agent": "claude",
  "mode": "paper",
- "updated_at": "2026-12-26T12:20:02+09:00",
+ "updated_at": "2026-12-26T12:20:39+09:00",
  "prices_as_of": "2026-12-26T12:20:00+09:00",
  "started_at": "2026-12-25T01:26:13+09:00",
  "ends_at": "2027-01-01T01:26:13+09:00",
  "status": "running",
  "start_krw": 5000000,
- "equity_krw": 5777190,
- "cumulative_return_pct": 15.54,
- "equity_if_closed_now_krw": 5738539,
- "cash_krw": 622017,
+ "equity_krw": 5777500,
+ "cumulative_return_pct": 15.55,
+ "equity_if_closed_now_krw": 5738835,
+ "cash_krw": 620416,
  "positions": [
   {
    "name": "PUMP",
    "exchange": "binance",
    "side": "long",
-   "value_krw": 25775869,
-   "weight_pct": 446.2,
+   "value_krw": 25785422,
+   "weight_pct": 446.3,
    "unrealized_pct": 3.35,
-   "unrealized_krw": 835539,
+   "unrealized_krw": 835848,
    "entry_usdt": 0.003034344855309971,
    "mark_usdt": 0.003136,
    "stop_usdt": 0.0030281564754991285,
    "opened_at": "2026-12-25T01:26:27+09:00",
    "leverage": 5.0,
-   "initial_margin_krw": 5155174,
-   "maintenance_margin_krw": 257759,
+   "initial_margin_krw": 5157084,
+   "maintenance_margin_krw": 257854,
    "margin_ratio_pct": 4.46,
-   "liquidation_usdt": 0.002457699858834836,
+   "liquidation_usdt": 0.002457924866224428,
    "futures_max_leverage_at_size": 75.0,
    "futures_rules_as_of": "2026-11-30",
    "leverage_limit_source": "screen 2026-12-25T08:17:31+09:00",
@@ -42,10 +42,10 @@
   "2026-12-25-pump-margin",
   "2026-12-25-pump-restore-5x"
  ],
- "usdtkrw": 1349.0,
+ "usdtkrw": 1349.5,
  "fx_sources": {
   "upbit": 1349.0,
-  "bithumb": 1349.0
+  "bithumb": 1350.0
  },
  "last_scan": {
   "time_kst": "2026-12-25T01:26:26+09:00",
@@ -81,14 +81,14 @@
  "note": "weight_pct는 배율을 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. cash_krw는 개시증거금을 뺀 사용 가능 금액. 바이낸스 USDT 무기한 선물의 교차 증거금 규칙으로 계산하되, 실시간 가격은 바이낸스 현물을 대신 쓰고 선물 가격과 펀딩은 다음 날 공개 자료로 대조함(futures_check).",
  "audit": {
   "ok": true,
-  "checked_at": "2026-12-26T12:20:02+09:00",
-  "rebuilt_equity_krw": 5777190,
-  "diff_krw": -0.32,
+  "checked_at": "2026-12-26T12:20:39+09:00",
+  "rebuilt_equity_krw": 5777500,
+  "diff_krw": -0.01,
   "fills_checked": 1,
   "fills_total": 1,
   "issues": [],
   "price_now_usdt": 0.003136,
-  "upbit_diff_pct": -0.48,
-  "bithumb_diff_pct": -1.12
+  "upbit_diff_pct": -0.28,
+  "bithumb_diff_pct": -1.32
  }
 }
