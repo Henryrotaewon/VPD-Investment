@@ -6,8 +6,8 @@
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-26T15:51:58+09:00",
-    "runs": 35,
+    "last_run_kst": "2026-12-26T16:51:28+09:00",
+    "runs": 36,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -38,7 +38,7 @@
       "chg24": 8.23,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 68.1
+      "last_price": 68.7
     },
     {
       "market": "KRW-MEW",
@@ -60,7 +60,7 @@
       "chg24": 4.14,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 0.367
+      "last_price": 0.365
     },
     {
       "market": "KRW-SUPER",
@@ -84,7 +84,7 @@
       "rs_pct": 10.48,
       "rs_score": 0.719,
       "regime_at_entry": "BULL",
-      "last_price": 134.0
+      "last_price": 135.0
     },
     {
       "market": "KRW-2Z",
@@ -108,7 +108,7 @@
       "rs_pct": 11.1,
       "rs_score": 0.744,
       "regime_at_entry": "BULL",
-      "last_price": 19.7
+      "last_price": 19.4
     }
   ],
   "realized_pnl_krw": 1088.568602176325,
@@ -130,34 +130,34 @@
     "KRW-MOVE": "2026-12-27T03:51:58+09:00"
   },
   "last_briefing": {
-    "ts_kst": "2026-12-26T15:51:58+09:00",
-    "equity_krw": 4878479.9,
-    "cum_return_pct": -2.43,
+    "ts_kst": "2026-12-26T16:51:28+09:00",
+    "equity_krw": 4872778.9,
+    "cum_return_pct": -2.54,
     "cash_krw": 195212.1,
     "positions": [
       {
         "coin": "CELO",
-        "weight_pct": 23.9
+        "weight_pct": 24.1
       },
       {
         "coin": "MEW",
-        "weight_pct": 23.3
+        "weight_pct": 23.2
       },
       {
         "coin": "SUPER",
-        "weight_pct": 24.0
+        "weight_pct": 24.2
       },
       {
         "coin": "2Z",
-        "weight_pct": 24.9
+        "weight_pct": 24.6
       }
     ],
     "btc_regime": "BULL",
     "status": "ACTIVE",
-    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 청산 MOVE TRAIL_STOP / 신규 진입 2Z 122만원",
+    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음",
     "weight_profile": "fresh",
     "vpd_stale": false,
-    "vpd_age_hours": 8.45,
+    "vpd_age_hours": 9.44,
     "applied_weights": {
       "vpd": 0.0,
       "wick": 0.293,
@@ -168,13 +168,13 @@
     },
     "btc_trend_aligned": true
   },
-  "last_equity_krw": 4878479.9,
-  "last_invested_krw": 4683267.8,
+  "last_equity_krw": 4872778.9,
+  "last_invested_krw": 4677566.8,
   "signal_state": {
-    "ts_kst": "2026-12-26T15:51:58+09:00",
+    "ts_kst": "2026-12-26T16:51:28+09:00",
     "engine_version": "1.2.0",
     "vpd_asof_kst": "2026-12-26 07:25:12 KST",
-    "vpd_age_hours": 8.45,
+    "vpd_age_hours": 9.44,
     "vpd_stale": false,
     "vpd_max_age_hours": 18.0,
     "weight_profile": "fresh",
@@ -203,9 +203,9 @@
       "rs": 0.2
     },
     "btc_chg24_by_venue": {
-      "upbit": -1.66,
-      "binance": -1.46,
-      "bithumb": -1.16
+      "upbit": -1.07,
+      "binance": -1.69,
+      "bithumb": -1.39
     },
     "btc_trend_aligned": true
   }
