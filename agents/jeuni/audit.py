@@ -25,8 +25,10 @@ for ev in events:
         spot[ev["market"]] = spot.get(ev["market"], 0) - ev["qty"]
     elif t == "lev_open":
         # margin + opening fee (margin*lev*0.05%) left cash
-        fee = ev["margin"] * 5 * 0.0005
+        fee = ev["margin"] * ev.get("leverage", 5) * 0.0005  # v4: 8x opens must audit correctly
         cash -= ev["margin"] + fee; fees += fee; lev_margin = ev["margin"]
+    elif t == "arb":
+        cash += ev["profit"]; fees += ev["fee"]
     elif t == "funding":
         lev_margin -= ev["krw"]; fees += ev["krw"]
     elif t == "lev_close":

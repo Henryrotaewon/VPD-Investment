@@ -356,11 +356,53 @@ def maybe_open_lev(st, eq):
     log_event({"type": "lev_open", "symbol": sym, "side": st["lev"]["side"],
                "margin": margin, "entry": px, "change24h": chg, "leverage": LEVERAGE})
 
+def try_arb(st):
+    """Cross-venue arbitrage: buy cheap venue ask VWAP, sell expensive venue bid VWAP,
+    same quantity, simultaneous. Only when net spread after fees/slippage > 0.3%."""
+    try:
+        u = {t["market"]: t for t in upbit_krw_tickers()}
+        b = {t["market"]: t for t in bithumb_krw_tickers()}
+    except Exception:
+        return
+    best = None
+    for m in set(u) & set(b):
+        if m.split("-")[1] in STABLE:
+            continue
+        if min(u[m]["acc_trade_price_24h"], b[m]["acc_trade_price_24h"]) < 2e9:
+            continue
+        spread = abs(u[m]["trade_price"] / b[m]["trade_price"] - 1)
+        if spread > 0.008 and (best is None or spread > best[0]):
+            best = (spread, m)
+    if not best:
+        return
+    _, market = best
+    size = min(500_000, st["cash"] * 0.5)
+    if size < 200_000:
+        return
+    if u[market]["trade_price"] < b[market]["trade_price"]:
+        buy_v, sell_v = "upbit", "bithumb"
+    else:
+        buy_v, sell_v = "bithumb", "upbit"
+    ask = executable_price(buy_v, market, "buy", krw_amount=size) * (1 + SLIP[buy_v])
+    qty = size / ask
+    bid = executable_price(sell_v, market, "sell", qty=qty) * (1 - SLIP[sell_v])
+    fees = size * FEES[buy_v] + qty * bid * FEES[sell_v]
+    profit = qty * bid - size - fees
+    if profit > size * 0.003:
+        st["cash"] += profit
+        st["fees_paid"] += fees
+        st["realized_pnl"] += profit
+        st["trades"] += 2
+        log_event({"type": "arb", "market": market, "buy_venue": buy_v, "sell_venue": sell_v,
+                   "krw": size, "qty": qty, "ask": ask, "bid": bid, "fee": fees, "profit": profit})
+
+
 def step(st):
     if st["status"] != "running":
         return report(st)
     fx = usdt_krw()
     prices = manage_positions(st)
+    try_arb(st)
     manage_lev(st, fx)
     eq = equity(st, prices, fx)
     # day rollover / daily brake
