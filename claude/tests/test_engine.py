@@ -2,7 +2,7 @@ import json, math, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import engine as E
-E.APPROVED = Path("/nonexistent")
+E.APPROVED = Path("/nonexistent"); E.CFG["min_score"] = .8; E.CFG["leverage"] = 3.0      # 약한 가짜 추세로도 거래 절차를 시험
 
 T0 = 1_800_000_000_000 // 3_600_000 * 3_600_000 + 5 * 60_000
 M = 60_000
@@ -54,7 +54,9 @@ class T(unittest.TestCase):
         self.assertEqual(tr[0]["side"], "long"); self.assertIsNone(s["position"])
 
     def test_downtrend_goes_short(self):
-        s, tr, _ = self.go(trend(-.12), 900)
+        old, E.CFG["take_at"] = E.CFG["take_at"], None       # 목표에 닿는 절차만 본다 (이익 확정은 아래 시험)
+        try: s, tr, _ = self.go(trend(-.12), 900)
+        finally: E.CFG["take_at"] = old
         self.assertEqual(tr[0]["side"], "short"); self.assertEqual(s["status"], "target_reached")
 
     def test_entry_pays_ask_plus_slippage_after_signal(self):
@@ -72,14 +74,17 @@ class T(unittest.TestCase):
         clock = [T0]; mk = Fake(trend(.12), clock); mk.margin = False
         self.assertIsNone(E.step(None, mk, lambda: clock[0])[0].s["position"])       # 마진 거래가 안 되면 열지 않음
         with tempfile.TemporaryDirectory() as d:
-            old, E.LIMITS = E.LIMITS, Path(d) / "limits.json"
+            old, E.LIMITS = E.LIMITS, Path(d) / "limits.json"; E.CFG["leverage"] = 5.0
             try:
                 for cap, want in ((2, 2), (5, 5), (20, 5)):
                     E.LIMITS.write_text(json.dumps({"BTCUSDT": {"max_leverage": cap}}))
                     self.assertEqual(E.max_leverage("BTCUSDT", E.CFG), want)
-                self.assertEqual(E.max_leverage("SOLUSDT", E.CFG), 3)
+                self.assertEqual(E.max_leverage("SOLUSDT", E.CFG), 5)                    # 표를 근거로 5배
+                self.assertEqual(E.max_leverage("SOLUSDT", E.CFG, 1e12), 0); self.assertEqual(E.max_leverage("PUMPUSDT", E.CFG, 8e6), 4)
+                self.assertTrue(E.limit_source("SOLUSDT").startswith("table"))
             finally:
-                E.LIMITS = old
+                E.LIMITS = old; E.CFG["leverage"] = 3.0
+            self.assertTrue(E.limit_source("PUMPUSDT").startswith("screen"))
 
     def test_position_opened_at_5x_is_never_added_to_beyond_the_verified_cap(self):
         a = self.acct(); self.assertEqual(a.s["position"]["lev"], 5)
@@ -131,8 +136,19 @@ class T(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             old, E.LIMITS = E.LIMITS, Path(d) / "l.json"; E.LIMITS.write_text('{"BTCUSDT": {"max_leverage": 20}}')
             try:
-                clock[0] += 60 * M; self.assertEqual(E.step(a.s, mk, lambda: clock[0])[0].new_trades, [])
-            finally: E.LIMITS = old
+                E.CFG["leverage"] = 5.0; clock[0] += 60 * M; self.assertEqual(E.step(a.s, mk, lambda: clock[0])[0].new_trades, [])
+            finally: E.LIMITS = old; E.CFG["leverage"] = 3.0
+
+    def test_weak_trend_is_ignored_at_the_live_threshold(self):
+        E.CFG["min_score"] = 2.0
+        try: self.assertEqual(self.go(trend(.004), 1)[1], []); self.assertEqual(len(self.go(trend(.12), 1)[1]), 1)
+        finally: E.CFG["min_score"] = .8
+
+    def test_stop_fill_beyond_liquidation_counts_as_liquidation(self):
+        a = self.acct(1, .18); a.replay([self.bar(0, 100, 100, 81.9, 81.9), self.bar(1, 79, 79, 78, 78)])
+        self.assertEqual((a.new_trades[-1]["reason"], a.s["wallet_krw"]), ("강제청산", 0)) if a.new_trades[-1]["price_usdt"] < 81 else self.assertEqual(a.new_trades[-1]["reason"], "추적 손절")
+        b = self.acct(1, .18); b.replay([self.bar(0, 79, 79, 78, 78)])
+        self.assertEqual((b.new_trades[-1]["reason"], b.s["wallet_krw"]), ("강제청산", 0))
 
     def test_opening_fits_margin_plus_fee(self):
         s, tr, _ = self.go(trend(.12), 1); t = tr[0]; n = t["qty"] * t["price_usdt"] * 1400
@@ -158,6 +174,44 @@ class T(unittest.TestCase):
         px = lambda t: 100 * math.exp((.12 * (t - T0) / 8.64e7 + wiggle(t)) if t < T0 + 300 * M else -.2)
         x = [next(t for t in self.go(px, n, g)[1] if t["action"] == "close") for n, g in ((60, 10), (6, 100))]
         self.assertEqual(x[0]["time_kst"], x[1]["time_kst"]); self.assertEqual(x[0]["reason"], x[1]["reason"])
+
+    def test_profit_take_halves_and_raises_stop_to_breakeven(self):
+        a = self.acct(); q = a.s["position"]["qty"]; w0 = a.s["wallet_krw"]   # 손절 폭 5% -> 2.5% 오르면 절반 확정
+        a.replay([self.bar(0, 100, 101, 99.5, 100.8)]); self.assertEqual(len(a.new_trades), 1)
+        a.replay([self.bar(1, 100.8, 103, 100.8, 102.8)])
+        t = a.new_trades[-1]; p = a.s["position"]
+        self.assertEqual((t["action"], t["side"]), ("reduce", "long")); self.assertAlmostEqual(t["price_usdt"], 102.5 * .9995)
+        self.assertAlmostEqual(p["qty"], q / 2); self.assertAlmostEqual(p["floor"], 100.3); self.assertTrue(p["took"])
+        self.assertGreater(a.s["wallet_krw"], w0)
+        a.replay([self.bar(2, 102, 102, 100.2, 100.5)])                    # 본래 손절선 97.85보다 먼저 본전선 100.3에서 나감
+        t = a.new_trades[-1]; self.assertEqual((t["action"], t["reason"]), ("close", "본전 손절"))
+        self.assertAlmostEqual(t["price_usdt"], 100.3 * .9995)
+        self.assertGreater(a.s["wallet_krw"], 5e6 - 25e6 * .0012)            # 진입 비용 정도만 빠지고 확정한 이익이 남음
+        self.assertGreater(a.s["wallet_krw"], w0 + 25e6 / 2 * .02)
+
+    def test_profit_take_gap_fills_at_open_and_short_mirrors(self):
+        a = self.acct(); a.replay([self.bar(0, 104, 105, 103.5, 104.5)])
+        self.assertAlmostEqual(a.new_trades[-1]["price_usdt"], 104 * .9995)
+        a = self.acct(-1); a.replay([self.bar(0, 100, 100.2, 97, 97.4)])
+        t = a.new_trades[-1]; self.assertEqual((t["action"], t["side"]), ("reduce", "short"))
+        self.assertAlmostEqual(t["price_usdt"], 97.5 * 1.0005); self.assertAlmostEqual(a.s["position"]["floor"], 99.7)
+        a.replay([self.bar(1, 98, 99.8, 98, 99)]); self.assertEqual(a.new_trades[-1]["reason"], "본전 손절")
+
+    def test_stop_comes_before_profit_take_in_the_same_minute(self):
+        a = self.acct(); a.replay([self.bar(0, 100, 103, 94, 101)])         # 손절선 95가 같은 분에 먼저 닿았다고 본다
+        self.assertEqual([t["action"] for t in a.new_trades], ["open", "close"])
+
+    def test_no_refill_after_profit_is_taken(self):
+        a = self.acct(); a.replay([self.bar(0, 100, 103, 100, 102.8)]); n = len(a.new_trades)
+        clock = [T0 + 60 * M]; mk = Fake(lambda t: 102.8, clock)
+        self.assertEqual(E.step(a.s, mk, lambda: clock[0])[0].new_trades, [])
+        self.assertEqual(len(a.new_trades), n)
+
+    def test_positions_without_the_rule_keep_the_old_stop(self):
+        old, E.CFG["take_at"] = E.CFG["take_at"], None
+        try: a = self.acct()
+        finally: E.CFG["take_at"] = old
+        a.replay([self.bar(0, 100, 106, 100, 105.9)]); self.assertEqual([t["action"] for t in a.new_trades], ["open"])
 
     def test_data_gap_keeps_ledger_and_no_start_without_prices(self):
         with tempfile.TemporaryDirectory() as d:

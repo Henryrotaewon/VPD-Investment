@@ -23,6 +23,8 @@ def margin_issues(trades):
         fee = x * p * fx * FEE
         if t["action"] == "close":
             w = 0.0 if t.get("liquidated") else max(0.0, w - fee + q * (p - e) * fx); q = e = 0.0; continue
+        if t["action"] == "reduce":                 # 이익 일부 확정: 증거금이 줄어드는 쪽이라 한도 점검은 없다
+            w += s * x * (p - e) * fx - fee; q -= s * x; continue
         total, lev = (abs(q) + x) * p, t.get("leverage_limit", 5.0)
         have = w + q * (p - e) * fx
         if lev > bracket(t["symbol"], total)[2]:
@@ -83,6 +85,10 @@ def rebuild(trades):
             if abs(x - abs(q)) > 1e-9 * x:
                 bad.append(f"{i}번 청산 수량이 보유 수량과 다름")
             w = 0.0 if t.get("liquidated") else max(0.0, w + q * (p - e) * fx); q = e = 0.0; opened = None
+        elif t["action"] == "reduce":
+            if not q or s * q <= 0 or x > abs(q) * (1 + 1e-9):
+                bad.append(f"{i}번 일부 확정 수량이 보유 수량과 맞지 않음")
+            w += s * x * (p - e) * fx; q -= s * x
         else:
             e = (e * abs(q) + p * x) / (abs(q) + x); q += s * x
             if t["action"] == "open":
@@ -93,7 +99,7 @@ def rebuild(trades):
 def check_fill(t, bar):
     """체결가가 그 분에 실제로 있던 범위보다 유리하면 오류."""
     o, h, l, c = bar
-    buying = (t["side"] == "long") == (t["action"] != "close")
+    buying = (t["side"] == "long") == (t["action"] not in ("close", "reduce"))
     p = t["price_usdt"]
     better = p < l if buying else p > h
     far = p > h * 1.01 if buying else p < l * 0.99
@@ -101,14 +107,19 @@ def check_fill(t, bar):
                 candle=dict(open=o, high=h, low=l, close=c), ok=not (better or far))
 
 
-def missed_exit(bars, q, entry, best, stop, opened, wallet, fx, liq_from, sym):
-    """보유 중이라고 적힌 동안 손절선이나 청산선을 넘은 분이 있으면 그 시각을 돌려준다."""
+def missed_exit(bars, q, entry, best, stop, opened, wallet, fx, liq_from, sym, after=None):
+    """보유 중이라고 적힌 동안 손절선이나 청산선을 넘은 분이 있으면 그 시각을 돌려준다.
+
+    after = (시각, 본전선, 확정 뒤 손절 폭): 이익을 일부 확정한 다음 분부터는 올라간 손절선으로 점검한다.
+    """
     s = 1 if q > 0 else -1
     for t in sorted(bars):
         if t < opened:
             continue
         o, h, l, c = bars[t]; worst, top = (l, h) if s > 0 else (h, l)
         line = best * (1 - s * stop)
+        if after and t >= after[0]:
+            line = best * (1 - s * after[2]); line = max(line, after[1]) if s > 0 else min(line, after[1])
         eq = wallet + q * (worst - entry) * fx
         n = abs(q) * worst; b = bracket(sym, n)
         if s * (worst - line) <= 0 or t >= liq_from and eq <= max(0.0, n * b[3] - b[4]) * fx * 0.999:
@@ -156,9 +167,11 @@ def audit(d, now, fetch=candles, ticker=get, previous=lambda name: None):
         stop = stop or (last and last["stop_frac"])
         first = t0 // M * M + M
         live = {t: v for t, v in bars.items() if first <= t < end // M * M}
+        cut = next((t for t in trades if t["action"] == "reduce" and t["n"] > opened["n"]), None)
+        after = cut and (ms(cut["time_kst"]) // M * M + M, cut["stop_floor_usdt"], cut["stop_frac_after"])
         if stop:                                      # 청산선은 지금 수량이 된 뒤(마지막 거래 뒤)부터 점검
             hit = missed_exit(live, q, e, opened["price_usdt"], stop, first, w, fx, ms(trades[-1]["time_kst"]) // M * M + M,
-                              sym)
+                              sym, after)
             if hit:
                 issues.append(f"{datetime.fromtimestamp(hit / 1000, KST):%m-%d %H:%M}에 손절선이나 청산선을 넘었는데 보유 중")
         # 이자: 보유한 분 수 x 포지션 금액으로 따로 계산
@@ -178,7 +191,7 @@ def audit(d, now, fetch=candles, ticker=get, previous=lambda name: None):
     if len(trades) > 1:                               # 거래가 여럿이면 구간별 어림값으로 이자를 점검
         end, held, est = last["mark_ms"] or now if last else now, 0.0, 0.0
         for t, nxt in zip(trades, trades[1:] + [None]):
-            held = 0.0 if t["action"] == "close" else held + t["qty"]
+            held = 0.0 if t["action"] == "close" else held - t["qty"] if t["action"] == "reduce" else held + t["qty"]
             est += held * t["price_usdt"] * t["usdtkrw"] * RATE_MIN * ((ms(nxt["time_kst"]) if nxt else end) - ms(t["time_kst"])) / M
         if abs(est - interest) > max(100 * len(trades), est * .35):
             issues.append(f"이자 {interest:.0f}원이 어림값 {est:.0f}원과 크게 다름")

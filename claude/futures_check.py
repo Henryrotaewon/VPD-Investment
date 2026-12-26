@@ -56,7 +56,7 @@ def replay(trades, runs, bars, marks, premium, hours, until):
     fx_at = lambda t: next((r["usdtkrw"] for r in reversed(runs) if A.ms(r["time_kst"]) <= t), trades[0]["usdtkrw"])
     todo = [t for t in trades if A.ms(t["time_kst"]) < until]
     t = A.ms(todo[0]["time_kst"]) // M * M if todo else until
-    best = stop = lev = sym = None
+    best = stop = lev = sym = floor = None
     while t < until:
         k, mk = bars.get(t), marks.get(t)
         if k is None or mk is None:
@@ -64,7 +64,10 @@ def replay(trades, runs, bars, marks, premium, hours, until):
         now = [x for x in todo if t <= A.ms(x["time_kst"]) < t + M]
         if q and not any(x["action"] == "close" for x in now):
             s = 1 if q > 0 else -1; worst, top = (k[2], k[1]) if s > 0 else (k[1], k[2]); fx = fx_at(t)
-            if stop and s * (worst - best * (1 - s * stop)) <= 0:
+            line = stop and best * (1 - s * stop)
+            if stop and floor:
+                line = max(line, floor) if s > 0 else min(line, floor)
+            if stop and s * (worst - line) <= 0:
                 issues.append(f"{datetime.fromtimestamp(t / 1000, KST):%m-%d %H:%M}에 선물 가격은 손절선에 닿았는데 장부는 보유 중"); stop = None
             mw = mk[2] if s > 0 else mk[1]; n = abs(q) * mw; b = A.bracket(sym, n)
             if (w + q * (mw - e) * fx) <= (n * b[3] - b[4]) * fx:
@@ -78,15 +81,18 @@ def replay(trades, runs, bars, marks, premium, hours, until):
                 c = q * mk[0] * fx_at(t) * f; w -= c; fund += c
         for x in now:
             s, n, fx = (1 if x["side"] == "long" else -1), x["qty"], x["usdtkrw"]
-            closing = x["action"] == "close"; d = -s if closing else s
+            closing = x["action"] in ("close", "reduce"); d = -s if closing else s
             p = vwap(k) * (1 + d * A.SLIP); w -= n * p * fx * A.FEE
             fills.append(dict(n=x["n"], ledger_usdt=x["price_usdt"], futures_vwap_usdt=round(vwap(k), 10), futures_low=k[2], futures_high=k[1]))
-            if closing:
+            if x["action"] == "reduce":
+                w += s * n * (p - e) * fx; q -= s * n
+                floor, stop = x.get("stop_floor_usdt"), x.get("stop_frac_after") or stop
+            elif closing:
                 w += q * (p - e) * fx; q = 0.0
             else:
                 e = (e * abs(q) + p * n) / (abs(q) + n); q += s * n
                 if x["action"] == "open":
-                    best, stop, sym = p, x.get("stop_frac") or next((r["stop_frac"] for r in runs if r.get("stop_frac")), None), x["symbol"]
+                    floor = None; best, stop, sym = p, x.get("stop_frac") or next((r["stop_frac"] for r in runs if r.get("stop_frac")), None), x["symbol"]
         t += M
     last = max((x for x in bars if x < until), default=None)
     eq = w + (q * (bars[last][3] - e) * fx_at(until) if q and last else 0.0)
