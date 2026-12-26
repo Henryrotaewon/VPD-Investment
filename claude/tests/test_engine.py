@@ -54,7 +54,9 @@ class T(unittest.TestCase):
         self.assertEqual(tr[0]["side"], "long"); self.assertIsNone(s["position"])
 
     def test_downtrend_goes_short(self):
-        s, tr, _ = self.go(trend(-.12), 900)
+        old, E.CFG["take_at"] = E.CFG["take_at"], None       # 목표에 닿는 절차만 본다 (이익 확정은 아래 시험)
+        try: s, tr, _ = self.go(trend(-.12), 900)
+        finally: E.CFG["take_at"] = old
         self.assertEqual(tr[0]["side"], "short"); self.assertEqual(s["status"], "target_reached")
 
     def test_entry_pays_ask_plus_slippage_after_signal(self):
@@ -97,7 +99,10 @@ class T(unittest.TestCase):
     def bar(self, i, o, h, l, c): return dict(t=T0 + i * M, o=o, h=h, l=l, c=c, end=T0 + i * M + M - 1)
 
     def test_stop_uses_level_before_the_bar_and_gap_fills_at_open(self):
-        a = self.acct(); a.replay([self.bar(0, 100, 110, 104, 105)])     # 같은 봉의 고가로 손절선을 올려 되팔지 않는다
+        old, E.CFG["take_at"] = E.CFG["take_at"], None       # 이익 확정 없이 손절선만 본다 (110이면 확정 뒤 같은 분에 나감)
+        try: a = self.acct()
+        finally: E.CFG["take_at"] = old
+        a.replay([self.bar(0, 100, 110, 104, 105)])     # 같은 봉의 고가로 손절선을 올려 되팔지 않는다
         self.assertIsNotNone(a.s["position"])
         a.replay([self.bar(1, 90, 91, 89, 90)])                          # 손절선 104.5 아래에서 시작 -> 시가 체결
         self.assertAlmostEqual(a.new_trades[-1]["price_usdt"], 90 * .9995)
@@ -172,6 +177,54 @@ class T(unittest.TestCase):
         px = lambda t: 100 * math.exp((.12 * (t - T0) / 8.64e7 + wiggle(t)) if t < T0 + 300 * M else -.2)
         x = [next(t for t in self.go(px, n, g)[1] if t["action"] == "close") for n, g in ((60, 10), (6, 100))]
         self.assertEqual(x[0]["time_kst"], x[1]["time_kst"]); self.assertEqual(x[0]["reason"], x[1]["reason"])
+
+    def test_profit_take_halves_and_tightens_the_stop(self):
+        a = self.acct(); q = a.s["position"]["qty"]; w0 = a.s["wallet_krw"]   # 손절 폭 5% -> 5% 오르면 절반 확정, 나머지는 2.5% 추적
+        a.replay([self.bar(0, 100, 101, 99.5, 100.8)]); self.assertEqual(len(a.new_trades), 1)
+        a.replay([self.bar(1, 100.8, 105.5, 100.8, 105.2)])
+        t = a.new_trades[-1]; p = a.s["position"]
+        self.assertEqual((t["action"], t["side"]), ("reduce", "long")); self.assertAlmostEqual(t["price_usdt"], 105 * .9995)
+        self.assertAlmostEqual(p["qty"], q / 2); self.assertAlmostEqual(p["floor"], 100.3); self.assertAlmostEqual(E.Account.line(p), 105.5 * .975)
+        self.assertGreater(a.s["wallet_krw"], w0 + 25e6 / 2 * .045)
+        a.replay([self.bar(2, 105, 105, 102, 102.5)])                    # 예전 손절선 100.2보다 먼저 102.86 근처에서 나감
+        t = a.new_trades[-1]; self.assertEqual((t["action"], t["reason"]), ("close", "추적 손절"))
+        self.assertAlmostEqual(t["price_usdt"], 102.5 * .9995)
+        self.assertGreater(a.s["wallet_krw"], 5e6 * 1.15)
+
+    def test_breakeven_floor_binds_when_the_trailing_stop_is_wider(self):
+        old, E.CFG["trail_after"] = E.CFG["trail_after"], 1.0
+        try:
+            a = self.acct(); a.replay([self.bar(0, 100, 105.2, 100, 105)])
+            self.assertEqual(a.new_trades[-1]["action"], "reduce"); self.assertAlmostEqual(E.Account.line(a.s["position"]), 100.3)
+            a.replay([self.bar(1, 102, 102, 100.2, 100.5)])
+            t = a.new_trades[-1]; self.assertEqual((t["action"], t["reason"]), ("close", "본전 손절"))
+            self.assertAlmostEqual(t["price_usdt"], 100.3 * .9995); self.assertGreater(a.s["wallet_krw"], 5e6)
+        finally: E.CFG["trail_after"] = old
+
+    def test_profit_take_gap_fills_at_open_and_short_mirrors(self):
+        a = self.acct(); a.replay([self.bar(0, 106, 107, 105.5, 106.5)])
+        self.assertAlmostEqual(a.new_trades[-1]["price_usdt"], 106 * .9995)
+        a = self.acct(-1); a.replay([self.bar(0, 100, 100.2, 94.8, 95.2)])
+        t = a.new_trades[-1]; self.assertEqual((t["action"], t["side"]), ("reduce", "short"))
+        self.assertAlmostEqual(t["price_usdt"], 95 * 1.0005); self.assertAlmostEqual(a.s["position"]["floor"], 99.7)
+        a.replay([self.bar(1, 95.5, 97.6, 95.5, 97)]); self.assertEqual(a.new_trades[-1]["action"], "close")
+
+    def test_stop_comes_before_profit_take_in_the_same_minute(self):
+        a = self.acct(); a.replay([self.bar(0, 100, 106, 94, 101)])         # 손절선 95가 같은 분에 먼저 닿았다고 본다
+        self.assertEqual([t["action"] for t in a.new_trades], ["open", "close"])
+
+    def test_no_refill_after_profit_is_taken(self):
+        a = self.acct(); a.replay([self.bar(0, 100, 105.2, 100, 105.1)]); n = len(a.new_trades); self.assertEqual(n, 2)
+        clock = [T0 + 60 * M]; mk = Fake(lambda t: 105.1, clock)
+        self.assertEqual(E.step(a.s, mk, lambda: clock[0])[0].new_trades, [])
+        self.assertEqual(len(a.new_trades), n)
+
+    def test_positions_without_the_rule_keep_the_old_stop(self):
+        old, E.CFG["take_at"] = E.CFG["take_at"], None
+        try: a = self.acct()
+        finally: E.CFG["take_at"] = old
+        a.replay([self.bar(0, 100, 106, 100, 105.9)]); self.assertEqual([t["action"] for t in a.new_trades], ["open"])
+        self.assertAlmostEqual(E.Account.line(a.s["position"]), 106 * .95)
 
     def test_data_gap_keeps_ledger_and_no_start_without_prices(self):
         with tempfile.TemporaryDirectory() as d:

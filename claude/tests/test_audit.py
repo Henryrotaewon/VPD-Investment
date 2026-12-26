@@ -36,7 +36,20 @@ class T(unittest.TestCase):
         return A.audit(self.d, self.clock, self.fetch(price), lambda u: [{"trade_price": price(self.clock) * 1400}], (old or {}).get)[1]
 
     def test_clean_up_and_down_weeks_reconcile_every_run(self):
-        b, a = self.play(trend(.12), 400); self.assertEqual(b["status"], "target_reached"); self.assertGreaterEqual(a["fills_checked"], 3)
+        old, E.CFG["take_at"] = E.CFG["take_at"], None       # 목표에 닿는 절차만 본다
+        try: b, a = self.play(trend(.12), 400)
+        finally: E.CFG["take_at"] = old
+        self.assertEqual(b["status"], "target_reached"); self.assertGreaterEqual(a["fills_checked"], 3)
+
+    def test_profit_take_then_reversal_reconciles(self):
+        px = lambda t: 100 * math.exp((.12 * (t - T0) / 8.64e7 if t < T0 + 600 * M else .05 - .12 * (t - T0 - 600 * M) / 8.64e7) + wiggle(t))
+        b, a = self.play(px, 300); acts = [t["action"] for t in A.rows(self.d / "trades.jsonl")]
+        self.assertIn("reduce", acts)          # 검산은 play()가 매 실행 확인한다
+
+    def test_holding_below_the_raised_stop_is_reported(self):
+        bars = {T0 + i * M: (101, 101.5, 100.5, 101) for i in range(5)}
+        args = (bars, 1.0, 100.0, 102.0, .05, T0, 5e6, 1400.0, T0, "BTCUSDT")
+        self.assertIsNone(A.missed_exit(*args)); self.assertEqual(A.missed_exit(*args, (T0 + 2 * M, 100.8, .05)), T0 + 2 * M)
 
     def test_choppy_week_with_many_trades_reconciles(self):
         px = lambda t: 100 * math.exp(.07 * math.sin((t - T0) / 8.64e7 * 3) + wiggle(t))
