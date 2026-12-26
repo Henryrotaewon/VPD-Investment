@@ -6,8 +6,8 @@
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-26T22:51:44+09:00",
-    "runs": 42,
+    "last_run_kst": "2026-12-26T23:51:28+09:00",
+    "runs": 43,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -16,30 +16,8 @@
     "eliminated_at_kst": null,
     "vpd_asof_kst": "2026-12-26 07:25:12 KST"
   },
-  "cash_krw": 248048.05017714552,
+  "cash_krw": 217126.71671755053,
   "positions": [
-    {
-      "market": "KRW-CELO",
-      "coin": "CELO",
-      "qty": 17106.031094203765,
-      "entry_price": 71.0,
-      "entry_price_eff": 71.1065,
-      "cost_krw": 1216350.0,
-      "opened_at_kst": "2026-12-25T01:25:24+09:00",
-      "peak_price": 71.6,
-      "stop_price": 66.74,
-      "tp1_done": false,
-      "tp2_done": false,
-      "score": 75.1,
-      "vpd": 57.0,
-      "wpi5": 35.72,
-      "vwpi5": 43.43,
-      "vol_ratio": 12.18,
-      "chg24": 8.23,
-      "wick_status": "BULLISH_WICK",
-      "regime_at_entry": "BULL",
-      "last_price": 68.5
-    },
     {
       "market": "KRW-SUPER",
       "coin": "SUPER",
@@ -62,7 +40,7 @@
       "rs_pct": 10.48,
       "rs_score": 0.719,
       "regime_at_entry": "BULL",
-      "last_price": 137.0
+      "last_price": 136.0
     },
     {
       "market": "KRW-AUCTION",
@@ -86,7 +64,7 @@
       "rs_pct": 1.24,
       "rs_score": 0.35,
       "regime_at_entry": "BULL",
-      "last_price": 2801.0
+      "last_price": 2790.0
     },
     {
       "market": "KRW-VANA",
@@ -96,7 +74,7 @@
       "entry_price_eff": 859.287,
       "cost_krw": 1065405.4,
       "opened_at_kst": "2026-12-26T21:51:24+09:00",
-      "peak_price": 870.0,
+      "peak_price": 872.0,
       "stop_price": 806.52,
       "tp1_done": false,
       "tp2_done": false,
@@ -110,58 +88,83 @@
       "rs_pct": 2.76,
       "rs_score": 0.41,
       "regime_at_entry": "BULL",
-      "last_price": 861.0
+      "last_price": 857.0
+    },
+    {
+      "market": "KRW-PRL",
+      "coin": "PRL",
+      "qty": 14781.585329978161,
+      "entry_price": 81.7,
+      "entry_price_eff": 81.82255,
+      "cost_krw": 1209467.0,
+      "opened_at_kst": "2026-12-26T23:51:28+09:00",
+      "peak_price": 81.7,
+      "stop_price": 76.798,
+      "tp1_done": false,
+      "tp2_done": false,
+      "score": 83.7,
+      "vpd": 49.0,
+      "wpi5": 36.45,
+      "vwpi5": 38.38,
+      "vol_ratio": 6.56,
+      "chg24": 13.47,
+      "wick_status": "BULLISH_WICK",
+      "rs_pct": 14.24,
+      "rs_score": 0.87,
+      "regime_at_entry": "BULL",
+      "last_price": 81.7
     }
   ],
-  "realized_pnl_krw": -95491.83219291345,
-  "fees_paid_krw": 10045.898482027735,
-  "slippage_paid_krw": 20091.79696405547,
+  "realized_pnl_krw": -133296.160911104,
+  "fees_paid_krw": 11239.884315507372,
+  "slippage_paid_krw": 22479.768631014744,
   "peak_equity_krw": 5020215.406312822,
   "mdd_pct": -4.7,
   "stats": {
-    "closed_trades": 7,
+    "closed_trades": 8,
     "wins": 3,
-    "losses": 4,
-    "win_rate_pct": 42.9,
+    "losses": 5,
+    "win_rate_pct": 37.5,
     "gross_win_krw": 79668.1304466672,
-    "gross_loss_krw": 252045.13401508832,
-    "profit_factor": 0.32
+    "gross_loss_krw": 289849.46273327887,
+    "profit_factor": 0.27
   },
   "cooldowns": {
     "KRW-MOVE": "2026-12-27T03:51:58+09:00",
     "KRW-MEW": "2026-12-27T08:51:33+09:00",
     "KRW-2Z": "2026-12-27T09:51:24+09:00",
-    "KRW-ID": "2026-12-27T09:51:24+09:00"
+    "KRW-ID": "2026-12-27T09:51:24+09:00",
+    "KRW-CELO": "2026-12-27T11:51:28+09:00"
   },
   "last_briefing": {
-    "ts_kst": "2026-12-26T22:51:44+09:00",
-    "equity_krw": 4849350.1,
-    "cum_return_pct": -3.01,
-    "cash_krw": 248048.1,
+    "ts_kst": "2026-12-26T23:51:28+09:00",
+    "equity_krw": 4836056.5,
+    "cum_return_pct": -3.28,
+    "cash_krw": 217126.7,
     "positions": [
       {
-        "coin": "CELO",
-        "weight_pct": 24.2
-      },
-      {
         "coin": "SUPER",
-        "weight_pct": 24.6
+        "weight_pct": 24.5
       },
       {
         "coin": "AUCTION",
-        "weight_pct": 24.1
+        "weight_pct": 24.0
       },
       {
         "coin": "VANA",
         "weight_pct": 22.0
+      },
+      {
+        "coin": "PRL",
+        "weight_pct": 25.0
       }
     ],
     "btc_regime": "BULL",
     "status": "ACTIVE",
-    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음",
+    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 청산 CELO SLOT_ROTATION / 신규 진입 PRL 121만원",
     "weight_profile": "fresh",
     "vpd_stale": false,
-    "vpd_age_hours": 15.44,
+    "vpd_age_hours": 16.44,
     "applied_weights": {
       "vpd": 0.0,
       "wick": 0.293,
@@ -170,15 +173,15 @@
       "liquidity": 0.133,
       "rs": 0.2
     },
-    "btc_trend_aligned": true
+    "btc_trend_aligned": false
   },
-  "last_equity_krw": 4849350.1,
-  "last_invested_krw": 4601302.0,
+  "last_equity_krw": 4836056.5,
+  "last_invested_krw": 4618929.8,
   "signal_state": {
-    "ts_kst": "2026-12-26T22:51:44+09:00",
+    "ts_kst": "2026-12-26T23:51:28+09:00",
     "engine_version": "1.2.0",
     "vpd_asof_kst": "2026-12-26 07:25:12 KST",
-    "vpd_age_hours": 15.44,
+    "vpd_age_hours": 16.44,
     "vpd_stale": false,
     "vpd_max_age_hours": 18.0,
     "weight_profile": "fresh",
@@ -207,10 +210,10 @@
       "rs": 0.2
     },
     "btc_chg24_by_venue": {
-      "upbit": -0.8,
-      "binance": -0.68,
-      "bithumb": -0.52
+      "upbit": -0.77,
+      "binance": -0.21,
+      "bithumb": 0.03
     },
-    "btc_trend_aligned": true
+    "btc_trend_aligned": false
   }
 }
