@@ -1,13 +1,13 @@
 {
   "meta": {
     "agent": "Jene",
-    "engine_version": "1.1.0",
+    "engine_version": "1.2.0",
     "mode": "PAPER_ONLY",
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-26T08:51:34+09:00",
-    "runs": 28,
+    "last_run_kst": "2026-12-26T09:51:27+09:00",
+    "runs": 29,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -38,7 +38,7 @@
       "chg24": 8.23,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 68.8
+      "last_price": 68.9
     },
     {
       "market": "KRW-MEW",
@@ -60,7 +60,7 @@
       "chg24": 4.14,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 0.367
+      "last_price": 0.369
     },
     {
       "market": "KRW-MOODENG",
@@ -84,7 +84,7 @@
       "rs_pct": 1.92,
       "rs_score": 0.377,
       "regime_at_entry": "BULL",
-      "last_price": 33.5
+      "last_price": 33.6
     },
     {
       "market": "KRW-SUPER",
@@ -108,7 +108,7 @@
       "rs_pct": 10.48,
       "rs_score": 0.719,
       "regime_at_entry": "BULL",
-      "last_price": 141.0
+      "last_price": 135.0
     }
   ],
   "realized_pnl_krw": -60055.10446853726,
@@ -129,26 +129,26 @@
     "KRW-BABY": "2026-12-26T13:51:42+09:00"
   },
   "last_briefing": {
-    "ts_kst": "2026-12-26T08:51:34+09:00",
-    "equity_krw": 4864475.1,
-    "cum_return_pct": -2.71,
+    "ts_kst": "2026-12-26T09:51:27+09:00",
+    "equity_krw": 4823294.6,
+    "cum_return_pct": -3.53,
     "cash_krw": 233024.2,
     "positions": [
       {
         "coin": "CELO",
-        "weight_pct": 24.2
+        "weight_pct": 24.4
       },
       {
         "coin": "MEW",
-        "weight_pct": 23.3
+        "weight_pct": 23.7
       },
       {
         "coin": "MOODENG",
-        "weight_pct": 22.4
+        "weight_pct": 22.7
       },
       {
         "coin": "SUPER",
-        "weight_pct": 25.3
+        "weight_pct": 24.4
       }
     ],
     "btc_regime": "BULL",
@@ -156,55 +156,55 @@
     "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음",
     "weight_profile": "fresh",
     "vpd_stale": false,
-    "vpd_age_hours": 1.44,
+    "vpd_age_hours": 2.44,
     "applied_weights": {
-      "vpd": 0.25,
-      "wick": 0.22,
-      "volume": 0.17,
-      "momentum": 0.11,
-      "liquidity": 0.1,
-      "rs": 0.15
+      "vpd": 0.0,
+      "wick": 0.293,
+      "volume": 0.227,
+      "momentum": 0.147,
+      "liquidity": 0.133,
+      "rs": 0.2
     },
     "btc_trend_aligned": true
   },
-  "last_equity_krw": 4864475.1,
-  "last_invested_krw": 4631450.9,
+  "last_equity_krw": 4823294.6,
+  "last_invested_krw": 4590270.4,
   "signal_state": {
-    "ts_kst": "2026-12-26T08:51:34+09:00",
-    "engine_version": "1.1.0",
+    "ts_kst": "2026-12-26T09:51:27+09:00",
+    "engine_version": "1.2.0",
     "vpd_asof_kst": "2026-12-26 07:25:12 KST",
-    "vpd_age_hours": 1.44,
+    "vpd_age_hours": 2.44,
     "vpd_stale": false,
     "vpd_max_age_hours": 18.0,
     "weight_profile": "fresh",
     "applied_weights": {
-      "vpd": 0.25,
-      "wick": 0.22,
-      "volume": 0.17,
-      "momentum": 0.11,
-      "liquidity": 0.1,
-      "rs": 0.15
+      "vpd": 0.0,
+      "wick": 0.293,
+      "volume": 0.227,
+      "momentum": 0.147,
+      "liquidity": 0.133,
+      "rs": 0.2
     },
     "base_weights": {
-      "vpd": 0.25,
-      "wick": 0.22,
-      "volume": 0.17,
-      "momentum": 0.11,
-      "liquidity": 0.1,
-      "rs": 0.15
+      "vpd": 0.0,
+      "wick": 0.293,
+      "volume": 0.227,
+      "momentum": 0.147,
+      "liquidity": 0.133,
+      "rs": 0.2
     },
     "stale_weights": {
-      "vpd": 0.05,
-      "wick": 0.29,
-      "volume": 0.23,
-      "momentum": 0.15,
-      "liquidity": 0.12,
-      "rs": 0.16
+      "vpd": 0.0,
+      "wick": 0.293,
+      "volume": 0.227,
+      "momentum": 0.147,
+      "liquidity": 0.133,
+      "rs": 0.2
     },
     "btc_chg24_by_venue": {
-      "upbit": 1.84,
-      "binance": 1.23,
-      "bithumb": 1.5
+      "upbit": 0.34,
+      "binance": 1.26,
+      "bithumb": 1.49
     },
     "btc_trend_aligned": true
   }
