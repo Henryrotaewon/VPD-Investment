@@ -1,6 +1,6 @@
 {
   "name": "Jene",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "mode": "PAPER_ONLY",
   "competition": {
     "title": "Jene 1주일 모의투자 대결 (5,000,000 KRW → 10,000,000 KRW)",
@@ -32,6 +32,8 @@
     "DAI", "TUSD", "FDUSD", "BUSD", "GUSD", "FRAX", "LUSD", "USDP", "EURC", "EURS", "JPYC", "STABLE"
   ],
   "universe": {
+    "universe_mode": "volume_top",
+    "top_volume_n": 60,
     "vpd_min": 55,
     "top_volume_extra": 25,
     "max_candle_candidates": 80,
@@ -39,16 +41,16 @@
     "max_spread_pct": 0.8,
     "min_completed_days": 10,
     "exclude_coins": ["XAUT"],
-    "note": "스테이블코인·초저유동성(24h 거래대금 3억 미만)·신규상장(완료일봉 10일 미만)·스프레드 1% 초과 제외"
+    "note": "v1.2.0 VPD 독립화: universe_mode=volume_top → 24h 거래대금 상위 60종목(스테이블코인 20종·제외코인·초저유동성 3억 미만·신규상장 10일 미만·스프레드 0.8% 초과 제외)이 후보 풀. VPD≥55 게이트는 제거하고 VPD는 표시·참고용(가중치 0%)으로만 남긴다. universe_mode 키가 없는 레거시 설정은 vpd_min+top_volume_extra 방식으로 폴백."
   },
   "signal": {
-    "min_entry_score": 55,
+    "min_entry_score": 60,
     "min_wpi5": 8,
-    "weights": {"vpd": 0.25, "wick": 0.22, "volume": 0.17, "momentum": 0.11, "liquidity": 0.10, "rs": 0.15},
+    "weights": {"vpd": 0.0, "wick": 0.293, "volume": 0.227, "momentum": 0.147, "liquidity": 0.133, "rs": 0.200},
     "stale_vpd": {
       "max_age_hours": 18.0,
-      "note": "VPD 스캔이 18시간 이상 오래되면 stale_weights 적용: VPD 25%→5% 자동 감가, 그 몫을 실시간 신호(WPI5·거래대금·모멘텀·유동성·RS)로 재분배. VPD 데이터 자체가 없으면 VPD 0%.",
-      "stale_weights": {"vpd": 0.05, "wick": 0.29, "volume": 0.23, "momentum": 0.15, "liquidity": 0.12, "rs": 0.16}
+      "note": "v1.2.0: VPD 가중치 0% → 신선/낡음(stale_vpd)/스캔 없음 프로파일이 실질 동일 가중치. 하위호환 키로 유지.",
+      "stale_weights": {"vpd": 0.0, "wick": 0.293, "volume": 0.227, "momentum": 0.147, "liquidity": 0.133, "rs": 0.200}
     },
     "rs": {
       "floor_pp": -5.0,
@@ -98,12 +100,19 @@
     "conviction_floor": 0.70,
     "rotation": {
       "enabled": true,
-      "min_hold_hours": 36.0,
-      "band_pct": 1.5,
-      "min_candidate_score": 70.0,
-      "min_score_gap": 15.0,
+      "min_hold_hours": 24.0,
+      "band_low_pct": -5.0,
+      "band_high_pct": 2.0,
+      "min_candidate_score": 80.0,
+      "min_score_gap": 8.0,
+      "max_rotations_per_run": 1,
       "assumed_round_trip_cost_pct": 0.30,
-      "note": "v1.1.0 정체 슬롯 로테이션: 슬롯이 가득 찼고, 보유 36시간 이상·수익률 -1.5%~+1.5% 정체 + 점수 70+ 신규 후보가 보유 진입점수보다 15점 이상 높을 때만 교체(왕복 비용 0.30% 감안). 시간손절(72h) 등 기존 규칙은 그대로 선행."
+      "note": "v1.2.0 로테이션 사각지대 수정: 슬롯이 가득 찼고, 보유 24시간 이상 + 수익률이 -5.0%~+2.0% 밴드(±1.5% 밖으로 밀린 패배 슬롯 포함) + 점수 80+ 신규 후보가 보유 진입점수보다 8점 이상 높을 때 회차당 최대 1건만 교체(왕복 비용 0.30% 감안). 하드손절(-6%)·72h 시간손절은 기존 규칙이 먼저 적용. band_low_pct/band_high_pct가 없는 레거시 설정은 band_pct(±1.5%)로 폴백."
+    },
+    "intrabar": {
+      "enabled": true,
+      "minute_count": 60,
+      "note": "v1.2.0 장중 1분봉 체결 정확도(전방 한정): 보유 종목만 직전 회차 이후~현재 1분봉을 시간순 순회. high로 peak·+8% 수익보호·트레일링 갱신, low≤손절선 첫 분에 손절(분 시가가 손절선 아래면 시가 체결), high≥TP1/TP2 목표가 첫 분에 익절(체결가 max(목표가, 분 시가)). 분봉 조회 실패 시 경고 로그 후 스냅샷 가격 폴백."
     }
   },
   "paths": {

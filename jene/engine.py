@@ -5,17 +5,19 @@ Jene — 1주일 모의투자 대결 엔진 (PAPER ONLY)
 
 - 공개 시세 API만 사용한다 (Upbit KRW 현물 주력, Binance/Bithumb 공개 시세 참고).
 - 실주문·계좌·인증키 호출은 코드 어디에도 없다.
-- 전략: VPD 후보 + 5일 아래꼬리 압력(WPI5, BULLISH_WICK) + 거래대금 급증 + BTC 대비 상대강도(RS)
+- 전략: 24h 거래대금 상위 유니버스 + 5일 아래꼬리 압력(WPI5, BULLISH_WICK) + 거래대금 급증 + BTC 대비 상대강도(RS)
         + BTC 국면(레짐) 필터 + 동적 포지션 사이징(3~4슬롯) + 손절/수익보호/분할익절/트레일링
         + BTC 급락 시 현금 대피.
         v1.1.0: 낡은 VPD 스캔 자동 감가·재가중, Upbit/Bithumb/Binance 교차 상대강도 확인,
                 정체 슬롯 보수적 로테이션(36h·±1.5%·점수 70+·격차 ≥15).
+        v1.2.0: VPD 독립화(유니버스=24h 거래대금 상위 60, VPD 가중치 0%), 장중 1분봉 체결 정확도(전방 한정),
+                로테이션 사각지대 수정(24h·−5%~+2% 밴드·후보 80+·격차 ≥8·회차당 최대 1건).
 - 산출물(state.json, trades.jsonl, equity_curve.csv, briefing_latest.md)은 모두 원자적 쓰기.
 
 사용법:
     python3 jene/engine.py               # 실제 1사이클 (상태 갱신·기록)
     python3 jene/engine.py --dry-run     # 상태를 저장하지 않고 결과만 출력
-    python3 jene/engine.py --scan-only   # 후보 스캔 결과만 표로 출력
+    python3 jene/engine.py --scan-only   # 후보 스캔 결과만 표로 출력 (원장 미수정)
     python3 jene/engine.py --state-dir /tmp/x   # 다른 폴더로 출력 (테스트용)
 """
 from __future__ import annotations
@@ -25,6 +27,7 @@ import csv
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 import time
@@ -182,6 +185,27 @@ class MarketData:
     def daily_candles(self, market: str, count: int = 15) -> list[dict]:
         """Upbit 일봉: 최신(진행 중) 봉이 index 0. 여기서는 오래된 순으로 뒤집어 반환."""
         rows = self._get(f"{self.upbit}/v1/candles/days", {"market": market, "count": count})
+        return list(reversed(rows))
+
+    def minute_candles(self, market: str, count: int = 60, to: datetime | str | None = None) -> list[dict]:
+        """Upbit 1분봉(v1.2.0 장중 체결용). 오래된 순으로 뒤집어 반환.
+
+        `to`는 '이 시각 이전' 한도를 뜻한다. Upbit는 offset이 없는 `to`를 UTC로 해석하므로
+        (예: '2026-12-26T09:51:00'을 UTC 09:51 = KST 18:51로 읽어 미래 봉이 아니라 과거 9시간 구간을 돌려줌),
+        반드시 `+09:00` KST 오프셋을 붙여 보낸다.
+        """
+        params: dict[str, Any] = {"market": market, "count": int(count)}
+        if to is not None:
+            if isinstance(to, str):
+                txt = to.strip()
+                if not re.search(r"([+-]\d{2}:\d{2}|Z)$", txt):
+                    txt = iso_kst(parse_kst(txt) or to_kst(txt))
+                else:
+                    txt = iso_kst(to_kst(txt))
+                params["to"] = txt
+            else:
+                params["to"] = iso_kst(to_kst(to))
+        rows = self._get(f"{self.upbit}/v1/candles/minutes/1", params)
         return list(reversed(rows))
 
     def orderbooks(self, markets: list[str]) -> dict[str, dict]:
@@ -530,7 +554,9 @@ def build_candidates(md: MarketData, cfg: dict, tickers: dict[str, dict], vpd: d
                      as_of: datetime, btc_chg24: float | None = None,
                      venue_maps: dict | None = None,
                      weights: dict | None = None) -> list[dict]:
-    """1) VPD≥vpd_min  2) 24h 거래대금 상위 top_volume_extra  → 일봉 지표 계산 → 점수/필터.
+    """유니버스 → 일봉 지표 계산 → 점수/필터.
+    - v1.2.0 (universe_mode="volume_top"): 24h 거래대금 상위 top_volume_n 종목. VPD≥55 게이트 없음(VPD는 표시·참고용).
+    - 레거시(universe_mode 없음): 1) VPD≥vpd_min 2) 24h 거래대금 상위 top_volume_extra.
     v1.1.0: BTC 대비 상대강도(Upbit 실시간) + Bithumb/Binance 교차 확인 가점을 점수에 반영."""
     uni = cfg["universe"]
     sig = cfg["signal"]
@@ -545,26 +571,38 @@ def build_candidates(md: MarketData, cfg: dict, tickers: dict[str, dict], vpd: d
     btc_bh = (venue_maps.get("btc_chg24") or {}).get("bithumb")
     btc_bn = (venue_maps.get("btc_chg24") or {}).get("binance")
 
+    mode = str(uni.get("universe_mode", "vpd_plus_volume") or "vpd_plus_volume")
     picked: dict[str, float] = {}
-    for m, info in vpd["rows"].items():
-        if m in tickers and m.startswith("KRW-") and not is_stable(cfg, m[4:]) and m[4:].upper() not in excluded:
-            if float(info.get("vpd", 0) or 0) >= uni["vpd_min"]:
-                picked[m] = float(info.get("vpd", 0) or 0)
-
     order = sorted(tickers.values(), key=lambda t: -float(t.get("acc_trade_price_24h", 0) or 0))
-    extra = 0
-    for t in order:
-        m = t["market"]
-        if m in picked:
-            continue
-        if not m.startswith("KRW-") or is_stable(cfg, m[4:]) or m[4:].upper() in excluded:
-            continue
-        picked[m] = 0.0
-        extra += 1
-        if extra >= uni["top_volume_extra"]:
-            break
+    if mode == "volume_top":
+        top_n = int(uni.get("top_volume_n", 60))
+        for t in order:
+            m = t["market"]
+            if not m.startswith("KRW-") or is_stable(cfg, m[4:]) or m[4:].upper() in excluded:
+                continue
+            info = vpd["rows"].get(m) or {}
+            picked[m] = float(info.get("vpd", 0) or 0)   # 표시·참고용
+            if len(picked) >= top_n:
+                break
+        items = sorted(picked.items(), key=lambda kv: -float(tickers[kv[0]].get("acc_trade_price_24h", 0) or 0))
+    else:
+        for m, info in vpd["rows"].items():
+            if m in tickers and m.startswith("KRW-") and not is_stable(cfg, m[4:]) and m[4:].upper() not in excluded:
+                if float(info.get("vpd", 0) or 0) >= uni["vpd_min"]:
+                    picked[m] = float(info.get("vpd", 0) or 0)
+        extra = 0
+        for t in order:
+            m = t["market"]
+            if m in picked:
+                continue
+            if not m.startswith("KRW-") or is_stable(cfg, m[4:]) or m[4:].upper() in excluded:
+                continue
+            picked[m] = 0.0
+            extra += 1
+            if extra >= uni["top_volume_extra"]:
+                break
+        items = sorted(picked.items(), key=lambda kv: (-kv[1], -float(tickers[kv[0]].get("acc_trade_price_24h", 0) or 0)))
 
-    items = sorted(picked.items(), key=lambda kv: (-kv[1], -float(tickers[kv[0]].get("acc_trade_price_24h", 0) or 0)))
     items = items[: uni["max_candle_candidates"]]
 
     rows: list[dict] = []
@@ -768,21 +806,111 @@ def plan_exit(pos: dict, price: float, now: datetime, cfg: dict) -> tuple[float,
     return None
 
 
+# --------------------------------------------------------------------------
+# v1.2.0: 장중 1분봉 체결 정확도 (전방 한정)
+# --------------------------------------------------------------------------
+def minute_ts(c: dict) -> datetime | None:
+    """Upbit 분봉의 candle_date_time_kst → KST datetime. 없으면 None."""
+    s = c.get("candle_date_time_kst")
+    if not s:
+        return None
+    try:
+        return to_kst(str(s))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def select_intrabar_minutes(minutes: list[dict], since: datetime, now: datetime) -> list[tuple[datetime, dict]]:
+    """since(직전 회차 시각, 배타) < 분봉 시각 <= now 인 1분봉만 시간순으로 반환. 미래·직전 회차 이전 분봉은 무시."""
+    since = to_kst(since)
+    now = to_kst(now)
+    out: list[tuple[datetime, dict]] = []
+    for c in minutes or []:
+        ts = minute_ts(c)
+        if ts is None:
+            continue
+        if since < ts <= now:
+            out.append((ts, c))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def evaluate_intrabar(pos: dict, minutes: list[dict], since: datetime, now: datetime,
+                      cfg: dict) -> dict | None:
+    """보유 포지션의 1분봉을 시간순 순회해 고점·수익보호·트레일링을 갱신하고 손절/익절 트리거를 판정한다.
+    - high로 peak_price·+8% 수익보호선(+2%)·트레일링 갱신 (update_risk_levels, pos를 직접 갱신)
+    - low <= stop_price 인 첫 분에 손절: 분 시가가 stop 밑이면 시가(갭 체결), 아니면 stop 체결
+    - high가 TP1/TP2 목표가 이상인 첫 분에 익절: 체결가 = max(목표가, 분 시가)
+    - 같은 분에 손절과 익절이 함께 걸리면 손절을 먼저 적용(보수적).
+    반환: 트리거 없으면 None; 있으면 {fraction, reason, price, trigger_kst, fill_basis, intrabar: True}.
+    """
+    rk = cfg["risk"]
+    entry = float(pos["entry_price"])
+    tp1_target = entry * (1.0 + float(rk["tp1_pct"]) / 100.0)
+    tp2_target = entry * (1.0 + float(rk["tp2_pct"]) / 100.0)
+    hard = entry * (1.0 - float(rk["hard_stop_pct"]) / 100.0) + 1e-9
+
+    for ts, c in select_intrabar_minutes(minutes, since, now):
+        o = float(c["opening_price"])
+        h = float(c["high_price"])
+        low = float(c["low_price"])
+        pre_stop = float(pos.get("stop_price", entry * (1.0 - float(rk["hard_stop_pct"]) / 100.0)))
+        update_risk_levels(pos, h, cfg)   # 분봉 고가로 고점·수익보호·트레일링 갱신
+        stop = float(pos.get("stop_price", pre_stop))
+        if low <= stop:
+            # 분 시가가 직전 손절선 밑이면 시가(갭 체결), 아니면 손절선 체결
+            if o < pre_stop:
+                price, basis = o, "minute_open_gap"
+            else:
+                price, basis = stop, "stop_price"
+            reason = "HARD_STOP" if stop <= hard else "TRAIL_STOP"
+            return {"fraction": 1.0, "reason": reason, "price": round(price, 8),
+                    "trigger_kst": iso_kst(ts), "fill_basis": basis, "intrabar": True}
+        if not pos.get("tp1_done") and h >= tp1_target:
+            price = max(tp1_target, o)
+            basis = "minute_open_gap" if o > tp1_target else "tp1_target"
+            return {"fraction": float(rk["tp1_sell_fraction"]), "reason": "TAKE_PROFIT_1",
+                    "price": round(price, 8), "trigger_kst": iso_kst(ts), "fill_basis": basis, "intrabar": True}
+        if not pos.get("tp2_done") and h >= tp2_target:
+            price = max(tp2_target, o)
+            basis = "minute_open_gap" if o > tp2_target else "tp2_target"
+            return {"fraction": float(rk["tp2_sell_fraction"]), "reason": "TAKE_PROFIT_2",
+                    "price": round(price, 8), "trigger_kst": iso_kst(ts), "fill_basis": basis, "intrabar": True}
+    return None
+
+
+def _rotation_band(rc: dict) -> tuple[float, float]:
+    """로테이션 수익률 밴드 (하한, 상한) %. v1.2.0은 band_low_pct/band_high_pct, 레거시는 ±band_pct."""
+    if "band_low_pct" in rc or "band_high_pct" in rc:
+        legacy = float(rc.get("band_pct", 1.5))
+        return float(rc.get("band_low_pct", -legacy)), float(rc.get("band_high_pct", legacy))
+    band = float(rc.get("band_pct", 1.5))
+    return -band, band
+
+
 def plan_rotation(state: dict, passed: list[dict], tickers: dict[str, dict],
                   now: datetime, cfg: dict) -> list[tuple[dict, dict]]:
-    """정체 슬롯 로테이션(v1.1.0): (매도할 포지션, 교체 진입할 후보) 쌍 목록.
-    - 보유 시간 >= min_hold_hours(36h) 이고 수익률이 ±band_pct(1.5%) 이내로 정체
-    - 대기 후보(하드필터·점수 통과)가 min_candidate_score(70) 이상
-    - 후보 점수 − 보유 진입점수 >= min_score_gap(15) (왕복 비용 0.30% 감안한 보수적 조건)
+    """정체·패배 슬롯 로테이션(v1.2.0): (매도할 포지션, 교체 진입할 후보) 쌍 목록.
+    - 보유 시간 >= min_hold_hours(24h) 이고 수익률이 band_low_pct(-5.0%)~band_high_pct(+2.0%) 밴드 안
+      (레거시 설정: band_low_pct/band_high_pct가 없으면 ±band_pct)
+    - 대기 후보(하드필터·점수 통과)가 min_candidate_score(80) 이상
+    - 후보 점수 − 보유 진입점수 >= min_score_gap(8) (왕복 비용 0.30% 감안한 보수적 조건)
+    - max_rotations_per_run(1) 건 상한 (없으면 무제한 — 레거시)
     호출자(run_cycle)가 슬롯이 가득 찼을 때만 호출한다."""
     rc = (cfg["risk"].get("rotation") or {})
     if not rc.get("enabled", False):
         return []
+    band_low, band_high = _rotation_band(rc)
+    min_hold = float(rc.get("min_hold_hours", 24.0))
+    min_cand = float(rc.get("min_candidate_score", 80.0))
+    min_gap = float(rc.get("min_score_gap", 8.0))
+    max_per_run = rc.get("max_rotations_per_run")
+    max_per_run = int(max_per_run) if max_per_run is not None else None
     held = {p["market"] for p in state["positions"]}
     cooldowns = state.get("cooldowns", {}) or {}
     cands = [c for c in passed
              if c["market"] not in held and c["market"] not in cooldowns
-             and float(c.get("score", 0.0)) >= float(rc["min_candidate_score"])]
+             and float(c.get("score", 0.0)) >= min_cand]
     if not cands:
         return []
     cands.sort(key=lambda c: -float(c.get("score", 0.0)))
@@ -796,17 +924,19 @@ def plan_rotation(state: dict, passed: list[dict], tickers: dict[str, dict],
         px = float(t["trade_price"])
         held_h = (to_kst(now) - to_kst(p["opened_at_kst"])).total_seconds() / 3600.0
         gain = (px / entry - 1.0) * 100.0
-        if held_h >= float(rc["min_hold_hours"]) and abs(gain) <= float(rc["band_pct"]):
+        if held_h >= min_hold and band_low <= gain <= band_high:
             stagnant.append((p, held_h))
     stagnant.sort(key=lambda x: (-x[1], float(x[0].get("score", 0.0))))
 
     out: list[tuple[dict, dict]] = []
     used: set[str] = set()
     for p, _held_h in stagnant:
+        if max_per_run is not None and len(out) >= max_per_run:
+            break
         for c in cands:
             if c["market"] in used:
                 continue
-            if float(c.get("score", 0.0)) - float(p.get("score", 0.0)) >= float(rc["min_score_gap"]):
+            if float(c.get("score", 0.0)) - float(p.get("score", 0.0)) >= min_gap:
                 used.add(c["market"])
                 out.append((p, c))
                 break
@@ -834,8 +964,11 @@ def apply_status(state: dict, equity: float, now: datetime, cfg: dict) -> None:
 
 
 def execute_sell(state: dict, pos: dict, price: float, fraction: float, reason: str,
-                 now: datetime, cfg: dict, trades: list, note: str = "") -> dict:
-    """paper 매도 체결. 수수료+슬리피지 차감 후 현금 반영."""
+                 now: datetime, cfg: dict, trades: list, note: str = "",
+                 intrabar: bool = False, trigger_kst: str | None = None,
+                 fill_basis: str = "snapshot_ticker") -> dict:
+    """paper 매도 체결. 수수료+슬리피지 차감 후 현금 반영.
+    v1.2.0: 신규 체결 레코드는 intrabar(장중 1분봉 트리거 여부)·trigger_kst·fill_basis를 남긴다."""
     costs = cfg["costs"]
     fee_r = costs["upbit_fee_pct"] / 100.0
     slip_r = costs["slippage_pct"] / 100.0
@@ -885,6 +1018,7 @@ def execute_sell(state: dict, pos: dict, price: float, fraction: float, reason: 
         "fee_krw": round(fee, 1), "slippage_krw": round(slip, 1), "proceeds_krw": round(proceeds, 1),
         "pnl_krw": round(pnl, 1), "pnl_pct": round(pnl_pct, 2), "reason": reason,
         "fraction": round(fraction, 4), "closed": closed, "note": note,
+        "intrabar": bool(intrabar), "trigger_kst": trigger_kst or iso_kst(now), "fill_basis": fill_basis,
     }
     trades.append(rec)
     return rec
@@ -922,6 +1056,7 @@ def execute_buy(state: dict, cand: dict, price: float, amount_krw: float, now: d
         "qty": round(qty, 8), "price_krw": round(price, 6), "notional_krw": round(gross, 1),
         "fee_krw": round(fee, 1), "slippage_krw": round(slip, 1), "amount_krw": round(amount_krw, 1),
         "reason": "ENTRY_SIGNAL",
+        "intrabar": False, "trigger_kst": iso_kst(now), "fill_basis": "snapshot_ticker",
         "signal": {"score": cand["score"], "vpd": cand["vpd"], "wpi5": cand["wpi5"], "vwpi5": cand["vwpi5"],
                    "vol_ratio": cand["vol_ratio"], "chg24": cand["chg24"], "chg3": cand.get("chg3"),
                    "spread_pct": cand.get("spread_pct"), "regime": regime,
@@ -936,18 +1071,23 @@ def execute_buy(state: dict, cand: dict, price: float, amount_krw: float, now: d
 # 상태 요약 / 브리핑
 # --------------------------------------------------------------------------
 STRATEGY_SUMMARY_TMPL = (
-    "[v{version}] ① VPD 상위(≥{vpd_min}) 후보와 24h 거래대금 상위 종목을 모아 ② 5일 아래꼬리 압력 WPI5(≥20=BULLISH_WICK, VWPI5 양수 가점) "
+    "[v{version}] ① {universe_txt} ② 5일 아래꼬리 압력 WPI5(≥20=BULLISH_WICK, VWPI5 양수 가점) "
     "③ 거래대금 급증(24h 거래대금 ÷ 7일 평균) ④ 24h/3일 모멘텀 ⑤ 유동성 ⑥ BTC 대비 상대강도 RS(alt 24h − BTC 24h, Bithumb·Binance 교차 확인 가점)를 "
-    "가중합한 0~100 점수(기준 {min_score}점)로 진입. "
-    "VPD 스캔이 {stale_h}시간 이상 오래되면 VPD 가중치를 {vpd_w}%→{vpd_stale_w}%로 자동 감가하고 그 몫을 실시간 신호(WPI5·거래대금·모멘텀·RS)로 재분배(적용 가중치는 3-1절). "
+    "가중합한 0~100 점수(기준 {min_score}점)로 진입. 적용 신호 가중치: {weight_txt}. {stale_txt}"
     "BTC 20일선·3일 수익률로 국면을 나눠 BULL {bull_n}슬롯·슬롯 {bull_slot}%(최대 노출 {bull_exp}%), NEUTRAL {neu_n}슬롯·{neu_slot}%(최대 {neu_exp}%), "
     "BEAR {bear_n}슬롯·{bear_slot}%(최대 {bear_exp}%), CRASH 신규진입 중지+전량 청산. "
     "손절 −{sl}%, +{pl_trig}% 수익보호(손절선 +{pl_floor}%), +{tp1}% 1차 익절 {tp1_frac}%·트레일 {trail}%, "
     "+{tp2}% 2차 익절 {tp2_frac}% ({trail_tight}%로 조임), 보유 {hold_h}시간 내 +{time_gain}% 미달 시 시간손절. "
-    "정체 슬롯 로테이션: 보유 {rot_hold}시간 이상·수익률 ±{rot_band}% 정체 + 점수 {rot_min}점 이상·보유 진입점수 대비 ≥{rot_gap}점 높은 신규 후보 대기 시 교체(왕복비용 {rt_cost}% 감안). "
+    "{intrabar_txt}"
+    "정체·패배 슬롯 로테이션: 보유 {rot_hold}시간 이상·수익률 {rot_low}%~+{rot_high}% 밴드 + 점수 {rot_min}점 이상·보유 진입점수 대비 ≥{rot_gap}점 높은 신규 후보 대기 시 {rot_max_txt} 교체(왕복비용 {rt_cost}% 감안). "
     "스테이블코인·초저유동성(24h {liq}억 미만)·신규상장(완료일봉 {new_d}일 미만)·스프레드 {spread}% 초과 제외. "
     "점수 높은 슬롯은 확신 배수({conv}~1.0)로 비중 확대. 매수·매도 모두 Upbit 수수료 {fee}% + 슬리피지 {slip}% 차감(PAPER 전용, 공개 시세만 사용)."
 )
+
+
+def _same_weights(a: dict, b: dict) -> bool:
+    keys = set(a) | set(b)
+    return all(abs(float(a.get(k, 0.0)) - float(b.get(k, 0.0))) < 1e-9 for k in keys)
 
 
 def strategy_summary(cfg: dict) -> str:
@@ -960,12 +1100,37 @@ def strategy_summary(cfg: dict) -> str:
     w_fresh = s["weights"]
     w_stale = stv.get("stale_weights") or w_fresh
     rot = rk.get("rotation", {}) or {}
+    ib = rk.get("intrabar", {}) or {}
+
+    mode = str(u.get("universe_mode", "vpd_plus_volume") or "vpd_plus_volume")
+    if mode == "volume_top":
+        universe_txt = (f"24h 거래대금 상위 {int(u.get('top_volume_n', 60))}종목 유니버스"
+                        "(스테이블코인·제외코인 제외, VPD≥55 게이트 없음 — VPD는 참고 표시용·가중치 0%)")
+    else:
+        universe_txt = (f"VPD 상위(≥{u['vpd_min']}) 후보와 24h 거래대금 상위 {u.get('top_volume_extra', 25)}종목을 모아")
+    wlabels = [("vpd", "VPD"), ("wick", "WPI5"), ("volume", "거래대금"), ("momentum", "모멘텀"),
+               ("liquidity", "유동성"), ("rs", "RS")]
+    weight_txt = " · ".join(f"{lab} {float(w_fresh.get(k, 0.0)) * 100:.1f}%" for k, lab in wlabels)
+    if _same_weights(w_fresh, w_stale):
+        stale_txt = (f"VPD 가중치 {float(w_fresh.get('vpd', 0.0)) * 100:.0f}%라 스캔 신선도({int(float(stv.get('max_age_hours', 18)))}시간 기준)와 "
+                     "무관하게 신선/낡음/스캔 없음 프로파일이 모두 같은 가중치를 적용한다. ")
+    else:
+        stale_txt = (f"VPD 스캔이 {int(float(stv.get('max_age_hours', 18)))}시간 이상 오래되면 VPD 가중치를 "
+                     f"{float(w_fresh.get('vpd', 0.0)) * 100:.0f}%→{float(w_stale.get('vpd', 0.0)) * 100:.0f}%로 자동 감가하고 "
+                     "그 몫을 실시간 신호(WPI5·거래대금·모멘텀·RS)로 재분배(적용 가중치는 3-1절). ")
+    if ib.get("enabled", False):
+        intrabar_txt = ("장중 1분봉 체결(전방 한정): 보유 종목은 직전 회차 이후~현재 1분봉을 시간순 순회해 고가(high)로 고점·수익보호·트레일링을 갱신하고, "
+                        "low가 손절선 이하인 첫 분에 손절(분 시가가 손절선 아래면 시가 체결), high가 TP1/TP2 목표가 이상인 첫 분에 익절(max(목표가, 분 시가)) — "
+                        "같은 분에 걸리면 손절 우선. 분봉 조회 실패 시 경고 로그 후 스냅샷 가격으로 대체. ")
+    else:
+        intrabar_txt = ""
+    band_low, band_high = _rotation_band(rot)
+    max_per_run = rot.get("max_rotations_per_run")
+    rot_max_txt = f"회차당 최대 {int(max_per_run)}건" if max_per_run is not None else "회차당 건수 제한 없음"
     return STRATEGY_SUMMARY_TMPL.format(
         version=cfg.get("version", ""),
-        vpd_min=u["vpd_min"], min_score=s["min_entry_score"],
-        stale_h=int(float(stv.get("max_age_hours", 18))),
-        vpd_w=f"{float(w_fresh.get('vpd', 0.0)) * 100:.0f}",
-        vpd_stale_w=f"{float(w_stale.get('vpd', 0.0)) * 100:.0f}",
+        universe_txt=universe_txt, weight_txt=weight_txt, stale_txt=stale_txt, intrabar_txt=intrabar_txt,
+        min_score=s["min_entry_score"],
         bull_n=t["BULL"]["max_positions"], bull_slot=t["BULL"]["slot_pct"], bull_exp=t["BULL"]["max_exposure_pct"],
         neu_n=t["NEUTRAL"]["max_positions"], neu_slot=t["NEUTRAL"]["slot_pct"], neu_exp=t["NEUTRAL"]["max_exposure_pct"],
         bear_n=t["BEAR"]["max_positions"], bear_slot=t["BEAR"]["slot_pct"], bear_exp=t["BEAR"]["max_exposure_pct"],
@@ -973,9 +1138,9 @@ def strategy_summary(cfg: dict) -> str:
         tp1=rk["tp1_pct"], tp1_frac=int(rk["tp1_sell_fraction"] * 100), trail=rk["trail_pct"],
         tp2=rk["tp2_pct"], tp2_frac=int(rk["tp2_sell_fraction"] * 100), trail_tight=rk["trail_tight_pct"],
         hold_h=int(rk["max_hold_hours"]), time_gain=rk["time_stop_min_gain_pct"],
-        rot_hold=int(float(rot.get("min_hold_hours", 36))), rot_band=rot.get("band_pct", 1.5),
-        rot_min=f"{float(rot.get('min_candidate_score', 70)):.0f}",
-        rot_gap=f"{float(rot.get('min_score_gap', 15)):.0f}",
+        rot_hold=int(float(rot.get("min_hold_hours", 24))), rot_low=f"{band_low:g}", rot_high=f"{band_high:g}",
+        rot_min=f"{float(rot.get('min_candidate_score', 80)):.0f}",
+        rot_gap=f"{float(rot.get('min_score_gap', 8)):.0f}", rot_max_txt=rot_max_txt,
         rt_cost=f"{float(rot.get('assumed_round_trip_cost_pct', 0.30)):.2f}",
         liq=u["min_daily_value_krw"] / 1e8, new_d=u["min_completed_days"], spread=u["max_spread_pct"],
         conv=rk["conviction_floor"], fee=c["upbit_fee_pct"], slip=c["slippage_pct"],
@@ -1063,8 +1228,11 @@ def build_briefing(state: dict, now: datetime, cfg: dict, regime: dict, refs: di
                              f"score {sig.get('score')}, VPD {sig.get('vpd')}, WPI5 {sig.get('wpi5')}, "
                              f"BTC대비RS {sig.get('rs_pct')}%p, 거래대금배수 {sig.get('vol_ratio')}x)")
                 else:
+                    ib_txt = ""
+                    if t.get("intrabar"):
+                        ib_txt = f" [장중 1분봉 트리거 {t.get('trigger_kst')}, 체결기준 {t.get('fill_basis')}]"
                     L.append(f"- **매도** {t['coin']} {t['qty']:,.4f}개 @ {t['price_krw']:,.4f}원 — {t['reason']} "
-                             f"(실현손익 {t['pnl_krw']:+,.0f}원 / {t['pnl_pct']:+.2f}%)")
+                             f"(실현손익 {t['pnl_krw']:+,.0f}원 / {t['pnl_pct']:+.2f}%){ib_txt}")
             else:
                 L.append(f"- {t.get('event', 'INFO')}: {t.get('detail', '')}")
     else:
@@ -1087,22 +1255,26 @@ def build_briefing(state: dict, now: datetime, cfg: dict, regime: dict, refs: di
     L.append("")
     ss = state.get("signal_state") or {}
     if ss:
-        L.append("### 3-1. 신호 가중치 적용 내역 (v1.1.0)")
+        L.append(f"### 3-1. 신호 가중치 적용 내역 (v{cfg.get('version', '')})")
         L.append("")
         age = ss.get("vpd_age_hours")
         age_txt = f"{float(age):.1f}시간 경과" if age is not None else "경과 확인 불가"
         prof = ss.get("weight_profile")
         max_age = float(ss.get("vpd_max_age_hours", 18) or 18)
+        w = ss.get("applied_weights", {}) or {}
+        base_w = ss.get("base_weights", {}) or {}
+        same_base = bool(w) and bool(base_w) and _same_weights(w, base_w)
         if prof == "fresh":
             prof_txt = f"**신선(<{max_age:g}시간) → 기본 가중치**"
+        elif prof == "stale_vpd" and same_base:
+            prof_txt = f"**낡음(≥{max_age:g}시간)이나 VPD 가중치 0% → 기본과 동일 가중치**"
         elif prof == "stale_vpd":
             prof_txt = f"**낡음(≥{max_age:g}시간) → VPD 자동 감가·실시간 신호로 재분배**"
         elif prof == "vpd_unavailable":
-            prof_txt = "**VPD 스캔 없음 → VPD 0%·실시간 신호로 재분배**"
+            prof_txt = "**VPD 스캔 없음 → VPD 0%·실시간 신호로 재분배**" + (" (기본과 동일)" if same_base else "")
         else:
             prof_txt = str(prof)
         L.append(f"- VPD 스캔 기준: {ss.get('vpd_asof_kst') or '확인 불가'} ({age_txt}) → {prof_txt}")
-        w = ss.get("applied_weights", {}) or {}
         ko = {"vpd": "VPD", "wick": "WPI5 아래꼬리", "volume": "거래대금 급증", "momentum": "모멘텀",
               "liquidity": "유동성", "rs": "BTC 상대강도"}
         L.append("- 적용 가중치: " + " · ".join(
@@ -1186,11 +1358,50 @@ def run_cycle(cfg: dict, args) -> int:
                 px = float(tickers[pos["market"]]["trade_price"]) if pos["market"] in tickers else float(pos.get("last_price", pos["entry_price"]))
                 execute_sell(state, pos, px, 1.0, "BTC_CRASH_GUARD", now, cfg, trades, note="BTC 급락 국면 방어 청산")
         else:
+            prev_run = parse_kst(state["meta"].get("last_run_kst"))
+            ib_cfg = (cfg["risk"].get("intrabar") or {})
+            ib_enabled = bool(ib_cfg.get("enabled", False))
+            ib_base_count = int(ib_cfg.get("minute_count", 60) or 60)
             for pos in list(state["positions"]):
                 t = tickers.get(pos["market"])
                 if not t:
                     continue
                 px = float(t["trade_price"])
+                done_intrabar = False
+                # v1.2.0 장중 1분봉 체결(전방 한정): 보유 종목만 직전 회차 이후~현재 분봉을 시간순 순회
+                if ib_enabled:
+                    since = prev_run if prev_run is not None else (now - timedelta(minutes=ib_base_count))
+                    opened = to_kst(pos["opened_at_kst"]) if pos.get("opened_at_kst") else None
+                    if opened is not None and opened > since:
+                        since = opened
+                    gap_min = max(0, int((to_kst(now) - since).total_seconds() // 60) + 1)
+                    count = min(200, max(ib_base_count, gap_min + 2))
+                    if gap_min + 1 > count:
+                        msg = f"{pos['market']} 1분봉 구간({gap_min}분)이 조회 한도 {count}분을 초과 — 최근 {count}분만 검사"
+                        print(f"[WARN] {msg}", file=sys.stderr)
+                        trades.append({"type": "event", "ts_kst": iso_kst(now), "side": "HOLD",
+                                       "event": "INTRABAR_RANGE_CAPPED", "detail": msg})
+                    try:
+                        minutes = md.minute_candles(pos["market"], count=count, to=now)
+                    except Exception as e:  # noqa: BLE001
+                        msg = f"{pos['market']} 1분봉 조회 실패 → 스냅샷 가격으로 대체: {e}"
+                        print(f"[WARN] {msg}", file=sys.stderr)
+                        trades.append({"type": "event", "ts_kst": iso_kst(now), "side": "HOLD",
+                                       "event": "INTRABAR_FALLBACK", "detail": msg})
+                    else:
+                        res = evaluate_intrabar(pos, minutes, since, now, cfg)
+                        if res:
+                            execute_sell(
+                                state, pos, res["price"], res["fraction"], res["reason"], now, cfg, trades,
+                                note=f"장중 1분봉 트리거 {res['trigger_kst']} ({res['fill_basis']})",
+                                intrabar=True, trigger_kst=res["trigger_kst"], fill_basis=res["fill_basis"])
+                            if res["reason"] == "TAKE_PROFIT_1":
+                                pos["tp1_done"] = True
+                            elif res["reason"] == "TAKE_PROFIT_2":
+                                pos["tp2_done"] = True
+                            done_intrabar = True
+                if done_intrabar:
+                    continue
                 update_risk_levels(pos, px, cfg)
                 plan = plan_exit(pos, px, now, cfg)
                 if not plan:
