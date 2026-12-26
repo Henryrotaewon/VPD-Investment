@@ -6,8 +6,8 @@
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-26T20:51:33+09:00",
-    "runs": 40,
+    "last_run_kst": "2026-12-26T21:51:24+09:00",
+    "runs": 41,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -16,7 +16,7 @@
     "eliminated_at_kst": null,
     "vpd_asof_kst": "2026-12-26 07:25:12 KST"
   },
-  "cash_krw": 193755.1761392525,
+  "cash_krw": 248048.05017714552,
   "positions": [
     {
       "market": "KRW-CELO",
@@ -38,7 +38,7 @@
       "chg24": 8.23,
       "wick_status": "BULLISH_WICK",
       "regime_at_entry": "BULL",
-      "last_price": 69.0
+      "last_price": 69.1
     },
     {
       "market": "KRW-SUPER",
@@ -62,81 +62,83 @@
       "rs_pct": 10.48,
       "rs_score": 0.719,
       "regime_at_entry": "BULL",
-      "last_price": 132.0
+      "last_price": 135.0
     },
     {
-      "market": "KRW-2Z",
-      "coin": "2Z",
-      "qty": 61675.71537555814,
-      "entry_price": 19.7,
-      "entry_price_eff": 19.72955,
-      "cost_krw": 1216834.1,
-      "opened_at_kst": "2026-12-26T15:51:58+09:00",
-      "peak_price": 19.7,
-      "stop_price": 18.518,
+      "market": "KRW-AUCTION",
+      "coin": "AUCTION",
+      "qty": 416.6971549212889,
+      "entry_price": 2802.0,
+      "entry_price_eff": 2806.203,
+      "cost_krw": 1169336.8,
+      "opened_at_kst": "2026-12-26T21:51:24+09:00",
+      "peak_price": 2802.0,
+      "stop_price": 2633.88,
       "tp1_done": false,
       "tp2_done": false,
-      "score": 81.0,
-      "vpd": 60.0,
-      "wpi5": 39.55,
-      "vwpi5": 36.11,
-      "vol_ratio": 7.64,
-      "chg24": 9.44,
+      "score": 76.2,
+      "vpd": 37.0,
+      "wpi5": 42.89,
+      "vwpi5": 45.7,
+      "vol_ratio": 40.13,
+      "chg24": 0.14,
       "wick_status": "BULLISH_WICK",
-      "rs_pct": 11.1,
-      "rs_score": 0.744,
+      "rs_pct": 1.24,
+      "rs_score": 0.35,
       "regime_at_entry": "BULL",
-      "last_price": 19.4
+      "last_price": 2802.0
     },
     {
-      "market": "KRW-ID",
-      "coin": "ID",
-      "qty": 36258.416387407524,
-      "entry_price": 30.9,
-      "entry_price_eff": 30.94635,
-      "cost_krw": 1122065.6,
-      "opened_at_kst": "2026-12-26T20:51:33+09:00",
-      "peak_price": 30.9,
-      "stop_price": 29.046,
+      "market": "KRW-VANA",
+      "coin": "VANA",
+      "qty": 1239.8714238606055,
+      "entry_price": 858.0,
+      "entry_price_eff": 859.287,
+      "cost_krw": 1065405.4,
+      "opened_at_kst": "2026-12-26T21:51:24+09:00",
+      "peak_price": 858.0,
+      "stop_price": 806.52,
       "tp1_done": false,
       "tp2_done": false,
-      "score": 84.0,
-      "vpd": 44.0,
-      "wpi5": 35.21,
-      "vwpi5": 27.48,
-      "vol_ratio": 74.33,
-      "chg24": 26.64,
+      "score": 69.6,
+      "vpd": 45.0,
+      "wpi5": 29.27,
+      "vwpi5": 19.14,
+      "vol_ratio": 31.28,
+      "chg24": 1.66,
       "wick_status": "BULLISH_WICK",
-      "rs_pct": 27.62,
-      "rs_score": 1.0,
+      "rs_pct": 2.76,
+      "rs_score": 0.41,
       "regime_at_entry": "BULL",
-      "last_price": 30.9
+      "last_price": 858.0
     }
   ],
-  "realized_pnl_krw": -45627.208657299925,
-  "fees_paid_krw": 7783.964033574256,
-  "slippage_paid_krw": 15567.928067148512,
+  "realized_pnl_krw": -95491.83219291345,
+  "fees_paid_krw": 10045.898482027735,
+  "slippage_paid_krw": 20091.79696405547,
   "peak_equity_krw": 5020215.406312822,
   "mdd_pct": -4.7,
   "stats": {
-    "closed_trades": 5,
-    "wins": 2,
-    "losses": 3,
-    "win_rate_pct": 40.0,
-    "gross_win_krw": 59049.373427336686,
-    "gross_loss_krw": 181561.75346014427,
-    "profit_factor": 0.33
+    "closed_trades": 7,
+    "wins": 3,
+    "losses": 4,
+    "win_rate_pct": 42.9,
+    "gross_win_krw": 79668.1304466672,
+    "gross_loss_krw": 252045.13401508832,
+    "profit_factor": 0.32
   },
   "cooldowns": {
     "KRW-MOODENG": "2026-12-26T22:51:27+09:00",
     "KRW-MOVE": "2026-12-27T03:51:58+09:00",
-    "KRW-MEW": "2026-12-27T08:51:33+09:00"
+    "KRW-MEW": "2026-12-27T08:51:33+09:00",
+    "KRW-2Z": "2026-12-27T09:51:24+09:00",
+    "KRW-ID": "2026-12-27T09:51:24+09:00"
   },
   "last_briefing": {
-    "ts_kst": "2026-12-26T20:51:33+09:00",
-    "equity_krw": 4842198.8,
-    "cum_return_pct": -3.16,
-    "cash_krw": 193755.2,
+    "ts_kst": "2026-12-26T21:51:24+09:00",
+    "equity_krw": 4838867.9,
+    "cum_return_pct": -3.22,
+    "cash_krw": 248048.1,
     "positions": [
       {
         "coin": "CELO",
@@ -144,23 +146,23 @@
       },
       {
         "coin": "SUPER",
-        "weight_pct": 23.8
+        "weight_pct": 24.3
       },
       {
-        "coin": "2Z",
-        "weight_pct": 24.7
+        "coin": "AUCTION",
+        "weight_pct": 24.1
       },
       {
-        "coin": "ID",
-        "weight_pct": 23.1
+        "coin": "VANA",
+        "weight_pct": 22.0
       }
     ],
     "btc_regime": "BULL",
     "status": "ACTIVE",
-    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 청산 MEW SLOT_ROTATION / 신규 진입 ID 112만원",
+    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 청산 2Z TRAIL_STOP, ID HARD_STOP / 신규 진입 AUCTION 117만원, VANA 107만원",
     "weight_profile": "fresh",
     "vpd_stale": false,
-    "vpd_age_hours": 13.44,
+    "vpd_age_hours": 14.44,
     "applied_weights": {
       "vpd": 0.0,
       "wick": 0.293,
@@ -171,13 +173,13 @@
     },
     "btc_trend_aligned": true
   },
-  "last_equity_krw": 4842198.8,
-  "last_invested_krw": 4648443.6,
+  "last_equity_krw": 4838867.9,
+  "last_invested_krw": 4590819.8,
   "signal_state": {
-    "ts_kst": "2026-12-26T20:51:33+09:00",
+    "ts_kst": "2026-12-26T21:51:24+09:00",
     "engine_version": "1.2.0",
     "vpd_asof_kst": "2026-12-26 07:25:12 KST",
-    "vpd_age_hours": 13.44,
+    "vpd_age_hours": 14.44,
     "vpd_stale": false,
     "vpd_max_age_hours": 18.0,
     "weight_profile": "fresh",
@@ -206,9 +208,9 @@
       "rs": 0.2
     },
     "btc_chg24_by_venue": {
-      "upbit": -0.98,
-      "binance": -2.09,
-      "bithumb": -1.76
+      "upbit": -1.1,
+      "binance": -2.08,
+      "bithumb": -1.86
     },
     "btc_trend_aligned": true
   }
