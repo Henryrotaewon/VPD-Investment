@@ -43,7 +43,9 @@ try:
                      ("0.5배에 절반 확정 + 본전 손절", dict(take_at=.5)),
                      ("0.75배에 절반 확정 + 본전 손절", dict(take_at=.75)),
                      ("1배에 절반 확정 + 본전 손절", dict(take_at=1.0)),
-                     ("0.5배에 절반, 이후 손절 폭 절반", dict(take_at=.5, trail_after=.5))):
+                     ("0.5배에 절반, 이후 손절 폭 절반", dict(take_at=.5, trail_after=.5)),
+                     ("0.75배에 절반, 이후 손절 폭 절반", dict(take_at=.75, trail_after=.5)),
+                     ("1배에 절반, 이후 손절 폭 절반", dict(take_at=1.0, trail_after=.5))):
         eq, tr, _ = pump(bars, **kw)
         print(f"PUMP {name:28s} 끝 평가 {eq:,.0f}원 ({(eq / 5e6 - 1) * 100:+.2f}%)", tr, flush=True)
 except Exception as x:
