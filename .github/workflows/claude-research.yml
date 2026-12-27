@@ -10,4 +10,4 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m pip install -q numpy && python3 claude/research/arena_round3.py
+      - run: python3 -m pip install -q numpy && python3 claude/research/okx_universe.py
