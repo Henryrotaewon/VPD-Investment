@@ -65,3 +65,4 @@
 {"type": "decision", "ts_kst": "2026-12-27T07:51:40+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음"}
 {"type": "decision", "ts_kst": "2026-12-27T08:51:37+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음"}
 {"type": "decision", "ts_kst": "2026-12-27T09:51:31+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음"}
+{"type": "decision", "ts_kst": "2026-12-27T10:51:29+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음"}
