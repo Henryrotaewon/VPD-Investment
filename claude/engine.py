@@ -29,11 +29,25 @@ STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 PYUSD RLUSD USDS USDG XUSD
              "PAXG XAUT WBTC WBETH BNSOL WETH STETH".split())
 STRATEGY = ("1일과 3일 추세가 뚜렷하고 비트코인 방향과 함께 가는 거래대금 상위 코인 하나를 롱 또는 숏으로 잡아요. 선물 교차 증거금으로 계산하고, 배율은 7배까지예요(12월 27일 v5부터, 그 전엔 5배. 한도는 11월 30일 자 공개 구간표가 근거). "
             "하루 변동폭의 1.5배만큼 되밀리면 팔아요. 12월 27일 v4부터는 손절 폭만큼 이익이 나면 절반을 확정하고, 나머지는 손절 폭을 절반으로 좁히고 진입가 아래로는 내려가지 않게 지켜요. "
-            "v6부터는 대회 끝 24시간 전부터 평가금액이 750만원(1.5배) 이상이면 정리하고 쉬어 선두를 지켜요.")
+            "v6부터는 대회 끝 24시간 전부터 평가금액이 750만원(1.5배) 이상이면 정리하고 쉬어 선두를 지켜요. 단, 하루 안에 기록된 경쟁자가 더 앞서 있으면 정리하지 않아요.")
 
 
 LIMITS = Path(__file__).with_name("limits.json")
 APPROVED = Path(__file__).with_name("approved_corrections.json")
+RIVALS = Path(__file__).with_name("rivals.json")
+
+
+def rival_ahead(our_pct, now_ms):
+    """사람이 올린 rivals.json에서 오래되지 않은 경쟁자 중 우리보다 앞선 이가 있으면 (True, 설명). 파일이 없거나 모두 오래되면 (False, 설명)."""
+    try:
+        d = json.loads(RIVALS.read_text(encoding="utf-8"))
+        fresh = [r for r in d["rivals"] if now_ms - datetime.fromisoformat(r["read_at"]).timestamp() * 1000 <= d.get("stale_hours", 24) * 3_600_000]
+    except Exception as e:
+        return False, f"경쟁자 파일을 읽지 못해 고정 기준만 씀 ({type(e).__name__})"
+    if not fresh:
+        return False, "경쟁자 기록이 모두 오래돼 고정 기준만 씀"
+    top = max(fresh, key=lambda r: r["return_pct"])
+    return top["return_pct"] > our_pct, f"가장 앞선 경쟁자 {top['name']} {top['return_pct']:+.2f}% ({top['read_at']} 기록)"
 
 
 _R = json.loads(Path(__file__).with_name("futures_rules.json").read_text(encoding="utf-8"))
@@ -362,10 +376,17 @@ def step(state, mk, now, cfg=CFG):
             book = mk.book(p["symbol"]); side = book["bids" if p["qty"] > 0 else "asks"]
             raw = walk(side, abs(p["qty"]))
             if a.net(raw) >= bar:
-                a.close(now(), raw, f"선두 지키기 (끝 {cfg['lock_hours']}시간 전, 평가금액 {cfg['lock_mult']:g}배 이상)")
+                ahead, why = rival_ahead((a.net(raw) / cfg["start_krw"] - 1) * 100, now())
+                s["lock_check"] = dict(time_kst=iso(now()), rival_ahead=ahead, note=why)
+                if not ahead:      # 경쟁자가 우리보다 앞서 있으면 굳히지 않는다 (2위로 멈추지 않게)
+                    a.close(now(), raw, f"선두 지키기 (끝 {cfg['lock_hours']}시간 전, 평가금액 {cfg['lock_mult']:g}배 이상, {why})")
         if not s["position"] and s["wallet_krw"] >= bar:
-            s["locked"] = True; s["last_signal_hour"] = now() // 3_600_000
-            finish(a, now()); s["last_ok_ms"] = now(); return a, notes
+            ahead, why = rival_ahead((s["wallet_krw"] / cfg["start_krw"] - 1) * 100, now())
+            s["lock_check"] = dict(time_kst=iso(now()), rival_ahead=ahead, note=why)
+            if not ahead:
+                s["locked"] = True; s["last_signal_hour"] = now() // 3_600_000
+                finish(a, now()); s["last_ok_ms"] = now(); return a, notes
+            s["locked"] = False
 
     # 2) 새 1시간봉이 닫힌 뒤 첫 실행에서만 신호를 계산
     hour = now() // 3_600_000
@@ -484,7 +505,7 @@ def briefing(s, now, notes, cfg=CFG):
                 cash_krw=round(max(0.0, eq - used)), positions=pos, strategy_summary=STRATEGY,
                 trades_since_start=s["trades"] - len(s.get("corrections_applied", [])),
                 corrections_applied=s.get("corrections_applied", []), usdtkrw=round(fx, 2), fx_sources=s.get("fx_sources"),
-                last_scan=s.get("last_scan"), data_gap="; ".join(notes) or None, futures_check=s.get("futures_check"),
+                last_scan=s.get("last_scan"), lock_check=s.get("lock_check"), data_gap="; ".join(notes) or None, futures_check=s.get("futures_check"),
                 note="weight_pct는 배율을 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. cash_krw는 개시증거금을 뺀 "
                      "사용 가능 금액. 바이낸스 USDT 무기한 선물의 교차 증거금 규칙으로 계산하되, 실시간 가격은 바이낸스 현물을 대신 쓰고 "
                      "선물 가격과 펀딩은 다음 날 공개 자료로 대조함(futures_check).")

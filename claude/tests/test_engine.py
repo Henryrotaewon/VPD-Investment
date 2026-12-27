@@ -1,4 +1,5 @@
 import json, math, sys, tempfile, unittest
+from datetime import datetime, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import engine as E
@@ -233,6 +234,7 @@ class T(unittest.TestCase):
         return E.step(a.s, mk, lambda: clock[0])[0], mk, clock
 
     def test_lead_is_locked_in_the_last_day(self):
+        self.with_rivals(None)
         b, mk, clock = self.lock_case(112.0, 20)          # 5배 롱이 +12% -> 평가금액 약 800만원, 1.5배 넘음
         t = b.new_trades[-1]; self.assertEqual((t["action"], t["reason"][:6]), ("close", "선두 지키기"))
         self.assertAlmostEqual(t["price_usdt"], 112 * .9999 * .9995); self.assertTrue(b.s["locked"]); self.assertIsNone(b.s["position"])
@@ -240,9 +242,39 @@ class T(unittest.TestCase):
         clock[0] += 70 * M; c = E.step(b.s, mk, lambda: clock[0])[0]; self.assertEqual(c.new_trades, []); self.assertIsNone(c.s["position"])
 
     def test_no_lock_before_the_last_day_or_below_the_bar(self):
+        self.with_rivals(None)
         for price, left in ((112.0, 30), (104.0, 20)):
             b, _, _ = self.lock_case(price, left)
             self.assertNotIn("선두 지키기", " ".join(t["reason"] for t in b.new_trades)); self.assertIsNotNone(b.s["position"])
+
+    def with_rivals(self, rows):
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup); f = Path(d.name) / "r.json"
+        if rows is not None:
+            f.write_text(json.dumps(dict(stale_hours=24, rivals=rows)))
+        old, E.RIVALS = E.RIVALS, f; self.addCleanup(setattr, E, "RIVALS", old)
+
+    def rival(self, pct, hours_ago):
+        t = datetime.fromtimestamp((T0 + 60 * M) / 1000 - hours_ago * 3600, timezone.utc).isoformat()
+        return dict(name="r", return_pct=pct, read_at=t, source="test")
+
+    def test_lock_waits_while_a_fresh_rival_is_ahead(self):
+        self.with_rivals([self.rival(80.0, 2), self.rival(10.0, 2)])          # 우리 약 +60%, 경쟁자 +80%
+        b, _, _ = self.lock_case(112.0, 20)
+        self.assertNotIn("선두 지키기", " ".join(t["reason"] for t in b.new_trades)); self.assertIsNotNone(b.s["position"])
+        self.assertTrue(b.s["lock_check"]["rival_ahead"])
+
+    def test_lock_uses_fixed_rule_when_rivals_are_behind_stale_or_missing(self):
+        for rows in ([self.rival(20.0, 2)], [self.rival(80.0, 30)], None):
+            self.with_rivals(rows); b, _, _ = self.lock_case(112.0, 20)
+            self.assertEqual(b.new_trades[-1]["reason"][:6], "선두 지키기", rows); self.assertIsNone(b.s["position"])
+
+    def test_resting_lead_resumes_when_a_rival_moves_ahead(self):
+        self.with_rivals([self.rival(80.0, 2)])
+        a = E.Account(E.Account.fresh(T0, 1400.0)); a.s["wallet_krw"] = 8e6; a.s["locked"] = True
+        a.s["end_ms"] = T0 + 60 * M + 20 * 3_600_000
+        clock = [T0 + 60 * M]; mk = Fake(trend(.12), clock)
+        b = E.step(a.s, mk, lambda: clock[0])[0]
+        self.assertFalse(b.s["locked"]); self.assertIn("1h", mk.calls)                 # 다시 신호를 봄
 
     def test_data_gap_keeps_ledger_and_no_start_without_prices(self):
         with tempfile.TemporaryDirectory() as d:
