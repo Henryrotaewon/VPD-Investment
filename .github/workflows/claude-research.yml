@@ -7,7 +7,7 @@ permissions:
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m pip install -q numpy && python3 claude/research/profit_protect.py
+      - run: python3 -m pip install -q numpy && python3 claude/research/arena_active.py
