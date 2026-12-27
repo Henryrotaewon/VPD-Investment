@@ -1423,7 +1423,7 @@ def perp_open(state: dict, cand: dict, px: float, fx: float, margin_krw_cap: flo
         "leverage": lev, "mmr": mmr_used,
         "margin_usdt": round(margin_usdt, 8), "margin_krw_at_open": round(margin_krw, 2),
         "open_fee_krw": round(fee_krw, 2), "cost_krw": round(margin_krw + fee_krw, 2),
-        "liq_px_usdt": liq, "stop_px_usdt": round(entry_eff * (1.0 + sign * hs), 10),
+        "liq_px_usdt": liq, "stop_px_usdt": round(entry_eff * (1.0 - sign * hs), 10),
         "extreme_px_usdt": round(entry_eff, 10),
         "funding_usdt": 0.0, "last_funding_ts_ms": int(to_kst(now).timestamp() * 1000),
         "opened_at_ms": int(to_kst(now).timestamp() * 1000),

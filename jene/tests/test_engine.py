@@ -864,6 +864,8 @@ class PerpSleeveTest(unittest.TestCase):
         self.assertAlmostEqual(self.st["cash_krw"], 5_000_000.0 - margin_krw - fee_krw, places=2)
         self.assertAlmostEqual(pos["cost_krw"], margin_krw + fee_krw, places=1)
         self.assertGreater(pos["liq_px_usdt"], entry_eff * 1.4)   # 2배 숏 → 청산가 +48% 근처
+        self.assertAlmostEqual(pos["stop_px_usdt"], entry_eff * 1.04, places=8)   # 숏 손절선은 진입가 위(틀리면 다음 회차 즉시 청산됨)
+        self.assertIsNone(engine.plan_perp_exit(pos, 0.01963, self.now, self.cfg))   # 진입 직후 정상가에서는 청산 신호 없음
         # 마크 -10% → 평가 항등식: 현금 + (증거금 + 미실현 + 펀딩)×fx
         mark = 0.01963 * 0.90
         mv = engine.mark_perp(self.st, {pos["inst_id"]: mark}, fx)
@@ -885,6 +887,18 @@ class PerpSleeveTest(unittest.TestCase):
         self.assertGreater(self.st["perp_realized_pnl_krw"], 0.0)   # -10% 하락 숏 → 이익
         # 전량 청산 후 항등식: 현금만 남고, 실현손익 = 현금 − 5,000,000
         self.assertAlmostEqual(self.st["cash_krw"] - 5_000_000.0, self.st["perp_realized_pnl_krw"], places=2)
+
+    def test_perp_open_long_stop_below_entry(self):
+        cand = dict(self.cand, side="long")
+        st = engine.new_state(self.cfg, self.now)
+        rec = engine.perp_open(st, cand, 0.01963, 1350.0, 700_000.0, self.now, self.cfg, [], mmr=0.0125)
+        self.assertIsNotNone(rec)
+        pos = st["perp_positions"][0]
+        entry_eff = 0.01963 * (1 + 0.0005)
+        self.assertAlmostEqual(pos["entry_px_eff_usdt"], entry_eff, places=10)
+        self.assertAlmostEqual(pos["stop_px_usdt"], entry_eff * 0.96, places=10)   # 롱 손절선은 진입가 아래
+        self.assertLess(pos["liq_px_usdt"], entry_eff * 0.6)
+        self.assertIsNone(engine.plan_perp_exit(pos, 0.01963, self.now, self.cfg))
 
     def test_perp_funding_settlement_sign(self):
         short = {"side": "short", "size_coin": 1000.0, "entry_px_eff_usdt": 1.0,
