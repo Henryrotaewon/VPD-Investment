@@ -1,13 +1,13 @@
 {
   "meta": {
     "agent": "Jene",
-    "engine_version": "1.2.0",
+    "engine_version": "1.3.0",
     "mode": "PAPER_ONLY",
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-27T13:51:31+09:00",
-    "runs": 58,
+    "last_run_kst": "2026-12-27T15:02:21+09:00",
+    "runs": 59,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -16,7 +16,7 @@
     "eliminated_at_kst": null,
     "vpd_asof_kst": "2026-12-27 07:22:42 KST"
   },
-  "cash_krw": 320892.8853598209,
+  "cash_krw": 139517.6420363567,
   "positions": [
     {
       "market": "KRW-SUPER",
@@ -64,7 +64,7 @@
       "rs_pct": 1.24,
       "rs_score": 0.35,
       "regime_at_entry": "BULL",
-      "last_price": 2699.0
+      "last_price": 2686.0
     },
     {
       "market": "KRW-VANA",
@@ -88,7 +88,7 @@
       "rs_pct": 2.76,
       "rs_score": 0.41,
       "regime_at_entry": "BULL",
-      "last_price": 841.0
+      "last_price": 845.0
     },
     {
       "market": "KRW-COW",
@@ -116,10 +116,10 @@
     }
   ],
   "realized_pnl_krw": -209269.76502469863,
-  "fees_paid_krw": 12321.574885502907,
-  "slippage_paid_krw": 24643.149771005814,
+  "fees_paid_krw": 12502.768934777097,
+  "slippage_paid_krw": 24824.434462625777,
   "peak_equity_krw": 5020215.406312822,
-  "mdd_pct": -7.3,
+  "mdd_pct": -7.31,
   "stats": {
     "closed_trades": 9,
     "wins": 3,
@@ -131,10 +131,10 @@
   },
   "cooldowns": {},
   "last_briefing": {
-    "ts_kst": "2026-12-27T13:51:31+09:00",
-    "equity_krw": 4653814.1,
-    "cum_return_pct": -6.92,
-    "cash_krw": 320892.9,
+    "ts_kst": "2026-12-27T15:02:21+09:00",
+    "equity_krw": 4652994.1,
+    "cum_return_pct": -6.94,
+    "cash_krw": 139517.6,
     "positions": [
       {
         "coin": "SUPER",
@@ -142,23 +142,33 @@
       },
       {
         "coin": "AUCTION",
-        "weight_pct": 24.2
+        "weight_pct": 24.1
       },
       {
         "coin": "VANA",
-        "weight_pct": 22.4
+        "weight_pct": 22.5
       },
       {
         "coin": "COW",
         "weight_pct": 21.2
       }
     ],
+    "perp_positions": [
+      {
+        "coin": "ME",
+        "side": "short",
+        "margin_krw": 181194.0,
+        "unrealized_krw": -181.3
+      }
+    ],
+    "perp_equity_krw": 181012.8,
+    "perp_fx_krw": 1350.5,
     "btc_regime": "BULL",
     "status": "ACTIVE",
-    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음",
+    "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 선물 숏 진입 ME 36만원(2x)",
     "weight_profile": "fresh",
     "vpd_stale": false,
-    "vpd_age_hours": 6.48,
+    "vpd_age_hours": 7.66,
     "applied_weights": {
       "vpd": 0.0,
       "wick": 0.293,
@@ -169,13 +179,13 @@
     },
     "btc_trend_aligned": false
   },
-  "last_equity_krw": 4653814.1,
-  "last_invested_krw": 4332921.2,
+  "last_equity_krw": 4652994.1,
+  "last_invested_krw": 4332463.7,
   "signal_state": {
-    "ts_kst": "2026-12-27T13:51:31+09:00",
-    "engine_version": "1.2.0",
+    "ts_kst": "2026-12-27T15:02:21+09:00",
+    "engine_version": "1.3.0",
     "vpd_asof_kst": "2026-12-27 07:22:42 KST",
-    "vpd_age_hours": 6.48,
+    "vpd_age_hours": 7.66,
     "vpd_stale": false,
     "vpd_max_age_hours": 18.0,
     "weight_profile": "fresh",
@@ -204,10 +214,84 @@
       "rs": 0.2
     },
     "btc_chg24_by_venue": {
-      "upbit": -0.09,
-      "binance": 0.55,
-      "bithumb": 0.6
+      "upbit": 0.0,
+      "binance": 0.48,
+      "bithumb": 0.4
     },
-    "btc_trend_aligned": false
-  }
+    "btc_trend_aligned": false,
+    "short_top": [
+      {
+        "coin": "ME",
+        "score_short": 67.0,
+        "chg24": -8.58,
+        "rs_pct": -8.58,
+        "wpi5": -23.67,
+        "vol_ratio": 49.88,
+        "okx_inst": "ME-USDT-SWAP",
+        "okx_funding_pct": -0.0187,
+        "okx_oi_usd": 859847.45861,
+        "okx_spread_pct": 0.067,
+        "funding_ok": true
+      },
+      {
+        "coin": "CHIP",
+        "score_short": 60.0,
+        "chg24": -2.94,
+        "rs_pct": -2.94,
+        "wpi5": -28.93,
+        "vol_ratio": 5.07,
+        "okx_inst": "CHIP-USDT-SWAP",
+        "okx_funding_pct": 0.005,
+        "okx_oi_usd": 1162967.572,
+        "okx_spread_pct": 0.051,
+        "funding_ok": true
+      }
+    ]
+  },
+  "perp_positions": [
+    {
+      "venue": "okx_usdt_swap",
+      "inst_id": "ME-USDT-SWAP",
+      "coin": "ME",
+      "side": "short",
+      "contracts": 8952.0,
+      "ct_val": 1.0,
+      "size_coin": 8952.0,
+      "entry_px_usdt": 0.02999,
+      "entry_px_eff_usdt": 0.029975005,
+      "mark_px_usdt": 0.02999,
+      "leverage": 2.0,
+      "mmr": 0.0125,
+      "margin_usdt": 134.16812238,
+      "margin_krw_at_open": 181194.05,
+      "open_fee_krw": 181.19,
+      "cost_krw": 181375.24,
+      "liq_px_usdt": 0.0443854961,
+      "stop_px_usdt": 0.0287760048,
+      "extreme_px_usdt": 0.029975005,
+      "funding_usdt": 0.0,
+      "last_funding_ts_ms": 1798351341053,
+      "opened_at_ms": 1798351341053,
+      "tp1_done": false,
+      "opened_at_kst": "2026-12-27T15:02:21+09:00",
+      "score": 67.0,
+      "score_short": 67.0,
+      "chg24": -8.58,
+      "wpi5": -23.67,
+      "rs_pct": -8.58,
+      "vol_ratio": 49.88,
+      "okx_funding_pct": -0.0187,
+      "okx_oi_usd": 859847.45861,
+      "okx_spread_pct": 0.067,
+      "unrealized_usdt": -0.13423524
+    }
+  ],
+  "perp_realized_pnl_krw": 0.0,
+  "perp_stats": {
+    "closed_trades": 0,
+    "wins": 0,
+    "losses": 0
+  },
+  "perp_fx_krw": 1350.5,
+  "perp_equity_krw": 181012.8
 }
