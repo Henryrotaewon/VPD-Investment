@@ -8,10 +8,10 @@
  "last_signal_hour": 499554,
  "trades": 5,
  "usdtkrw": 1348.0,
- "last_ok_ms": 1798396201909,
+ "last_ok_ms": 1798396801759,
  "fx_sources": {
-  "upbit": 1348.0,
-  "bithumb": 1348.0
+  "upbit": 1347.0,
+  "bithumb": 1349.0
  },
  "last_scan": {
   "time_kst": "2026-12-28T03:00:11+09:00",
