@@ -9,11 +9,11 @@ from pathlib import Path
 KST = timezone(timedelta(hours=9))
 CFG = dict(
     start_krw=5_000_000, target_mult=2.0, days=7,
-    leverage=5.0,            # 전략이 원하는 배율. 실제로는 아래 확인된 한도를 넘지 않는다
+    leverage=7.0,            # 전략이 원하는 배율 (v5, 12월 27일 5 -> 7). 실제로는 아래 확인된 한도를 넘지 않는다
     fee=0.0010,              # 한쪽 수수료
     slip=0.0005,             # 호가를 훑은 체결가에 더하는 불리한 미끄러짐, 한쪽
     interest_per_min=0.0003 / 480,  # 8시간 0.03% 가정, 포지션 전체 금액에 부과
-    strategy="v4",           # 바뀐 시각과 이유는 CHANGES.md. 이미 열린 포지션에는 적용하지 않는다
+    strategy="v5",           # 바뀐 시각과 이유는 CHANGES.md. 이미 열린 포지션에는 적용하지 않는다
     stop_days=1.5,           # 추적 손절 폭 = 하루치 변동성 x 1.5
     min_stop=0.02, max_stop=0.18,
     add_below=0.75,          # 포지션이 목표의 75% 아래로 줄면 채움 (이익 재투자). 이익을 일부 확정한 포지션은 채우지 않는다
@@ -25,7 +25,7 @@ CFG = dict(
 )
 STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 PYUSD RLUSD USDS USDG XUSD BFUSD USDD GUSD LUSD FRAX EUR EURI AEUR GBP TRY BRL JPY AUD "
              "PAXG XAUT WBTC WBETH BNSOL WETH STETH".split())
-STRATEGY = ("1일과 3일 추세가 뚜렷하고 비트코인 방향과 함께 가는 거래대금 상위 코인 하나를 롱 또는 숏으로 잡아요. 선물 교차 증거금으로 계산하고, 배율은 5배까지예요(PUMP는 바이낸스 화면, 다른 종목은 11월 30일 자 공개 한도 표가 근거). "
+STRATEGY = ("1일과 3일 추세가 뚜렷하고 비트코인 방향과 함께 가는 거래대금 상위 코인 하나를 롱 또는 숏으로 잡아요. 선물 교차 증거금으로 계산하고, 배율은 7배까지예요(12월 27일 v5부터, 그 전엔 5배. 한도는 11월 30일 자 공개 구간표가 근거). "
             "하루 변동폭의 1.5배만큼 되밀리면 팔아요. 12월 27일 v4부터는 손절 폭만큼 이익이 나면 절반을 확정하고, 나머지는 손절 폭을 절반으로 좁히고 진입가 아래로는 내려가지 않게 지켜요.")
 
 

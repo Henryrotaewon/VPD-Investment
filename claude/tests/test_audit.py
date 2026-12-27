@@ -46,6 +46,15 @@ class T(unittest.TestCase):
         b, a = self.play(px, 300); acts = [t["action"] for t in A.rows(self.d / "trades.jsonl")]
         self.assertIn("reduce", acts)          # 검산은 play()가 매 실행 확인한다
 
+    def test_live_7x_setting_opens_at_7x_and_reconciles(self):
+        old, E.CFG["leverage"] = E.CFG["leverage"], 7.0
+        try:
+            self.assertEqual(E.max_leverage("SOLUSDT", E.CFG), 7); self.assertEqual(E.max_leverage("PUMPUSDT", E.CFG, 8e6), 4)
+            b, a = self.play(trend(.12), 30)       # play()가 매 실행 검산이 깨끗한지 확인
+        finally: E.CFG["leverage"] = old
+        t = A.rows(self.d / "trades.jsonl")[0]; n = t["qty"] * t["price_usdt"] * t["usdtkrw"]
+        self.assertEqual(t["leverage_limit"], 7.0); self.assertAlmostEqual(n / 7 + n * .001, 5e6, delta=5e6 * .001)
+
     def test_holding_below_the_raised_stop_is_reported(self):
         bars = {T0 + i * M: (101, 101.5, 100.5, 101) for i in range(5)}
         args = (bars, 1.0, 100.0, 102.0, .05, T0, 5e6, 1400.0, T0, "BTCUSDT")
