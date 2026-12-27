@@ -6,8 +6,8 @@
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-28T05:38:44+09:00",
-    "runs": 87,
+    "last_run_kst": "2026-12-28T06:08:50+09:00",
+    "runs": 88,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -64,7 +64,7 @@
       "rs_pct": 1.24,
       "rs_score": 0.35,
       "regime_at_entry": "BULL",
-      "last_price": 2711.0
+      "last_price": 2703.0
     },
     {
       "market": "KRW-COW",
@@ -88,7 +88,7 @@
       "rs_pct": 2.83,
       "rs_score": 0.413,
       "regime_at_entry": "BULL",
-      "last_price": 151.0
+      "last_price": 150.0
     },
     {
       "market": "KRW-HOLO",
@@ -112,14 +112,14 @@
       "rs_pct": 0.09,
       "rs_score": 0.254,
       "regime_at_entry": "BULL",
-      "last_price": 46.0
+      "last_price": 45.7
     }
   ],
   "realized_pnl_krw": -280870.6974980004,
   "fees_paid_krw": 14515.180364294918,
   "slippage_paid_krw": 28808.33332031622,
   "peak_equity_krw": 5020215.406312822,
-  "mdd_pct": -7.94,
+  "mdd_pct": -8.1,
   "stats": {
     "closed_trades": 11,
     "wins": 3,
@@ -134,9 +134,9 @@
     "KRW-BIGTIME": "2026-12-28T13:38:34+09:00"
   },
   "last_briefing": {
-    "ts_kst": "2026-12-28T05:38:44+09:00",
-    "equity_krw": 4626793.4,
-    "cum_return_pct": -7.46,
+    "ts_kst": "2026-12-28T06:08:50+09:00",
+    "equity_krw": 4613666.0,
+    "cum_return_pct": -7.73,
     "cash_krw": 176704.2,
     "positions": [
       {
@@ -149,11 +149,11 @@
       },
       {
         "coin": "COW",
-        "weight_pct": 21.8
+        "weight_pct": 21.7
       },
       {
         "coin": "HOLO",
-        "weight_pct": 20.0
+        "weight_pct": 19.9
       }
     ],
     "perp_positions": [
@@ -161,23 +161,23 @@
         "coin": "ME",
         "side": "short",
         "margin_krw": 180724.5,
-        "unrealized_krw": 6933.6
+        "unrealized_krw": 9465.9
       },
       {
         "coin": "GMT",
         "side": "short",
         "margin_krw": 40883.8,
-        "unrealized_krw": 243.0
+        "unrealized_krw": 621.4
       }
     ],
-    "perp_equity_krw": 228004.9,
+    "perp_equity_krw": 230915.6,
     "perp_fx_krw": 1347.0,
     "btc_regime": "BULL",
     "status": "ACTIVE",
     "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음",
     "weight_profile": "stale_vpd",
     "vpd_stale": true,
-    "vpd_age_hours": 22.27,
+    "vpd_age_hours": 22.77,
     "applied_weights": {
       "vpd": 0.0,
       "wick": 0.293,
@@ -188,13 +188,13 @@
     },
     "btc_trend_aligned": true
   },
-  "last_equity_krw": 4626793.4,
-  "last_invested_krw": 4222084.3,
+  "last_equity_krw": 4613666.0,
+  "last_invested_krw": 4206046.1,
   "signal_state": {
-    "ts_kst": "2026-12-28T05:38:44+09:00",
+    "ts_kst": "2026-12-28T06:08:50+09:00",
     "engine_version": "1.3.0",
     "vpd_asof_kst": "2026-12-27 07:22:42 KST",
-    "vpd_age_hours": 22.27,
+    "vpd_age_hours": 22.77,
     "vpd_stale": true,
     "vpd_max_age_hours": 18.0,
     "weight_profile": "stale_vpd",
@@ -223,37 +223,37 @@
       "rs": 0.2
     },
     "btc_chg24_by_venue": {
-      "upbit": 1.53,
-      "binance": 1.53,
-      "bithumb": 1.21
+      "upbit": 0.6,
+      "binance": 0.68,
+      "bithumb": 0.46
     },
     "btc_trend_aligned": true,
     "short_top": [
       {
-        "coin": "ME",
-        "score_short": 68.4,
-        "chg24": -10.38,
-        "rs_pct": -11.91,
-        "wpi5": -23.67,
-        "vol_ratio": 8.67,
-        "okx_inst": "ME-USDT-SWAP",
-        "okx_funding_pct": -0.0282,
-        "okx_oi_usd": 641940.69308,
-        "okx_spread_pct": 0.034,
-        "funding_ok": false
-      },
-      {
         "coin": "GMT",
-        "score_short": 68.1,
-        "chg24": -1.18,
-        "rs_pct": -2.71,
+        "score_short": 68.4,
+        "chg24": -1.86,
+        "rs_pct": -2.46,
         "wpi5": -51.73,
-        "vol_ratio": 12.71,
+        "vol_ratio": 12.74,
         "okx_inst": "GMT-USDT-SWAP",
-        "okx_funding_pct": 0.0035,
-        "okx_oi_usd": 403651.67328,
+        "okx_funding_pct": 0.001,
+        "okx_oi_usd": 397750.416192,
         "okx_spread_pct": 0.023,
         "funding_ok": true
+      },
+      {
+        "coin": "ME",
+        "score_short": 68.4,
+        "chg24": -11.06,
+        "rs_pct": -11.66,
+        "wpi5": -23.67,
+        "vol_ratio": 8.7,
+        "okx_inst": "ME-USDT-SWAP",
+        "okx_funding_pct": -0.0377,
+        "okx_oi_usd": 626358.9216,
+        "okx_spread_pct": 0.034,
+        "funding_ok": false
       }
     ]
   },
@@ -268,7 +268,7 @@
       "size_coin": 8952.0,
       "entry_px_usdt": 0.02999,
       "entry_px_eff_usdt": 0.029975005,
-      "mark_px_usdt": 0.0294,
+      "mark_px_usdt": 0.02919,
       "leverage": 2.0,
       "mmr": 0.0125,
       "margin_usdt": 134.16812238,
@@ -277,7 +277,7 @@
       "cost_krw": 181375.24,
       "liq_px_usdt": 0.0443854961,
       "stop_px_usdt": 0.0311740052,
-      "extreme_px_usdt": 0.02917,
+      "extreme_px_usdt": 0.02907,
       "funding_usdt": -0.58505581,
       "last_funding_ts_ms": 1798401600000,
       "opened_at_ms": 1798351341053,
@@ -292,7 +292,7 @@
       "okx_funding_pct": -0.0187,
       "okx_oi_usd": 859847.45861,
       "okx_spread_pct": 0.067,
-      "unrealized_usdt": 5.14744476
+      "unrealized_usdt": 7.02736476
     },
     {
       "venue": "okx_usdt_swap",
@@ -304,7 +304,7 @@
       "size_coin": 14049.0,
       "entry_px_usdt": 0.004323,
       "entry_px_eff_usdt": 0.0043208385,
-      "mark_px_usdt": 0.004308,
+      "mark_px_usdt": 0.004288,
       "leverage": 2.0,
       "mmr": 0.0125,
       "margin_usdt": 30.35173004,
@@ -313,7 +313,7 @@
       "cost_krw": 40985.43,
       "liq_px_usdt": 0.0063980827,
       "stop_px_usdt": 0.004493672,
-      "extreme_px_usdt": 0.004305,
+      "extreme_px_usdt": 0.004272,
       "funding_usdt": 0.00607338,
       "last_funding_ts_ms": 1798401600000,
       "opened_at_ms": 1798384127171,
@@ -328,7 +328,7 @@
       "okx_funding_pct": 0.005,
       "okx_oi_usd": 426507.703083,
       "okx_spread_pct": 0.023,
-      "unrealized_usdt": 0.18036809
+      "unrealized_usdt": 0.46134809
     }
   ],
   "perp_realized_pnl_krw": 0.0,
@@ -338,5 +338,5 @@
     "losses": 0
   },
   "perp_fx_krw": 1347.0,
-  "perp_equity_krw": 228004.9
+  "perp_equity_krw": 230915.6
 }
