@@ -1,5 +1,4 @@
 import json, math, sys, tempfile, unittest
-from datetime import datetime, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import engine as E
@@ -51,7 +50,7 @@ class T(unittest.TestCase):
 
     def test_uptrend_long_reaches_target_and_stops_trading(self):
         s, tr, _ = self.go(trend(.12), 900)
-        self.assertEqual(s["status"], "target_reached"); self.assertGreaterEqual(s["wallet_krw"], 1e7 * .99)
+        self.assertEqual(s["status"], "target_reached"); self.assertGreaterEqual(s["wallet_krw"], 1e7)
         self.assertEqual(tr[0]["side"], "long"); self.assertIsNone(s["position"])
 
     def test_downtrend_goes_short(self):
@@ -227,54 +226,28 @@ class T(unittest.TestCase):
         a.replay([self.bar(0, 100, 106, 100, 105.9)]); self.assertEqual([t["action"] for t in a.new_trades], ["open"])
         self.assertAlmostEqual(E.Account.line(a.s["position"]), 106 * .95)
 
-    def lock_case(self, price, left_h):
-        a = self.acct(); a.s["position"]["checked_ms"] = T0 + 60 * M
-        a.s["end_ms"] = T0 + 60 * M + int(left_h * 3.6e6); a.s["last_signal_hour"] = None
-        clock = [T0 + 60 * M]; mk = Fake(lambda t: price, clock)
-        return E.step(a.s, mk, lambda: clock[0])[0], mk, clock
+    def test_goal_closes_at_the_exact_price_and_stops_trading(self):
+        old, E.CFG["take_at"] = E.CFG["take_at"], None; self.addCleanup(E.CFG.__setitem__, "take_at", old)   # 같은 분의 이익 확정 없이 목표만 본다
+        a = self.acct(); gp = a.goal_price(a.s["position"])                    # 5배 롱 100 -> 1,000만원이 되는 가격 약 120.4
+        self.assertTrue(120 < gp < 121)
+        a.replay([self.bar(0, 101, 125, 101, 124)])
+        t = a.new_trades[-1]; self.assertEqual((t["action"], t["reason"]), ("close", "목표 1,000만원 도달"))
+        self.assertAlmostEqual(t["raw_price_usdt"], gp, delta=gp * 1e-5); self.assertGreaterEqual(a.s["wallet_krw"], 1e7); self.assertLess(a.s["wallet_krw"], 1e7 + 1)
+        E.finish(a, T0 + M); self.assertEqual(a.s["status"], "target_reached")
 
-    def test_lead_is_locked_in_the_last_day(self):
-        self.with_rivals(None)
-        b, mk, clock = self.lock_case(112.0, 20)          # 5배 롱이 +12% -> 평가금액 약 800만원, 1.5배 넘음
-        t = b.new_trades[-1]; self.assertEqual((t["action"], t["reason"][:6]), ("close", "선두 지키기"))
-        self.assertAlmostEqual(t["price_usdt"], 112 * .9999 * .9995); self.assertTrue(b.s["locked"]); self.assertIsNone(b.s["position"])
-        self.assertNotIn("book", mk.calls[mk.calls.index("book") + 1:])          # 정리한 뒤 새로 열지 않음
-        clock[0] += 70 * M; c = E.step(b.s, mk, lambda: clock[0])[0]; self.assertEqual(c.new_trades, []); self.assertIsNone(c.s["position"])
+    def test_goal_gap_fills_at_open_and_short_mirrors(self):
+        old, E.CFG["take_at"] = E.CFG["take_at"], None; self.addCleanup(E.CFG.__setitem__, "take_at", old)   # 같은 분의 이익 확정 없이 목표만 본다
+        a = self.acct(); a.replay([self.bar(0, 130, 131, 129, 130)])
+        self.assertAlmostEqual(a.new_trades[-1]["raw_price_usdt"], 130); self.assertGreater(a.s["wallet_krw"], 1e7)
+        b = self.acct(-1); gp = b.goal_price(b.s["position"]); self.assertTrue(79 < gp < 80)
+        b.replay([self.bar(0, 99, 99, 75, 76)]); self.assertEqual(b.new_trades[-1]["reason"], "목표 1,000만원 도달"); self.assertGreaterEqual(b.s["wallet_krw"], 1e7)
 
-    def test_no_lock_before_the_last_day_or_below_the_bar(self):
-        self.with_rivals(None)
-        for price, left in ((112.0, 30), (104.0, 20)):
-            b, _, _ = self.lock_case(price, left)
-            self.assertNotIn("선두 지키기", " ".join(t["reason"] for t in b.new_trades)); self.assertIsNotNone(b.s["position"])
-
-    def with_rivals(self, rows):
-        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup); f = Path(d.name) / "r.json"
-        if rows is not None:
-            f.write_text(json.dumps(dict(stale_hours=24, rivals=rows)))
-        old, E.RIVALS = E.RIVALS, f; self.addCleanup(setattr, E, "RIVALS", old)
-
-    def rival(self, pct, hours_ago):
-        t = datetime.fromtimestamp((T0 + 60 * M) / 1000 - hours_ago * 3600, timezone.utc).isoformat()
-        return dict(name="r", return_pct=pct, read_at=t, source="test")
-
-    def test_lock_waits_while_a_fresh_rival_is_ahead(self):
-        self.with_rivals([self.rival(80.0, 2), self.rival(10.0, 2)])          # 우리 약 +60%, 경쟁자 +80%
-        b, _, _ = self.lock_case(112.0, 20)
-        self.assertNotIn("선두 지키기", " ".join(t["reason"] for t in b.new_trades)); self.assertIsNotNone(b.s["position"])
-        self.assertTrue(b.s["lock_check"]["rival_ahead"])
-
-    def test_lock_uses_fixed_rule_when_rivals_are_behind_stale_or_missing(self):
-        for rows in ([self.rival(20.0, 2)], [self.rival(80.0, 30)], None):
-            self.with_rivals(rows); b, _, _ = self.lock_case(112.0, 20)
-            self.assertEqual(b.new_trades[-1]["reason"][:6], "선두 지키기", rows); self.assertIsNone(b.s["position"])
-
-    def test_resting_lead_resumes_when_a_rival_moves_ahead(self):
-        self.with_rivals([self.rival(80.0, 2)])
-        a = E.Account(E.Account.fresh(T0, 1400.0)); a.s["wallet_krw"] = 8e6; a.s["locked"] = True
-        a.s["end_ms"] = T0 + 60 * M + 20 * 3_600_000
-        clock = [T0 + 60 * M]; mk = Fake(trend(.12), clock)
+    def test_goal_check_at_the_live_quote(self):
+        a = self.acct(); a.s["position"]["checked_ms"] = T0 + 60 * M; a.s["last_signal_hour"] = None
+        clock = [T0 + 60 * M]; mk = Fake(lambda t: 121.0, clock)
         b = E.step(a.s, mk, lambda: clock[0])[0]
-        self.assertFalse(b.s["locked"]); self.assertIn("1h", mk.calls)                 # 다시 신호를 봄
+        self.assertEqual(b.new_trades[-1]["reason"], "목표 1,000만원 도달 (지금 호가)"); self.assertEqual(b.s["status"], "target_reached")
+        self.assertGreaterEqual(b.s["wallet_krw"], 1e7)
 
     def test_data_gap_keeps_ledger_and_no_start_without_prices(self):
         with tempfile.TemporaryDirectory() as d:

@@ -13,7 +13,7 @@ CFG = dict(
     fee=0.0010,              # 한쪽 수수료
     slip=0.0005,             # 호가를 훑은 체결가에 더하는 불리한 미끄러짐, 한쪽
     interest_per_min=0.0003 / 480,  # 8시간 0.03% 가정, 포지션 전체 금액에 부과
-    strategy="v6",           # 바뀐 시각과 이유는 CHANGES.md. 이미 열린 포지션에는 적용하지 않는다
+    strategy="v7",           # 바뀐 시각과 이유는 CHANGES.md. 이미 열린 포지션에는 적용하지 않는다
     stop_days=1.5,           # 추적 손절 폭 = 하루치 변동성 x 1.5
     min_stop=0.02, max_stop=0.18,
     add_below=0.75,          # 포지션이 목표의 75% 아래로 줄면 채움 (이익 재투자). 이익을 일부 확정한 포지션은 채우지 않는다
@@ -21,33 +21,17 @@ CFG = dict(
     take_frac=0.5,           # 그 가격에 미리 걸어 둔 주문으로 절반을 확정하고
     trail_after=0.5,         # 나머지는 추적 손절 폭을 절반으로 좁히고
     breakeven=0.003,         # 손절선이 진입가 + 0.3%(나갈 때 수수료와 미끄러짐)보다 불리해지지 않게 한다
-    lock_hours=24,           # 대회 끝 24시간 전부터 (v6)
-    lock_mult=1.5,           # 평가금액이 시작 자본의 1.5배(750만원) 이상이면 지금 호가로 정리하고 새로 열지 않는다
     min_score=2.0, universe=20, min_quote_volume=20_000_000, min_order_usdt=10,
 )
 STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 PYUSD RLUSD USDS USDG XUSD BFUSD USDD GUSD LUSD FRAX EUR EURI AEUR GBP TRY BRL JPY AUD "
              "PAXG XAUT WBTC WBETH BNSOL WETH STETH".split())
 STRATEGY = ("1일과 3일 추세가 뚜렷하고 비트코인 방향과 함께 가는 거래대금 상위 코인 하나를 롱 또는 숏으로 잡아요. 선물 교차 증거금으로 계산하고, 배율은 7배까지예요(12월 27일 v5부터, 그 전엔 5배. 한도는 11월 30일 자 공개 구간표가 근거). "
             "하루 변동폭의 1.5배만큼 되밀리면 팔아요. 12월 27일 v4부터는 손절 폭만큼 이익이 나면 절반을 확정하고, 나머지는 손절 폭을 절반으로 좁히고 진입가 아래로는 내려가지 않게 지켜요. "
-            "v6부터는 대회 끝 24시간 전부터 평가금액이 750만원(1.5배) 이상이면 정리하고 쉬어 선두를 지켜요. 단, 하루 안에 기록된 경쟁자가 더 앞서 있으면 정리하지 않아요.")
+            "끝까지 7배로 도전하고, 평가금액이 1,000만원에 닿는 가격에 정리 주문을 걸어 두어 닿으면 비용을 빼고도 1,000만원 이상으로 끝내요.")
 
 
 LIMITS = Path(__file__).with_name("limits.json")
 APPROVED = Path(__file__).with_name("approved_corrections.json")
-RIVALS = Path(__file__).with_name("rivals.json")
-
-
-def rival_ahead(our_pct, now_ms):
-    """사람이 올린 rivals.json에서 오래되지 않은 경쟁자 중 우리보다 앞선 이가 있으면 (True, 설명). 파일이 없거나 모두 오래되면 (False, 설명)."""
-    try:
-        d = json.loads(RIVALS.read_text(encoding="utf-8"))
-        fresh = [r for r in d["rivals"] if now_ms - datetime.fromisoformat(r["read_at"]).timestamp() * 1000 <= d.get("stale_hours", 24) * 3_600_000]
-    except Exception as e:
-        return False, f"경쟁자 파일을 읽지 못해 고정 기준만 씀 ({type(e).__name__})"
-    if not fresh:
-        return False, "경쟁자 기록이 모두 오래돼 고정 기준만 씀"
-    top = max(fresh, key=lambda r: r["return_pct"])
-    return top["return_pct"] > our_pct, f"가장 앞선 경쟁자 {top['name']} {top['return_pct']:+.2f}% ({top['read_at']} 기록)"
 
 
 _R = json.loads(Path(__file__).with_name("futures_rules.json").read_text(encoding="utf-8"))
@@ -201,6 +185,13 @@ class Account:
         sgn = 1 if p["qty"] > 0 else -1
         return p["entry"] * (1 + sgn * p["take_at"] * p["stop"])
 
+    def goal_price(self, p):
+        """닫았을 때 수수료와 미끄러짐을 빼고 평가금액이 정확히 목표가 되는 가격 (v7). 목표가 닿을 수 없는 쪽이면 None."""
+        cfg, fx = self.cfg, self.s["usdtkrw"]; sgn = 1 if p["qty"] > 0 else -1
+        f = ((cfg["start_krw"] * cfg["target_mult"] - self.s["wallet_krw"]) / (p["qty"] * fx) + p["entry"]) / (1 - sgn * cfg["fee"])
+        raw = f / (1 - sgn * cfg["slip"]) * (1 + sgn * 1e-9)
+        return raw if raw > 0 else None
+
     def net(self, px):
         """지금 이 가격에 닫았을 때 남는 금액."""
         p = self.s["position"]
@@ -265,7 +256,7 @@ class Account:
 
     # 지난 실행 뒤의 1분봉을 순서대로 되짚는다. 손절과 청산은 미리 걸어 둔 주문으로 본다.
     def replay(self, bars):
-        cfg = self.cfg; pending = False
+        cfg = self.cfg
         for b in bars:
             p = self.s["position"]
             if not p:
@@ -276,8 +267,6 @@ class Account:
                 b = dict(b, o=b["c"], h=b["c"], l=b["c"])
             if b["t"] >= self.s["end_ms"]:
                 return self.close(b["t"], b["o"], "일주일 종료")
-            if pending:
-                self.close(b["t"], b["o"], "목표 2배 도달"); return
             sgn = 1 if p["qty"] > 0 else -1
             worst, top = (b["l"], b["h"]) if sgn > 0 else (b["h"], b["l"])
             cost = abs(p["qty"]) * b["o"] * self.s["usdtkrw"] * cfg["interest_per_min"]
@@ -301,10 +290,12 @@ class Account:
             if tp is not None and sgn * (top - tp) >= 0:   # 걸어 둔 이익 확정 주문. 시가가 이미 넘었으면 시가로
                 self.reduce(b["t"], tp if sgn * (b["o"] - tp) < 0 else b["o"],
                             f"이익 일부 확정 (손절 폭의 {p['take_at']:g}배 도달)"); moved = True
+            gp = self.goal_price(p)
+            if gp is not None and sgn * (top - gp) >= 0:   # 1,000만원에 닿는 가격에 걸어 둔 정리 주문 (v7). 시가가 이미 넘었으면 시가로
+                return self.close(b["t"], gp if sgn * (b["o"] - gp) < 0 else b["o"], "목표 1,000만원 도달")
             if moved and sgn * (b["c"] - self.line(p)) <= 0:   # 새 고점이나 확정 뒤 같은 분에 되밀려 끝난 경우
                 return self.close(b["t"], b["c"], "본전 손절" if p.get("floor") and self.line(p) == p["floor"] else "추적 손절")
             p["mark"], p["checked_ms"], p["mark_ms"] = b["c"], b["t"] + 60_000, b["t"] + 60_000
-            pending = self.net(b["c"]) >= cfg["start_krw"] * cfg["target_mult"]
 
 
 def order(acct, mk, sym, direction, stop, now, reason):
@@ -368,25 +359,13 @@ def step(state, mk, now, cfg=CFG):
     if done:
         s["last_ok_ms"] = now(); return a, notes
 
-    # 1-1) 막판 선두 지키기 (v6): 끝 lock_hours 전부터 평가금액이 lock_mult 배 이상이면 지금 호가로 정리하고 새로 열지 않는다
-    if cfg.get("lock_mult") and s["end_ms"] - now() <= cfg["lock_hours"] * 3_600_000:
-        bar = cfg["start_krw"] * cfg["lock_mult"]
-        p = s["position"]
-        if p:
-            book = mk.book(p["symbol"]); side = book["bids" if p["qty"] > 0 else "asks"]
-            raw = walk(side, abs(p["qty"]))
-            if a.net(raw) >= bar:
-                ahead, why = rival_ahead((a.net(raw) / cfg["start_krw"] - 1) * 100, now())
-                s["lock_check"] = dict(time_kst=iso(now()), rival_ahead=ahead, note=why)
-                if not ahead:      # 경쟁자가 우리보다 앞서 있으면 굳히지 않는다 (2위로 멈추지 않게)
-                    a.close(now(), raw, f"선두 지키기 (끝 {cfg['lock_hours']}시간 전, 평가금액 {cfg['lock_mult']:g}배 이상, {why})")
-        if not s["position"] and s["wallet_krw"] >= bar:
-            ahead, why = rival_ahead((s["wallet_krw"] / cfg["start_krw"] - 1) * 100, now())
-            s["lock_check"] = dict(time_kst=iso(now()), rival_ahead=ahead, note=why)
-            if not ahead:
-                s["locked"] = True; s["last_signal_hour"] = now() // 3_600_000
-                finish(a, now()); s["last_ok_ms"] = now(); return a, notes
-            s["locked"] = False
+    # 1-1) 목표 확인 (v7): 지금 호가로 닫아도 1,000만원 이상이면 정리하고 대결을 끝낸다
+    p = s["position"]
+    if p:
+        book = mk.book(p["symbol"]); raw = walk(book["bids" if p["qty"] > 0 else "asks"], abs(p["qty"]))
+        if a.net(raw) >= cfg["start_krw"] * cfg["target_mult"]:
+            a.close(now(), raw, "목표 1,000만원 도달 (지금 호가)")
+            finish(a, now()); s["last_ok_ms"] = now(); return a, notes
 
     # 2) 새 1시간봉이 닫힌 뒤 첫 실행에서만 신호를 계산
     hour = now() // 3_600_000
@@ -505,7 +484,7 @@ def briefing(s, now, notes, cfg=CFG):
                 cash_krw=round(max(0.0, eq - used)), positions=pos, strategy_summary=STRATEGY,
                 trades_since_start=s["trades"] - len(s.get("corrections_applied", [])),
                 corrections_applied=s.get("corrections_applied", []), usdtkrw=round(fx, 2), fx_sources=s.get("fx_sources"),
-                last_scan=s.get("last_scan"), lock_check=s.get("lock_check"), data_gap="; ".join(notes) or None, futures_check=s.get("futures_check"),
+                last_scan=s.get("last_scan"), data_gap="; ".join(notes) or None, futures_check=s.get("futures_check"),
                 note="weight_pct는 배율을 포함한 포지션 금액을 평가금액으로 나눈 값이라 100%를 넘을 수 있음. cash_krw는 개시증거금을 뺀 "
                      "사용 가능 금액. 바이낸스 USDT 무기한 선물의 교차 증거금 규칙으로 계산하되, 실시간 가격은 바이낸스 현물을 대신 쓰고 "
                      "선물 가격과 펀딩은 다음 날 공개 자료로 대조함(futures_check).")
