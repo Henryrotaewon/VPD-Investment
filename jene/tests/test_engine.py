@@ -442,7 +442,7 @@ class LedgerPreservationTest(unittest.TestCase):
     def test_existing_risk_and_filter_rules_unchanged(self):
         cfg = engine.load_config()
         rk, uni, sig = cfg["risk"], cfg["universe"], cfg["signal"]
-        self.assertEqual(cfg["version"], "1.2.0")
+        self.assertEqual(cfg["version"], "1.3.0")
         self.assertEqual(rk["hard_stop_pct"], 6.0)
         self.assertEqual(rk["profit_lock_trigger_pct"], 8.0)
         self.assertEqual(rk["profit_lock_floor_pct"], 2.0)
@@ -648,50 +648,58 @@ class IntrabarTest(unittest.TestCase):
         md.minute_candles("KRW-SUPER", 5, to="2026-12-26T09:51:00")
         self.assertEqual(captured["params"]["to"], "2026-12-26T09:51:00+09:00")
 
-    def test_intrabar_stop_fills_at_stop_price(self):
+    def test_intrabar_stop_close_confirm_fills_at_minute_close(self):
+        # v1.3.0 H7: 1분봉 종가 확인 손절 — 종가 93.8 ≤ 손절선 94 → 그 종가에 체결
         pos = self._pos()
-        res = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 96.0, 97.0, 93.5)],
+        res = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 96.0, 97.0, 93.5, 93.8)],
                                        self.since, self.now, self.cfg)
         self.assertEqual(res["reason"], "HARD_STOP")
-        self.assertEqual(res["price"], 94.0)
+        self.assertEqual(res["price"], 93.8)
         self.assertEqual(res["fraction"], 1.0)
-        self.assertEqual(res["fill_basis"], "stop_price")
+        self.assertEqual(res["fill_basis"], "minute_close")
         self.assertEqual(res["trigger_kst"], "2026-12-26T09:10:00+09:00")
         self.assertTrue(res["intrabar"])
 
-    def test_intrabar_stop_gap_fills_at_minute_open(self):
+    def test_intrabar_wick_below_stop_but_close_above_does_not_trigger(self):
+        # MOODENG 사례: 저가 93.5로 손절선 94를 찍었지만 종가 96.5가 위로 회복 → 털지 않는다
         pos = self._pos()
-        res = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 92.0, 92.5, 91.0)],
+        self.assertIsNone(engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 96.0, 96.9, 93.5, 96.5)],
+                                                   self.since, self.now, self.cfg))
+        self.assertEqual(pos["stop_price"], 94.0)
+
+    def test_intrabar_stop_gap_fills_at_minute_close(self):
+        pos = self._pos()
+        res = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 92.0, 92.5, 91.0, 91.2)],
                                        self.since, self.now, self.cfg)
         self.assertEqual((res["reason"], res["price"], res["fill_basis"]),
-                         ("HARD_STOP", 92.0, "minute_open_gap"))
+                         ("HARD_STOP", 91.2, "minute_close"))
 
     def test_intrabar_no_trigger_when_low_above_stop(self):
         pos = self._pos()
-        self.assertIsNone(engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 96.0, 97.0, 94.1)],
+        self.assertIsNone(engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 96.0, 97.0, 94.1, 96.0)],
                                                    self.since, self.now, self.cfg))
         self.assertEqual(pos["stop_price"], 94.0)
 
     def test_intrabar_tp1_fills_at_target(self):
-        res = engine.evaluate_intrabar(self._pos(), [self._m("2026-12-26T09:10:00", 117.0, 119.0, 116.5)],
+        res = engine.evaluate_intrabar(self._pos(), [self._m("2026-12-26T09:10:00", 117.0, 119.0, 116.5, 118.5)],
                                        self.since, self.now, self.cfg)
         self.assertEqual(res["reason"], "TAKE_PROFIT_1")
         self.assertEqual(res["price"], 118.0)              # 목표가(진입 +18%)에서 체결
         self.assertAlmostEqual(res["fraction"], 0.40)
         self.assertEqual(res["fill_basis"], "tp1_target")
         # 분 시가가 목표가 위로 갭 → 시가 체결
-        res2 = engine.evaluate_intrabar(self._pos(), [self._m("2026-12-26T09:10:00", 120.0, 121.0, 119.0)],
+        res2 = engine.evaluate_intrabar(self._pos(), [self._m("2026-12-26T09:10:00", 120.0, 121.0, 119.0, 120.5)],
                                         self.since, self.now, self.cfg)
         self.assertEqual((res2["price"], res2["fill_basis"]), (120.0, "minute_open_gap"))
         # TP1 완료 후에는 TP1을 다시 내지 않고 다음 목표(TP2 145)를 본다
         res3 = engine.evaluate_intrabar(self._pos(tp1_done=True),
-                                        [self._m("2026-12-26T09:10:00", 130.0, 131.0, 129.0)],
+                                        [self._m("2026-12-26T09:10:00", 130.0, 131.0, 129.0, 130.5)],
                                         self.since, self.now, self.cfg)
         self.assertIsNone(res3)
 
     def test_intrabar_tp2_fills_at_target(self):
         res = engine.evaluate_intrabar(self._pos(tp1_done=True, peak=130.0, stop=119.6),
-                                       [self._m("2026-12-26T09:10:00", 144.0, 146.0, 143.0)],
+                                       [self._m("2026-12-26T09:10:00", 144.0, 146.0, 143.0, 145.5)],
                                        self.since, self.now, self.cfg)
         self.assertEqual(res["reason"], "TAKE_PROFIT_2")
         self.assertEqual(res["price"], 145.0)
@@ -699,49 +707,49 @@ class IntrabarTest(unittest.TestCase):
 
     def test_intrabar_peak_uses_minute_high(self):
         pos = self._pos(stop=94.0)   # +8% 보호: 고가 108.5 → 손절선 102(진입 +2%)로 상향
-        res = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 103.0, 108.5, 102.5)],
+        res = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 103.0, 108.5, 102.5, 106.0)],
                                        self.since, self.now, self.cfg)
         self.assertIsNone(res)
         self.assertEqual(pos["peak_price"], 108.5)
         self.assertEqual(pos["stop_price"], 102.0)
-        # 다음 분 저가가 상향된 손절선을 터치 → TRAIL_STOP, 체결가 102
-        res2 = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:11:00", 102.5, 103.0, 101.9)],
+        # 다음 분 종가가 상향된 손절선 아래(101.8) → TRAIL_STOP, 체결가 101.8(종가)
+        res2 = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:11:00", 102.5, 103.0, 101.5, 101.8)],
                                         self.since, self.now, self.cfg)
-        self.assertEqual((res2["reason"], res2["price"]), ("TRAIL_STOP", 102.0))
+        self.assertEqual((res2["reason"], res2["price"]), ("TRAIL_STOP", 101.8))
 
     def test_intrabar_trailing_after_18pct(self):
         pos = self._pos(stop=94.0, tp1_done=True)
-        res = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 120.0, 125.0, 119.0)],
+        res = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 120.0, 125.0, 119.0, 124.0)],
                                        self.since, self.now, self.cfg)
         self.assertIsNone(res)
         self.assertEqual(pos["peak_price"], 125.0)
         self.assertAlmostEqual(pos["stop_price"], 125.0 * 0.92, places=6)   # 트레일 8%
-        res2 = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:11:00", 116.0, 116.5, 114.5)],
+        res2 = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:11:00", 116.0, 116.5, 114.5, 114.8)],
                                         self.since, self.now, self.cfg)
         self.assertEqual(res2["reason"], "TRAIL_STOP")
-        self.assertAlmostEqual(res2["price"], 115.0, places=6)
-        self.assertEqual(res2["fill_basis"], "stop_price")
+        self.assertAlmostEqual(res2["price"], 114.8, places=6)   # 종가 확인 체결
+        self.assertEqual(res2["fill_basis"], "minute_close")
 
     def test_intrabar_same_minute_stop_priority_and_high_first(self):
         # 같은 분에 고가(125)와 저가(90)가 모두 있으면 손절을 먼저 적용(보수적).
-        # 고가로 트레일 손절선이 115로 올라간 뒤 저가가 터치 → TRAIL_STOP 115 체결.
+        # 고가로 트레일 손절선이 115로 올라간 뒤, 종가 100이 그 밑 → TRAIL_STOP, 체결가 100(종가).
         pos = self._pos(stop=94.0)
-        res = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 100.0, 125.0, 90.0)],
+        res = engine.evaluate_intrabar(pos, [self._m("2026-12-26T09:10:00", 100.0, 125.0, 90.0, 100.0)],
                                        self.since, self.now, self.cfg)
         self.assertEqual(res["reason"], "TRAIL_STOP")
-        self.assertAlmostEqual(res["price"], 115.0, places=6)
+        self.assertAlmostEqual(res["price"], 100.0, places=6)
 
     def test_intrabar_ignores_future_and_pre_since_minutes(self):
         pos = self._pos()
         minutes = [
-            self._m("2026-12-26T08:51:00", 100.0, 101.0, 50.0),   # since(08:51:34) 이전 → 무시
-            self._m("2026-12-26T09:05:00", 100.0, 101.0, 99.0),   # 정상(트리거 없음)
-            self._m("2026-12-26T09:52:00", 100.0, 101.0, 50.0),   # now(09:51:34) 이후 → 무시
+            self._m("2026-12-26T08:51:00", 100.0, 101.0, 50.0, 50.5),   # since(08:51:34) 이전 → 무시
+            self._m("2026-12-26T09:05:00", 100.0, 101.0, 99.0, 100.0),   # 정상(트리거 없음)
+            self._m("2026-12-26T09:52:00", 100.0, 101.0, 50.0, 50.5),   # now(09:51:34) 이후 → 무시
         ]
         self.assertIsNone(engine.evaluate_intrabar(pos, minutes, self.since, self.now, self.cfg))
         self.assertEqual(pos["stop_price"], 94.0)
         # 시작이 now보다 이른 진행 중 분봉(09:51:00)은 검사한다
-        res = engine.evaluate_intrabar(self._pos(), [self._m("2026-12-26T09:51:00", 100.0, 100.0, 90.0)],
+        res = engine.evaluate_intrabar(self._pos(), [self._m("2026-12-26T09:51:00", 100.0, 100.0, 90.0, 89.0)],
                                        self.since, self.now, self.cfg)
         self.assertEqual(res["reason"], "HARD_STOP")
 
@@ -769,11 +777,190 @@ class IntrabarTest(unittest.TestCase):
         rec2 = engine.execute_sell(st2, st2["positions"][0], 100.0, 1.0, "TIME_STOP", self.now, self.cfg, trades2)
         self.assertEqual((rec2["intrabar"], rec2["fill_basis"]), (False, "snapshot_ticker"))
 
-    def test_strategy_summary_mentions_v120(self):
+    def test_strategy_summary_mentions_v130(self):
         s = engine.strategy_summary(self.cfg)
-        for txt in ("v1.2.0", "거래대금 상위 60종목", "VPD는 참고", "신선/낡음/스캔 없음 프로파일이 모두 같은 가중치",
-                    "장중 1분봉 체결", "-5%~+2% 밴드", "점수 80점 이상", "회차당 최대 1건", "기준 60점"):
+        for txt in ("v1.3.0", "거래대금 상위 60종목", "VPD는 참고", "신선/낡음/스캔 없음 프로파일이 모두 같은 가중치",
+                    "장중 1분봉 체결", "-5%~+2% 밴드", "점수 80점 이상", "회차당 최대 1건", "기준 60점",
+                    "OKX USDT 무기한선물 숏 슬리브", "약세 미러 점수"):
             self.assertIn(txt, s)
+
+
+class PerpSleeveTest(unittest.TestCase):
+    """v1.3.0: OKX USDT 무기한선물 숏 슬리브 — 순수 함수·회계 항등식 검증(네트워크 없음)."""
+
+    def setUp(self):
+        self.cfg = engine.load_config()
+        self.now = engine.to_kst("2026-12-27T15:00:00+09:00")
+        self.st = engine.new_state(self.cfg, self.now)
+        self.cand = {"coin": "CHIP", "side": "short", "okx_inst": "CHIP-USDT-SWAP",
+                     "okx_ct_val": 100.0, "okx_lot_sz": 1.0, "okx_min_sz": 1.0, "okx_last": 0.01963,
+                     "score_short": 61.5, "chg24": 1.0, "wpi5": -28.9, "rs_pct": -3.0, "vol_ratio": 5.1,
+                     "okx_funding_pct": 0.005, "okx_oi_usd": 1.1e6, "okx_spread_pct": 0.05}
+
+    def _row(self, **kw):
+        r = {"coin": "CHIP", "completed_days": 15, "val24_krw": 5.9e9, "chg24": -3.0, "chg3": -5.0,
+             "wpi5": -40.0, "vwpi5": -70.0, "rs_pct": -12.0, "vol_ratio": 4.0}
+        r.update(kw)
+        return r
+
+    def _okx(self):
+        swaps = {"CHIP": {"inst_id": "CHIP-USDT-SWAP", "ct_val": 100.0, "lot_sz": 1.0, "min_sz": 1.0}}
+        tickers = {"CHIP-USDT-SWAP": {"last": 0.01963, "ask": 0.01964, "bid": 0.01963, "vol_ccy24h": 3.9e8}}
+        oi = {"CHIP-USDT-SWAP": {"oi_usd": 1.16e6, "oi": 1.0}}
+        return swaps, tickers, oi
+
+    def test_short_score_bearish_beats_bullish(self):
+        bear = self._row()
+        bull = self._row(chg24=8.0, wpi5=40.0, vwpi5=20.0, rs_pct=15.0, vol_ratio=5.0)
+        s1, _ = engine.score_short_candidate(bear, self.cfg)
+        s2, _ = engine.score_short_candidate(bull, self.cfg)
+        self.assertGreater(s1, 60)
+        self.assertLess(s2, 35)
+        self.assertGreater(s1 - s2, 30)
+
+    def test_build_short_candidates_filters_and_ranking(self):
+        swaps, tickers, oi = self._okx()
+        rows = [
+            self._row(),                                                    # 통과
+            self._row(coin="NOPE", wpi5=5.0),                               # WPI5 필터
+            self._row(coin="CHIP", rs_pct=-1.0),                            # RS 필터
+            self._row(coin="CHIP", chg24=5.0),                              # 24h 상한
+            self._row(coin="CHIP", vol_ratio=1.1),                          # 거래대금배수
+        ]
+        # 같은 coin으로 여러 row가 들어가면 모두 CHIP으로 매핑되므로 첫 row만 남기게 별도 검증
+        out = engine.build_short_candidates(None, self.cfg, [rows[0]], swaps, tickers, oi)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["okx_inst"], "CHIP-USDT-SWAP")
+        self.assertGreaterEqual(out[0]["score_short"], self.cfg["perp"]["short"]["min_score"])
+        self.assertEqual(engine.build_short_candidates(None, self.cfg, [rows[1]], swaps, tickers, oi), [])
+        self.assertEqual(engine.build_short_candidates(None, self.cfg, [rows[2]], swaps, tickers, oi), [])
+        self.assertEqual(engine.build_short_candidates(None, self.cfg, [rows[3]], swaps, tickers, oi), [])
+        self.assertEqual(engine.build_short_candidates(None, self.cfg, [rows[4]], swaps, tickers, oi), [])
+        # OKX 스왑이 없는 종목은 제외
+        self.assertEqual(engine.build_short_candidates(None, self.cfg, [self._row(coin="NOSWAP")], swaps, tickers, oi), [])
+        # OI 기준 미달 제외
+        low_oi = {"CHIP-USDT-SWAP": {"oi_usd": 1000.0, "oi": 1.0}}
+        self.assertEqual(engine.build_short_candidates(None, self.cfg, [self._row()], swaps, tickers, low_oi), [])
+
+    def test_liquidation_price_okx_formula(self):
+        # 2배 숏: (M + F·n·P) / (F·n·(mmr+fee+1)) ; 2배 롱: (M − F·n·P) / (F·n·(mmr+fee−1))
+        liq_short = engine.perp_liquidation_price("short", 100.0, 10.0, 500.0, 0.0125, 0.0005)
+        self.assertAlmostEqual(liq_short, (500.0 + 1000.0) / (10.0 * 1.013), places=6)
+        self.assertGreater(liq_short, 100.0 * 1.4)
+        liq_long = engine.perp_liquidation_price("long", 100.0, 10.0, 500.0, 0.0125, 0.0005)
+        self.assertAlmostEqual(liq_long, (500.0 - 1000.0) / (10.0 * (0.0125 + 0.0005 - 1.0)), places=6)
+        self.assertLess(liq_long, 100.0 * 0.6)
+
+    def test_perp_open_close_accounting_identity(self):
+        trades = []
+        fx = 1350.0
+        rec = engine.perp_open(self.st, self.cand, 0.01963, fx, 700_000.0, self.now, self.cfg, trades, mmr=0.0125)
+        self.assertIsNotNone(rec)
+        pos = self.st["perp_positions"][0]
+        entry_eff = 0.01963 * (1 - 0.0005)
+        self.assertAlmostEqual(pos["entry_px_eff_usdt"], entry_eff, places=10)
+        margin_krw = pos["margin_usdt"] * fx
+        fee_krw = pos["open_fee_krw"]
+        self.assertAlmostEqual(self.st["cash_krw"], 5_000_000.0 - margin_krw - fee_krw, places=2)
+        self.assertAlmostEqual(pos["cost_krw"], margin_krw + fee_krw, places=1)
+        self.assertGreater(pos["liq_px_usdt"], entry_eff * 1.4)   # 2배 숏 → 청산가 +48% 근처
+        # 마크 -10% → 평가 항등식: 현금 + (증거금 + 미실현 + 펀딩)×fx
+        mark = 0.01963 * 0.90
+        mv = engine.mark_perp(self.st, {pos["inst_id"]: mark}, fx)
+        upnl = (entry_eff - mark) * pos["size_coin"]
+        self.assertAlmostEqual(mv["unrealized_usdt"], upnl, places=6)
+        self.assertAlmostEqual(mv["perp_equity_krw"], (pos["margin_usdt"] + upnl) * fx, places=2)
+        equity = self.st["cash_krw"] + mv["perp_equity_krw"]
+        expected = 5_000_000.0 - fee_krw + (entry_eff - mark) * pos["size_coin"] * fx
+        self.assertAlmostEqual(equity, expected, delta=1.5)
+        # 청산(TP1 50%) → 잔량·증거금·원가 비례 축소, 이후 전량 청산 → 포지션 0
+        rec2 = engine.perp_close(self.st, pos, mark, 0.5, fx, self.now + timedelta(hours=1), self.cfg, trades, "TAKE_PROFIT_1")
+        self.assertFalse(rec2["closed"])
+        self.assertAlmostEqual(pos["size_coin"], rec["qty"] * 0.5, places=6)
+        pos["tp1_done"] = True
+        rec3 = engine.perp_close(self.st, pos, mark, 1.0, fx, self.now + timedelta(hours=2), self.cfg, trades, "TIME_STOP")
+        self.assertTrue(rec3["closed"])
+        self.assertEqual(self.st["perp_positions"], [])
+        self.assertEqual(self.st["perp_stats"]["closed_trades"], 1)
+        self.assertGreater(self.st["perp_realized_pnl_krw"], 0.0)   # -10% 하락 숏 → 이익
+        # 전량 청산 후 항등식: 현금만 남고, 실현손익 = 현금 − 5,000,000
+        self.assertAlmostEqual(self.st["cash_krw"] - 5_000_000.0, self.st["perp_realized_pnl_krw"], places=2)
+
+    def test_perp_funding_settlement_sign(self):
+        short = {"side": "short", "size_coin": 1000.0, "entry_px_eff_usdt": 1.0,
+                 "funding_usdt": 0.0, "last_funding_ts_ms": 1000}
+        hist = [{"fundingTime": "2000", "realizedRate": "0.0005"}, {"fundingTime": "3000", "realizedRate": "-0.0002"}]
+        added = engine.settle_perp_funding(short, hist, 3000, lambda ft: 1.0)
+        self.assertAlmostEqual(added, 1000.0 * 0.0005 - 1000.0 * 0.0002, places=8)   # 양수 요율 → 숏 수취
+        self.assertEqual(short["last_funding_ts_ms"], 3000)
+        # 이미 정산한 시각은 다시 정산하지 않는다
+        self.assertAlmostEqual(engine.settle_perp_funding(short, hist, 3000, lambda ft: 1.0), 0.0, places=10)
+        long = {"side": "long", "size_coin": 1000.0, "entry_px_eff_usdt": 1.0,
+                "funding_usdt": 0.0, "last_funding_ts_ms": 1000}
+        added_long = engine.settle_perp_funding(long, hist, 3000, lambda ft: 1.0)
+        self.assertAlmostEqual(added_long, -(1000.0 * 0.0005 - 1000.0 * 0.0002), places=8)   # 롱은 지급
+
+    def _short_pos(self, **kw):
+        p = {"inst_id": "TEST-USDT-SWAP", "coin": "TEST", "side": "short", "size_coin": 1000.0,
+             "entry_px_usdt": 1.0, "entry_px_eff_usdt": 1.0, "mark_px_usdt": 1.0, "leverage": 2.0,
+             "margin_usdt": 500.0, "cost_krw": 675_000.0, "liq_px_usdt": 1.48, "stop_px_usdt": 1.04,
+             "extreme_px_usdt": 1.0, "funding_usdt": 0.0, "last_funding_ts_ms": 0,
+             "tp1_done": False, "opened_at_kst": engine.iso_kst(self.now)}
+        p.update(kw)
+        return p
+
+    @staticmethod
+    def _m(ts, o, h, l, c):
+        return {"ts": ts, "o": o, "h": h, "l": l, "c": c, "confirm": True}
+
+    def test_perp_intrabar_close_confirm_and_tp(self):
+        pos = self._short_pos()
+        # 윗꼬리 1.045로 손절선 1.04를 찍어도 종가 1.01이 아래면 털지 않는다
+        self.assertIsNone(engine.evaluate_perp_intrabar(pos, [self._m(1000, 1.0, 1.045, 0.995, 1.01)], 0, 10_000, self.cfg))
+        # 종가 1.041 ≥ 손절선 1.04 → 종가 체결
+        res = engine.evaluate_perp_intrabar(pos, [self._m(1000, 1.02, 1.045, 1.02, 1.041)], 0, 10_000, self.cfg)
+        self.assertEqual((res["reason"], res["price"], res["fill_basis"]), ("HARD_STOP", 1.041, "minute_close"))
+        # TP1: 저가 0.88(=진입 −12%) 터치 → 목표가 체결 50%
+        pos2 = self._short_pos()
+        res2 = engine.evaluate_perp_intrabar(pos2, [self._m(1000, 0.90, 0.91, 0.875, 0.88)], 0, 10_000, self.cfg)
+        self.assertEqual(res2["reason"], "TAKE_PROFIT_1")
+        self.assertAlmostEqual(res2["price"], 0.88, places=8)
+        self.assertAlmostEqual(res2["fraction"], 0.5)
+        # 유리한 쪽으로 갭 시가 → 시가 체결
+        res3 = engine.evaluate_perp_intrabar(self._short_pos(), [self._m(1000, 0.85, 0.86, 0.84, 0.85)], 0, 10_000, self.cfg)
+        self.assertEqual((res3["price"], res3["fill_basis"]), (0.85, "minute_open_gap"))
+        # 미확정 봉(confirm=False)은 무시
+        unconf = dict(self._m(1000, 1.0, 1.1, 1.0, 1.1), confirm=False)
+        self.assertIsNone(engine.evaluate_perp_intrabar(self._short_pos(), [unconf], 0, 10_000, self.cfg))
+
+    def test_perp_risk_levels_and_time_stop(self):
+        pos = self._short_pos()
+        engine.update_perp_risk(pos, 0.95, self.cfg)                     # +5% → 수익보호(진입 +0.5%)
+        self.assertAlmostEqual(pos["stop_px_usdt"], 0.995, places=8)
+        engine.update_perp_risk(pos, 0.919, self.cfg)                    # +8.1% → 트레일 3% (0.919×1.03)
+        self.assertAlmostEqual(pos["stop_px_usdt"], 0.919 * 1.03, places=8)
+        self.assertIsNone(engine.plan_perp_exit(pos, 0.94, self.now, self.cfg))   # 손절선 밑 → 홀딩
+        frac, reason = engine.plan_perp_exit(pos, 0.919 * 1.03, self.now, self.cfg)
+        self.assertEqual((frac, reason), (1.0, "TRAIL_STOP"))
+        # 시간손절: 24시간 경과 + 수익률 3% 미달 → TIME_STOP
+        old = self._short_pos(opened_at_kst=engine.iso_kst(self.now - timedelta(hours=25)))
+        frac2, reason2 = engine.plan_perp_exit(old, 0.99, self.now, self.cfg)
+        self.assertEqual((frac2, reason2), (1.0, "TIME_STOP"))
+
+    def test_briefing_shows_perp_section(self):
+        trades = []
+        engine.perp_open(self.st, self.cand, 0.01963, 1350.0, 700_000.0, self.now, self.cfg, trades, mmr=0.0125)
+        mv = engine.mark_perp(self.st, {}, 1350.0)
+        self.st["perp_equity_krw"] = mv["perp_equity_krw"]
+        self.st["perp_fx_krw"] = 1350.0
+        self.st["last_equity_krw"] = self.st["cash_krw"] + mv["perp_equity_krw"]
+        self.st["last_invested_krw"] = 0.0
+        regime = {"regime": "BULL", "btc_price_krw": 66_000_000.0, "chg24_pct": 0.1, "chg3_pct": 0.5,
+                  "chg7_pct": 5.0, "ma20_gap_pct": 4.0, "table": self.cfg["btc_regime"]["table"]["BULL"]}
+        md_txt = engine.build_briefing(self.st, self.now, self.cfg, regime, {}, [], [], trades, "테스트")
+        self.assertIn("## 1-1. OKX USDT 무기한선물 포지션", md_txt)
+        self.assertIn("선물 숏 진입", md_txt)
+        self.assertIn("OKX 무기한선물 1건", md_txt)
 
 
 if __name__ == "__main__":

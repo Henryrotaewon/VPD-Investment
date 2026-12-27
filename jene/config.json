@@ -1,6 +1,6 @@
 {
   "name": "Jene",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "mode": "PAPER_ONLY",
   "competition": {
     "title": "Jene 1주일 모의투자 대결 (5,000,000 KRW → 10,000,000 KRW)",
@@ -19,7 +19,8 @@
     "upbit_base_url": "https://api.upbit.com",
     "binance_data_base_url": "https://data-api.binance.vision",
     "bithumb_base_url": "https://api.bithumb.com",
-    "note": "공개 시세 API만 사용. 실주문·계좌·인증키 호출 없음. Bitget 제외."
+    "okx_base_url": "https://www.okx.com",
+    "note": "공개 시세 API만 사용. 실주문·계좌·인증키 호출 없음. Bitget 제외. v1.3.0: OKX 공개 API(USDT 무기한선물 시세·펀딩비·OI)와 Upbit/Bithumb USDT-KRW(환율)만 추가 사용."
   },
   "costs": {
     "upbit_fee_pct": 0.05,
@@ -65,7 +66,48 @@
     "max_chg24_pct": 35.0,
     "min_chg24_pct": -12.0,
     "max_chg3_pct": 80.0,
+    "max_pre5m_chg_pct": 4.0,
+    "pre5m_check_top_n": 10,
     "reentry_cooldown_hours": 12
+  },
+  "perp": {
+    "enabled": true,
+    "venue": "okx_usdt_swap",
+    "leverage": 2.0,
+    "margin_mode": "okx_isolated_formula",
+    "fee_pct": 0.05,
+    "slippage_pct": 0.05,
+    "margin_pct_per_slot": 15.0,
+    "max_positions": 2,
+    "max_total_margin_pct": 30.0,
+    "hard_stop_pct": 4.0,
+    "profit_lock_trigger_pct": 5.0,
+    "profit_lock_floor_pct": 0.5,
+    "trail_start_gain_pct": 8.0,
+    "trail_pct": 3.0,
+    "tp1_pct": 12.0,
+    "tp1_sell_fraction": 0.5,
+    "max_hold_hours": 24.0,
+    "time_stop_min_gain_pct": 3.0,
+    "min_oi_usd": 300000,
+    "min_swap_vol24_usd": 300000,
+    "max_spread_pct": 0.30,
+    "default_mmr": 0.0125,
+    "short": {
+      "enabled": true,
+      "min_score": 60.0,
+      "weights": {"wick": 0.30, "volume": 0.20, "momentum": 0.20, "liquidity": 0.10, "rs": 0.20},
+      "wick_full_at": 50.0,
+      "min_chg24_pct": -20.0,
+      "max_chg24_pct": 2.0,
+      "min_chg3_pct": -35.0,
+      "max_chg3_pct": 5.0,
+      "max_wpi5": -10.0,
+      "max_rs_pct": -2.0,
+      "min_vol_ratio": 1.5,
+      "min_funding_pct": -0.02,
+      "note": "v1.3.0 OKX USDT 무기한선물 숏 슬리브. 약세 미러 점수 + 하드 필터 + OKX 스왑 유동성(OI·24h 거래대금·스프레드)·펀딩비 필터(과도한 음수 펀딩=숏스퀴즈 위험 제외). 롱은 현물 슬롯이 담당하며 perp 롱 진입은 비활성(코드는 방향 공용)."
+    }
   },
   "btc_regime": {
     "ma_days": 20,
@@ -112,7 +154,8 @@
     "intrabar": {
       "enabled": true,
       "minute_count": 60,
-      "note": "v1.2.0 장중 1분봉 체결 정확도(전방 한정): 보유 종목만 직전 회차 이후~현재 1분봉을 시간순 순회. high로 peak·+8% 수익보호·트레일링 갱신, low≤손절선 첫 분에 손절(분 시가가 손절선 아래면 시가 체결), high≥TP1/TP2 목표가 첫 분에 익절(체결가 max(목표가, 분 시가)). 분봉 조회 실패 시 경고 로그 후 스냅샷 가격 폴백."
+      "stop_confirm": "minute_close",
+      "note": "v1.2.0 장중 1분봉 체결 정확도(전방 한정): 보유 종목만 직전 회차 이후~현재 1분봉을 시간순 순회. high로 peak·+8% 수익보호·트레일링 갱신, high≥TP1/TP2 목표가 첫 분에 익절(체결가 max(목표가, 분 시가)). v1.3.0: 손절은 1분봉 '종가 확인'(stop_confirm=minute_close) — low가 손절선을 찍어도 그 분 종가가 손절선 위로 돌아오면 털지 않고(윗/아래꼬리 손절 방지), 종가가 손절선 이하일 때 그 종가에 체결한다. stop_confirm 미설정 레거시는 이전 방식(low 터치 즉시, stop_price 체결)으로 폴백. 분봉 조회 실패 시 경고 로그 후 스냅샷 가격 폴백."
     }
   },
   "paths": {
