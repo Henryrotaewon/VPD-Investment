@@ -133,7 +133,7 @@ def audit(d, now, fetch=candles, ticker=get, previous=lambda name: None):
     runs = rows(d / "runs.jsonl")
     trades, issues = restate(rows(d / "trades.jsonl")); info = {}
     # 1) 지난 줄이 바뀌지 않았는지
-    for name in ("trades.jsonl", "equity.csv", "runs.jsonl", "corrections.jsonl"):
+    for name in ("trades.jsonl", "equity.csv", "runs.jsonl", "corrections.jsonl", "snapshot_20261228_0900.json"):
         old = previous(name)
         if old and not (d / name).read_bytes().startswith(old):
             issues.append(f"{name}의 지난 기록이 바뀜")

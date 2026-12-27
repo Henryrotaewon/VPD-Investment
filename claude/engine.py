@@ -449,6 +449,25 @@ def correct(a, now):
 
 
 # ---------------------------------------------------------------- 저장
+SNAPSHOT_MS = int(datetime(2026, 12, 28, 9, 0, tzinfo=KST).timestamp() * 1000)
+SNAPSHOT_FILE = "snapshot_20261228_0900.json"
+
+
+def snapshot(s, b, now):
+    """12월 28일 09:00 공통 규칙 전환 스냅샷: 평가금액과 거래소별 배분."""
+    p = s["position"]
+    by = {"binance": dict(wallet_krw=round(s["wallet_krw"]), equity_krw=b["equity_krw"],
+                          futures_position=b["positions"][0] if b["positions"] else None,
+                          note="USDT 무기한 선물 교차 증거금 지갑. 코인 현물 재고 없음"),
+          "upbit": dict(equity_krw=0, note="원화 환산 시세만 읽음, 잔고 없음"),
+          "bithumb": dict(equity_krw=0, note="원화 환산 시세만 읽음, 잔고 없음")}
+    return dict(rule="투자 아레나 차익거래 공통 규칙, 2026-12-28 09:00 KST 전환", switch_kst="2026-12-28T09:00:00+09:00",
+                recorded_kst=iso(now), prices_as_of=b["prices_as_of"], equity_krw=b["equity_krw"],
+                cumulative_return_pct=b["cumulative_return_pct"], usdtkrw=b["usdtkrw"], by_exchange=by,
+                in_transit=[], trades_before_switch=s["trades"],
+                note="전환 시각 뒤 첫 실행에서 기록. 이전 성적과 장부는 그대로 두고, 거래소 사이 이동이 생기면 시각·수량·비용을 trades.jsonl에 남김")
+
+
 def put(path, obj):
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -535,6 +554,9 @@ def main(out, mk=None, now=None):
         p = b["positions"][0] if b["positions"] else None
         w.writerow([b["updated_at"], b["equity_krw"], b["cumulative_return_pct"], f"{p['name']} {p['side']}" if p else "", b["status"]])
     put(out / "briefing.json", b); put(f, s)
+    snap = out / SNAPSHOT_FILE
+    if now() >= SNAPSHOT_MS and not snap.exists():     # 공통 규칙 전환 시점 스냅샷. 한 번만 쓰고 고치지 않는다
+        put(snap, snapshot(s, b, now()))
     print(json.dumps(b, ensure_ascii=False, indent=1)); return 0
 
 

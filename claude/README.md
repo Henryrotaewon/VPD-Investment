@@ -81,6 +81,7 @@
 - 실행 간격이 약 10분이라 새 진입은 그만큼 늦음. 작업이 끊기면 더 늦을 수 있음
 
 ## 파일
+- `snapshot_20261228_0900.json` 공통 규칙(12월 28일 09:00 KST) 전환 스냅샷: 평가금액과 거래소별 배분. 전환 뒤 첫 실행이 한 번만 쓰고, 검산이 바뀌지 않았는지 확인
 - `CHANGES.md` 전략 변경 기록
 - `engine.py` 엔진, `tests/` 시험, `.github/workflows/claude-arena.yml` `run_loop.sh` 10분 간격 실행. 깃허브 예약이 몇 시간씩 늦어서 한 작업이 5시간 넘게 돌고 다음 작업을 직접 부름. 예약은 끊겼을 때의 예비이고, 대결이 끝나면 다음 작업을 부르지 않음
 - 장부는 `claude-arena` 브랜치의 `claude/`에 저장: `briefing.json`(현황), `state.json`(계좌), `trades.jsonl`(전체 거래), `equity.csv`(평가금액 기록), `runs.jsonl`(실행별 원자료), `fills_check.jsonl`(체결가 대조), `corrections.jsonl`(정정). main의 아침 스캔과 겹치지 않게 하려는 것

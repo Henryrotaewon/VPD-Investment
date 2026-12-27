@@ -249,6 +249,18 @@ class T(unittest.TestCase):
         self.assertEqual(b.new_trades[-1]["reason"], "목표 1,000만원 도달 (지금 호가)"); self.assertEqual(b.s["status"], "target_reached")
         self.assertGreaterEqual(b.s["wallet_krw"], 1e7)
 
+    def test_switch_snapshot_is_written_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d); clock = [T0]; mk = Fake(trend(.12), clock)
+            old, E.SNAPSHOT_MS = E.SNAPSHOT_MS, T0 + 15 * M
+            try:
+                E.main(d, mk, lambda: clock[0]); self.assertFalse((d / E.SNAPSHOT_FILE).exists())
+                clock[0] += 20 * M; E.main(d, mk, lambda: clock[0]); first = (d / E.SNAPSHOT_FILE).read_bytes()
+                x = json.loads(first); b = json.loads((d / "briefing.json").read_text())
+                self.assertEqual(x["equity_krw"], b["equity_krw"]); self.assertEqual(x["by_exchange"]["binance"]["futures_position"]["name"], "BTC")
+                clock[0] += 60 * M; E.main(d, mk, lambda: clock[0]); self.assertEqual(first, (d / E.SNAPSHOT_FILE).read_bytes())
+            finally: E.SNAPSHOT_MS = old
+
     def test_data_gap_keeps_ledger_and_no_start_without_prices(self):
         with tempfile.TemporaryDirectory() as d:
             clock = [T0]; mk = Fake(trend(.12), clock, down=True); d = Path(d)
