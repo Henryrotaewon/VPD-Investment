@@ -6,8 +6,8 @@
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-27T08:51:37+09:00",
-    "runs": 53,
+    "last_run_kst": "2026-12-27T09:51:31+09:00",
+    "runs": 54,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -40,7 +40,7 @@
       "rs_pct": 10.48,
       "rs_score": 0.719,
       "regime_at_entry": "BULL",
-      "last_price": 138.0
+      "last_price": 136.0
     },
     {
       "market": "KRW-AUCTION",
@@ -64,7 +64,7 @@
       "rs_pct": 1.24,
       "rs_score": 0.35,
       "regime_at_entry": "BULL",
-      "last_price": 2793.0
+      "last_price": 2721.0
     },
     {
       "market": "KRW-VANA",
@@ -74,7 +74,7 @@
       "entry_price_eff": 859.287,
       "cost_krw": 1065405.4,
       "opened_at_kst": "2026-12-26T21:51:24+09:00",
-      "peak_price": 872.0,
+      "peak_price": 902.0,
       "stop_price": 806.52,
       "tp1_done": false,
       "tp2_done": false,
@@ -88,7 +88,7 @@
       "rs_pct": 2.76,
       "rs_score": 0.41,
       "regime_at_entry": "BULL",
-      "last_price": 851.0
+      "last_price": 850.0
     },
     {
       "market": "KRW-COW",
@@ -112,14 +112,14 @@
       "rs_pct": 2.83,
       "rs_score": 0.413,
       "regime_at_entry": "BULL",
-      "last_price": 152.0
+      "last_price": 148.0
     }
   ],
   "realized_pnl_krw": -209269.76502469863,
   "fees_paid_krw": 12321.574885502907,
   "slippage_paid_krw": 24643.149771005814,
   "peak_equity_krw": 5020215.406312822,
-  "mdd_pct": -5.65,
+  "mdd_pct": -6.72,
   "stats": {
     "closed_trades": 9,
     "wins": 3,
@@ -130,15 +130,13 @@
     "profit_factor": 0.22
   },
   "cooldowns": {
-    "KRW-2Z": "2026-12-27T09:51:24+09:00",
-    "KRW-ID": "2026-12-27T09:51:24+09:00",
     "KRW-CELO": "2026-12-27T11:51:28+09:00",
     "KRW-PRL": "2026-12-27T12:51:31+09:00"
   },
   "last_briefing": {
-    "ts_kst": "2026-12-27T08:51:37+09:00",
-    "equity_krw": 4758252.9,
-    "cum_return_pct": -4.83,
+    "ts_kst": "2026-12-27T09:51:31+09:00",
+    "equity_krw": 4682861.8,
+    "cum_return_pct": -6.34,
     "cash_krw": 320892.9,
     "positions": [
       {
@@ -147,15 +145,15 @@
       },
       {
         "coin": "AUCTION",
-        "weight_pct": 24.5
+        "weight_pct": 24.2
       },
       {
         "coin": "VANA",
-        "weight_pct": 22.2
+        "weight_pct": 22.5
       },
       {
         "coin": "COW",
-        "weight_pct": 21.3
+        "weight_pct": 21.1
       }
     ],
     "btc_regime": "BULL",
@@ -163,7 +161,7 @@
     "decision": "국면 BULL → 최대 4슬롯 / 슬롯 27.0% / 최대노출 96.0% (보유 4) / 슬롯 가득 참 — 신규 진입 없음",
     "weight_profile": "fresh",
     "vpd_stale": false,
-    "vpd_age_hours": 1.48,
+    "vpd_age_hours": 2.48,
     "applied_weights": {
       "vpd": 0.0,
       "wick": 0.293,
@@ -172,15 +170,15 @@
       "liquidity": 0.133,
       "rs": 0.2
     },
-    "btc_trend_aligned": true
+    "btc_trend_aligned": false
   },
-  "last_equity_krw": 4758252.9,
-  "last_invested_krw": 4437360.0,
+  "last_equity_krw": 4682861.8,
+  "last_invested_krw": 4361968.9,
   "signal_state": {
-    "ts_kst": "2026-12-27T08:51:37+09:00",
+    "ts_kst": "2026-12-27T09:51:31+09:00",
     "engine_version": "1.2.0",
     "vpd_asof_kst": "2026-12-27 07:22:42 KST",
-    "vpd_age_hours": 1.48,
+    "vpd_age_hours": 2.48,
     "vpd_stale": false,
     "vpd_max_age_hours": 18.0,
     "weight_profile": "fresh",
@@ -209,10 +207,10 @@
       "rs": 0.2
     },
     "btc_chg24_by_venue": {
-      "upbit": -1.0,
-      "binance": -1.3,
-      "bithumb": -1.2
+      "upbit": 0.1,
+      "binance": -1.34,
+      "bithumb": -1.3
     },
-    "btc_trend_aligned": true
+    "btc_trend_aligned": false
   }
 }
