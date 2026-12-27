@@ -13,7 +13,7 @@ CFG = dict(
     fee=0.0010,              # 한쪽 수수료
     slip=0.0005,             # 호가를 훑은 체결가에 더하는 불리한 미끄러짐, 한쪽
     interest_per_min=0.0003 / 480,  # 8시간 0.03% 가정, 포지션 전체 금액에 부과
-    strategy="v5",           # 바뀐 시각과 이유는 CHANGES.md. 이미 열린 포지션에는 적용하지 않는다
+    strategy="v6",           # 바뀐 시각과 이유는 CHANGES.md. 이미 열린 포지션에는 적용하지 않는다
     stop_days=1.5,           # 추적 손절 폭 = 하루치 변동성 x 1.5
     min_stop=0.02, max_stop=0.18,
     add_below=0.75,          # 포지션이 목표의 75% 아래로 줄면 채움 (이익 재투자). 이익을 일부 확정한 포지션은 채우지 않는다
@@ -21,12 +21,15 @@ CFG = dict(
     take_frac=0.5,           # 그 가격에 미리 걸어 둔 주문으로 절반을 확정하고
     trail_after=0.5,         # 나머지는 추적 손절 폭을 절반으로 좁히고
     breakeven=0.003,         # 손절선이 진입가 + 0.3%(나갈 때 수수료와 미끄러짐)보다 불리해지지 않게 한다
+    lock_hours=24,           # 대회 끝 24시간 전부터 (v6)
+    lock_mult=1.5,           # 평가금액이 시작 자본의 1.5배(750만원) 이상이면 지금 호가로 정리하고 새로 열지 않는다
     min_score=2.0, universe=20, min_quote_volume=20_000_000, min_order_usdt=10,
 )
 STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 PYUSD RLUSD USDS USDG XUSD BFUSD USDD GUSD LUSD FRAX EUR EURI AEUR GBP TRY BRL JPY AUD "
              "PAXG XAUT WBTC WBETH BNSOL WETH STETH".split())
 STRATEGY = ("1일과 3일 추세가 뚜렷하고 비트코인 방향과 함께 가는 거래대금 상위 코인 하나를 롱 또는 숏으로 잡아요. 선물 교차 증거금으로 계산하고, 배율은 7배까지예요(12월 27일 v5부터, 그 전엔 5배. 한도는 11월 30일 자 공개 구간표가 근거). "
-            "하루 변동폭의 1.5배만큼 되밀리면 팔아요. 12월 27일 v4부터는 손절 폭만큼 이익이 나면 절반을 확정하고, 나머지는 손절 폭을 절반으로 좁히고 진입가 아래로는 내려가지 않게 지켜요.")
+            "하루 변동폭의 1.5배만큼 되밀리면 팔아요. 12월 27일 v4부터는 손절 폭만큼 이익이 나면 절반을 확정하고, 나머지는 손절 폭을 절반으로 좁히고 진입가 아래로는 내려가지 않게 지켜요. "
+            "v6부터는 대회 끝 24시간 전부터 평가금액이 750만원(1.5배) 이상이면 정리하고 쉬어 선두를 지켜요.")
 
 
 LIMITS = Path(__file__).with_name("limits.json")
@@ -350,6 +353,19 @@ def step(state, mk, now, cfg=CFG):
     done = finish(a, now())
     if done:
         s["last_ok_ms"] = now(); return a, notes
+
+    # 1-1) 막판 선두 지키기 (v6): 끝 lock_hours 전부터 평가금액이 lock_mult 배 이상이면 지금 호가로 정리하고 새로 열지 않는다
+    if cfg.get("lock_mult") and s["end_ms"] - now() <= cfg["lock_hours"] * 3_600_000:
+        bar = cfg["start_krw"] * cfg["lock_mult"]
+        p = s["position"]
+        if p:
+            book = mk.book(p["symbol"]); side = book["bids" if p["qty"] > 0 else "asks"]
+            raw = walk(side, abs(p["qty"]))
+            if a.net(raw) >= bar:
+                a.close(now(), raw, f"선두 지키기 (끝 {cfg['lock_hours']}시간 전, 평가금액 {cfg['lock_mult']:g}배 이상)")
+        if not s["position"] and s["wallet_krw"] >= bar:
+            s["locked"] = True; s["last_signal_hour"] = now() // 3_600_000
+            finish(a, now()); s["last_ok_ms"] = now(); return a, notes
 
     # 2) 새 1시간봉이 닫힌 뒤 첫 실행에서만 신호를 계산
     hour = now() // 3_600_000

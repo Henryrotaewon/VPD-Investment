@@ -226,6 +226,24 @@ class T(unittest.TestCase):
         a.replay([self.bar(0, 100, 106, 100, 105.9)]); self.assertEqual([t["action"] for t in a.new_trades], ["open"])
         self.assertAlmostEqual(E.Account.line(a.s["position"]), 106 * .95)
 
+    def lock_case(self, price, left_h):
+        a = self.acct(); a.s["position"]["checked_ms"] = T0 + 60 * M
+        a.s["end_ms"] = T0 + 60 * M + int(left_h * 3.6e6); a.s["last_signal_hour"] = None
+        clock = [T0 + 60 * M]; mk = Fake(lambda t: price, clock)
+        return E.step(a.s, mk, lambda: clock[0])[0], mk, clock
+
+    def test_lead_is_locked_in_the_last_day(self):
+        b, mk, clock = self.lock_case(112.0, 20)          # 5배 롱이 +12% -> 평가금액 약 800만원, 1.5배 넘음
+        t = b.new_trades[-1]; self.assertEqual((t["action"], t["reason"][:6]), ("close", "선두 지키기"))
+        self.assertAlmostEqual(t["price_usdt"], 112 * .9999 * .9995); self.assertTrue(b.s["locked"]); self.assertIsNone(b.s["position"])
+        self.assertNotIn("book", mk.calls[mk.calls.index("book") + 1:])          # 정리한 뒤 새로 열지 않음
+        clock[0] += 70 * M; c = E.step(b.s, mk, lambda: clock[0])[0]; self.assertEqual(c.new_trades, []); self.assertIsNone(c.s["position"])
+
+    def test_no_lock_before_the_last_day_or_below_the_bar(self):
+        for price, left in ((112.0, 30), (104.0, 20)):
+            b, _, _ = self.lock_case(price, left)
+            self.assertNotIn("선두 지키기", " ".join(t["reason"] for t in b.new_trades)); self.assertIsNotNone(b.s["position"])
+
     def test_data_gap_keeps_ledger_and_no_start_without_prices(self):
         with tempfile.TemporaryDirectory() as d:
             clock = [T0]; mk = Fake(trend(.12), clock, down=True); d = Path(d)
