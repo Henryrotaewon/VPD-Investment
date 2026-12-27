@@ -64,7 +64,7 @@ def contest(A, P, h0, lev=5, k=1.5, pyr=.75, lo=.02, hi=.18, take=None, frac=.5,
 cand, A, uni = B.load(); F = B.features(A, uni); btc = cand.index("BTCUSDT"); H = B.N // 12; sp = (B.day(B.SPLIT) - B.day(B.D0)).days * 24
 PS = {}
 for kind in ("trend", "trend_nobtc"):
-    for z in (2.0, 1.5, 1.0, 0.5):
+    for z in ((2.0, 1.5, 1.0, 0.5) if __name__ == "__main__" else (2.0,)):
         PS[kind, z] = B.picks(F, btc, kind, z)
 TAKES = {"v4": dict(take=1.0, trail=.5), "확정없음": {}, "v4+재투자": dict(take=1.0, trail=.5, refill_after_take=True)}
 starts = [list(range(96, sp - HOURS, 6)), list(range(sp, H - HOURS, 6))]
@@ -81,7 +81,7 @@ def row(name, P, **kw):
 
 
 print("시작 수", [len(c) for c in starts], "(6시간 간격, 106시간 구간)", flush=True)
-for k in (1.5, 1.0):
+for k in ((1.5, 1.0) if __name__ == "__main__" else ()):
     for (kind, z), P in PS.items():
         for tn, kw in TAKES.items():
             row(f"{'BTC같은방향' if kind == 'trend' else 'BTC조건없음'} 문턱{z} 손절{k} {tn}", P, k=k, **kw)

@@ -10,4 +10,4 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m pip install -q numpy && python3 claude/research/arena_active.py
+      - run: python3 -m pip install -q numpy && python3 claude/research/venues.py && python3 claude/research/arena_leverage.py
