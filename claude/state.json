@@ -3,18 +3,18 @@
  "started_ms": 1798129573882,
  "end_ms": 1798734373882,
  "status": "running",
- "wallet_krw": 4795434.625307286,
+ "wallet_krw": 4795227.068245287,
  "position": {
   "symbol": "XRPUSDT",
   "qty": -32533.74498979766,
   "entry": 0.7672971209948264,
-  "mark": 0.756,
-  "best": 0.756,
+  "mark": 0.7584,
+  "best": 0.7556,
   "stop": 0.0313778681687671,
   "opened_ms": 1798444815598,
-  "checked_ms": 1798475400000,
-  "mark_ms": 1798475400000,
-  "interest_krw": 10709.054414682718,
+  "checked_ms": 1798476000000,
+  "mark_ms": 1798476000000,
+  "interest_krw": 10916.611476680144,
   "lev": 7.0,
   "take_at": 1.0,
   "took": false,
@@ -22,11 +22,11 @@
  },
  "last_signal_hour": 499576,
  "trades": 6,
- "usdtkrw": 1348.5,
- "last_ok_ms": 1798475403935,
+ "usdtkrw": 1348.0,
+ "last_ok_ms": 1798476003269,
  "fx_sources": {
   "upbit": 1348.0,
-  "bithumb": 1349.0
+  "bithumb": 1348.0
  },
  "last_scan": {
   "time_kst": "2026-12-28T17:00:14+09:00",
@@ -34,7 +34,7 @@
   "pick": "XRPUSDT",
   "score": -2.07
  },
- "interest_total_krw": 56527.81736065055,
+ "interest_total_krw": 56735.37442264798,
  "start_wallet_krw": 5000000.0,
  "corrections_applied": [
   "2026-12-25-pump-3x",
