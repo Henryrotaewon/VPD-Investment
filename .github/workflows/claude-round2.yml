@@ -1,10 +1,10 @@
-name: Claude Round 2
-# 2라운드 대회 작업. main에 있을 때만 돌고, settings.json의 confirmed가 true이고 시작 시각이 된 뒤에만 장부를 시작한다.
+name: Claude Finals
+# 본선 1·2·3라운드 작업. main에 있을 때만 돌고, settings.json의 confirmed가 true이고 그 라운드의 시작 시각이 된 뒤에만 새 원장을 시작한다.
 on:
   workflow_dispatch:
   schedule:
-    - cron: '7,37 18-23 3 1 *'    # 1월 4일 03:07~08:37 KST. 깃허브 예약은 몇 시간 늦을 수 있어 일찍부터 여러 번 부른다. 먼저 켜진 작업이 09:00까지 기다린다
-    - cron: '17 * 4-11 1 *'       # 대회 중 이어 주기가 끊겼을 때의 예비
+    - cron: '7,37 18-23 3,11,19 1 *'    # 1월 4일, 12일, 20일 03:07~08:37 KST. 깃허브 예약은 몇 시간 늦을 수 있어 일찍부터 여러 번 부른다
+    - cron: '17 * 3-27 1 *'             # 이어 주기가 끊겼을 때의 예비. 시작 26시간 전부터는 켜진 작업이 09:00까지 이어 가며 기다린다
 permissions:
   contents: write
   actions: write     # 다음 작업을 부르는 데만 씀
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s claude_round2/tests
-      - run: claude_round2/open_ledger.sh claude-round2-arena
+      - run: claude_round2/open_ledger.sh claude-finals-arena
       - id: loop
         run: claude_round2/run_contest.sh
       - name: Hand over

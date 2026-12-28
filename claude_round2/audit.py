@@ -10,7 +10,8 @@ ms = lambda x: int(datetime.fromisoformat(x).timestamp() * 1000)
 near = lambda a, b, t=1e-6: abs(a - b) <= t * max(1.0, abs(a), abs(b))
 
 
-def audit(rows, cfg):
+def audit(rows, cfg, window=None):
+    """window: 본선 라운드의 (시작, 종료) ms. 있으면 원장이 그 라운드 안에서 새로 시작했는지도 본다."""
     bad, bal, pos, transit, prev, last_t, used = [], {}, {}, [], "0" * 64, 0, {}
     add = lambda v, a, x: bal.setdefault(v, {}).__setitem__(a, bal.get(v, {}).get(a, 0.0) + x)
     for i, r in enumerate(rows, 1):
@@ -20,6 +21,9 @@ def audit(rows, cfg):
         if r["prev"] != prev or hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest() != r["hash"]: no("해시가 맞지 않음 (고쳐진 줄)")
         prev = r["hash"]; k = r["kind"]; v = r.get("venue")
         if r["ms"] < last_t - 5000: no("시각이 거꾸로 감")
+        if i == 1 and k != "deposit": no("시작 자금 줄로 시작하지 않음")
+        if window and r["ms"] < window[0]: no("라운드 시작 전의 줄")
+        if window and r["ms"] >= window[1] and k in ("spot", "swap", "transfer_out") and not r.get("reduce_only"): no("라운드 종료 뒤의 새 거래")
         last_t = max(last_t, r["ms"])
         if k in ("spot", "swap"):
             got = sum(x[2] for x in r["levels"]); cash = sum(x[0] * x[2] for x in r["levels"]); up = r["side"] == "buy"; q = r["quote"]
@@ -76,6 +80,9 @@ def audit(rows, cfg):
             for a, x in b.items():
                 if x < -1e-6: no(f"{w} {a} 잔고가 음수")
                 if not near(x, r["balances"].get(w, {}).get(a, 0.0), 1e-7): no(f"{w} {a} 잔고가 다름: 장부 {r['balances'].get(w, {}).get(a, 0.0)}, 다시 계산 {x}")
+        for w, b in r["balances"].items():
+            for a, x in b.items():
+                if x > 1e-6 and a not in bal.get(w, {}): no(f"{w} {a} 잔고 {x}의 출처가 없음")
         if set(pos) != set(r["positions"]) or any(not near(pos[x][0], r["positions"][x]["qty"]) or not near(pos[x][1], r["positions"][x]["entry"]) for x in pos if x in r["positions"]): no("포지션이 다름")
         if len(transit) != len(r["in_transit"]): no("이동 중인 돈이 다름")
     return bad, dict(balances=bal, positions={k: v[0] for k, v in pos.items()}, last_hash=prev)
@@ -102,9 +109,10 @@ def online(rows):
 
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(); a.add_argument("--out", required=True); a.add_argument("--online", action="store_true"); a = a.parse_args(); d = Path(a.out)
+    a = argparse.ArgumentParser(); a.add_argument("--out", required=True); a.add_argument("--online", action="store_true"); a.add_argument("--settings", default=str(Path(__file__).parent / "settings.json")); a = a.parse_args(); d = Path(a.out)
     if not (d / "ledger.jsonl").exists(): print("장부 없음"); sys.exit(0)
-    cfg = json.loads((Path(__file__).parent / "settings.json").read_text(encoding="utf-8")); rows = [json.loads(x) for x in (d / "ledger.jsonl").read_text(encoding="utf-8").rpartition("\n")[0].splitlines()]      # 쓰는 중인 마지막 줄은 뺀다
-    bad, end = audit(rows, cfg); res = dict(lines=len(rows), ok=not bad, issues=bad[:20], **end)
+    cfg = json.loads(Path(a.settings).read_text(encoding="utf-8")); rows = [json.loads(x) for x in (d / "ledger.jsonl").read_text(encoding="utf-8").rpartition("\n")[0].splitlines()]      # 쓰는 중인 마지막 줄은 뺀다
+    rd = next((r for r in cfg["rounds"] if r["ledger"] == d.resolve().name), None)
+    bad, end = audit(rows, cfg, rd and (ms(rd["start_kst"]), ms(rd["end_kst"]))); res = dict(lines=len(rows), ok=not bad, issues=bad[:20], **end)
     if a.online: res["candle_checked"], more = online(rows); bad += more; res["ok"], res["issues"] = not bad, bad[:20]
     t = d / "audit.json.tmp"; t.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"); t.replace(d / "audit.json"); print(json.dumps(res, ensure_ascii=False)); sys.exit(2 if bad else 0)
