@@ -1,0 +1,1 @@
+{"time_kst": "2026-12-28T11:47:10.901+09:00", "symbol": "BTC-USDT-SWAP", "side": "buy", "reduce_only": false, "asked": 0.7680714279115802, "filled": 0.7604000000000001, "average": 48496.02559573907, "first_best": 48496.0, "impact_bp": 0.01, "seconds": 2.5, "notional_usdt": 36876, "reason": "예행 시험 진입", "dry_run": true}
