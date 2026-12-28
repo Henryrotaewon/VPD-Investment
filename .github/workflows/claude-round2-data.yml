@@ -1,0 +1,19 @@
+name: Claude Round 2 Data
+# OKX 과거 봉 수집 (claude-round2 브랜치에서 수집 코드가 바뀔 때만)
+on:
+  push:
+    branches: [claude-round2]
+    paths: ['claude_round2/research/fetch_history.py', '.github/workflows/claude-round2-data.yml']
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      matrix: {s: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q numpy && python3 claude_round2/research/fetch_history.py ${{ matrix.s }} 10 okx_${{ matrix.s }}.npz
+      - uses: actions/upload-artifact@v4
+        with: {name: 'okx_${{ matrix.s }}', path: 'okx_${{ matrix.s }}.npz', retention-days: 30}
