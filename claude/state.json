@@ -22,11 +22,11 @@
  },
  "last_signal_hour": 499576,
  "trades": 6,
- "usdtkrw": 1347.5,
- "last_ok_ms": 1798473603778,
+ "usdtkrw": 1348.0,
+ "last_ok_ms": 1798473642929,
  "fx_sources": {
   "upbit": 1348.0,
-  "bithumb": 1347.0
+  "bithumb": 1348.0
  },
  "last_scan": {
   "time_kst": "2026-12-28T17:00:14+09:00",
