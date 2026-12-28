@@ -1,0 +1,28 @@
+{
+ "rule": "투자 아레나 차익거래 공통 규칙, 2026-12-28 09:00 KST 전환",
+ "switch_kst": "2026-12-28T09:00:00+09:00",
+ "recorded_kst": "2026-12-28T09:00:13+09:00",
+ "prices_as_of": "2026-12-28T09:00:13+09:00",
+ "equity_krw": 4839769,
+ "cumulative_return_pct": -3.2,
+ "usdtkrw": 1347.0,
+ "by_exchange": {
+  "binance": {
+   "wallet_krw": 4839769,
+   "equity_krw": 4839769,
+   "futures_position": null,
+   "note": "USDT 무기한 선물 교차 증거금 지갑. 코인 현물 재고 없음"
+  },
+  "upbit": {
+   "equity_krw": 0,
+   "note": "원화 환산 시세만 읽음, 잔고 없음"
+  },
+  "bithumb": {
+   "equity_krw": 0,
+   "note": "원화 환산 시세만 읽음, 잔고 없음"
+  }
+ },
+ "in_transit": [],
+ "trades_before_switch": 5,
+ "note": "전환 시각 뒤 첫 실행에서 기록. 이전 성적과 장부는 그대로 두고, 거래소 사이 이동이 생기면 시각·수량·비용을 trades.jsonl에 남김"
+}
