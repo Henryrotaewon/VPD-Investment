@@ -6,14 +6,16 @@
  "start_krw": 5000000,
  "goal_krw": 10000000,
  "common_leverage_cap": null,
+ "record_venue": "binance",
+ "quote_source": "okx",
  "book_share": 0.1,
  "max_quote_age_ms": 5000,
  "pair_gap_ms": 2000,
  "extra_cost": 0.0005,
  "fees": {
-  "okx": {
+  "binance": {
    "swap": 0.0005,
-   "source": "OKX 도움말 'Consolidation of Token Pair Fee Groups' 일반 등급 선물 시장가 0.0500% (2026-08-14 적용)"
+   "source": "바이낸스 USDT 선물 일반 등급 시장가 0.0500%. 바이낸스 사이트를 열 수 없어 2차 자료로 확인"
   },
   "upbit": {
    "spot": 0.0005,
@@ -26,7 +28,7 @@
  "funding_in": {
   "minutes": 30,
   "fee_usdt": 1.0,
-  "note": "업비트에서 산 USDT를 OKX로 옮기는 시간과 출금 수수료. 가정값이며 공통 값이 정해지면 바꾼다"
+  "note": "업비트에서 산 USDT를 바이낸스로 옮기는 시간과 출금 수수료. 가정값이며 공통 값이 정해지면 바꾼다"
  },
  "strategy": {
   "name": "r2-v1",

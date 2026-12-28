@@ -26,6 +26,7 @@ def audit(rows, cfg):
             if not near(got, r["qty"]) or not near(cash / got, r["price"]): no("수량이나 평균가가 호가와 다름")
             px = [x[0] for x in r["levels"]]
             if px != sorted(px, reverse=not up) or (px[0] < q["best_ask"] * (1 - 1e-12) if up else px[0] > q["best_bid"] * (1 + 1e-12)): no("반대편 호가를 쓰지 않음")
+            if k == "swap" and (v != cfg["record_venue"] or q["source"] != cfg["quote_source"]): no("정한 거래소나 시세 출처가 아님")
             key = (v, r["symbol"], r["side"], q["seq"], q["exchange_time_kst"]); u = used.setdefault(key, {})
             for p, z, x in r["levels"]:
                 u[p] = u.get(p, 0.0) + x
@@ -49,7 +50,8 @@ def audit(rows, cfg):
                 else:
                     add(v, "USDT", -fee - ex); n = have + s * got; entry = (entry * have + cash * s) / n; pos[key] = (n, entry); out = q["best_bid"] if n > 0 else q["best_ask"]
                     if r["leverage"] > r["exchange_max_leverage"] + 1e-9 or not r.get("limit_checked_kst"): no("배율이 거래소 한도를 넘거나 한도 확인이 없음")
-                    if r["ms"] - ms(r["limit_checked_kst"]) > 10 * 60_000: no("배율 한도를 확인한 지 10분이 넘음")
+                    if r["ms"] - ms(r["limit_checked_kst"]) > 5 * 60_000: no("배율 한도를 확인한 지 5분이 넘음")
+                    if r["leverage"] > min(x for y, x in r["limit_sources"].items() if y != "binance_table_date") + 1e-9: no("배율이 두 구간표 가운데 낮은 쪽을 넘음")
                     if abs(n) * out / r["leverage"] > (bal[v]["USDT"] + n * (out - entry)) * (1 + 1e-6): no("개시증거금 부족")
         elif k == "deposit":
             add(v, r["asset"], r["amount"])
@@ -65,6 +67,7 @@ def audit(rows, cfg):
                 transit.remove(t); add(v, r["asset"], r["amount"])
         elif k == "funding":
             if not near(r["paid_usdt"], r["qty"] * r["mark"] * r["rate"]): no("펀딩비 계산이 다름")
+            if r["source"] != cfg["quote_source"]: no("펀딩비 출처가 시세 출처와 다름")
             bal[v]["USDT"] = max(0.0, bal[v]["USDT"] - r["paid_usdt"])
         elif k == "liquidation":
             for x in [x for x in pos if x.startswith(v + "|")]: del pos[x]
@@ -83,10 +86,10 @@ def online(rows):
     bars, bad, n = {}, [], 0
     for r in rows:
         if r["kind"] != "swap": continue
-        m = ms(r["quote"]["exchange_time_kst"]) // 60_000 * 60_000; key = (r["symbol"], m)
+        m = ms(r["quote"]["exchange_time_kst"]) // 60_000 * 60_000; key = (r["quote"]["symbol"], m)
         if key not in bars:
             try:
-                u = f"https://www.okx.com/api/v5/market/candles?instId={r['symbol']}&bar=1m&limit=1&after={m + 60_000}"
+                u = f"https://www.okx.com/api/v5/market/candles?instId={r['quote']['symbol']}&bar=1m&limit=1&after={m + 60_000}"
                 d = json.load(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "paper-arena-audit/2.0"}), timeout=10))["data"]
                 bars[key] = tuple(float(x) for x in d[0][1:5]) if d and int(d[0][0]) == m else None
             except Exception: bars[key] = None
