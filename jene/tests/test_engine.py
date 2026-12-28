@@ -442,7 +442,7 @@ class LedgerPreservationTest(unittest.TestCase):
     def test_existing_risk_and_filter_rules_unchanged(self):
         cfg = engine.load_config()
         rk, uni, sig = cfg["risk"], cfg["universe"], cfg["signal"]
-        self.assertEqual(cfg["version"], "1.3.0")
+        self.assertEqual(cfg["version"], "1.3.1")
         self.assertEqual(rk["hard_stop_pct"], 6.0)
         self.assertEqual(rk["profit_lock_trigger_pct"], 8.0)
         self.assertEqual(rk["profit_lock_floor_pct"], 2.0)
@@ -606,6 +606,40 @@ class RotationV120Test(unittest.TestCase):
         px = {"KRW-OLD1": {"trade_price": 101.0}, "KRW-OLD2": {"trade_price": 101.0}}
         self.assertEqual(len(engine.plan_rotation(st2, [self._c("KRW-A", 85.0), self._c("KRW-B", 84.0)],
                                                   px, self.now, cfg)), 2)   # 레거시는 건수 제한 없음
+
+
+class RotationCapGuardV131Test(unittest.TestCase):
+    """v1.3.1: 로테이션은 슬롯이 정확히 가득 찼을 때만(len == max_pos) — 국면 하향으로 상한 초과 보유면 미발동."""
+
+    def setUp(self):
+        self.cfg = engine.load_config()
+        self.now = engine.to_kst("2026-12-28T09:38:45+09:00")
+
+    def test_rotation_allowed_exact_cap_only(self):
+        self.assertTrue(engine.rotation_allowed(3, 3))     # NEUTRAL 3슬롯 · 보유 3 — 정상 로테이션
+        self.assertTrue(engine.rotation_allowed(4, 4))     # BULL 4슬롯 · 보유 4
+        self.assertFalse(engine.rotation_allowed(4, 3))    # NEUTRAL로 하향된 오버캡 4>3 — 매도해도 교체 불가 → 차단
+        self.assertFalse(engine.rotation_allowed(3, 2))    # BEAR 2슬롯 · 보유 3 — 차단
+        self.assertFalse(engine.rotation_allowed(2, 3))    # 여유 슬롯 — 일반 진입 루프가 채움(로테이션 대상 아님)
+        self.assertFalse(engine.rotation_allowed(0, 3))
+
+    def test_over_cap_stagnant_position_not_rotated_but_plan_still_pure(self):
+        # plan_rotation은 순수 함수로 그대로 동작하지만(4종목 테스트용), run_cycle은 정확히 가득 찼을 때만 호출한다.
+        st = engine.new_state(self.cfg, self.now)
+        for i, (sc, hrs) in enumerate(zip((76.2, 67.9, 67.9, 67.4), (40, 36, 36, 36))):
+            st["positions"].append({
+                "market": f"KRW-P{i}", "coin": f"P{i}", "qty": 100.0, "entry_price": 100.0, "cost_krw": 10000.0,
+                "opened_at_kst": engine.iso_kst(self.now - timedelta(hours=hrs)),
+                "peak_price": 100.0, "stop_price": 94.0, "score": sc,
+                "tp1_done": False, "tp2_done": False, "last_price": 100.0})
+        px = {p["market"]: {"trade_price": 95.2} for p in st["positions"]}   # −4.8% 밴드 안
+        cand = [{"market": "KRW-VTHO", "coin": "VTHO", "score": 88.5, "passed": True, "rejects": []}]
+        pairs = engine.plan_rotation(st, cand, px, self.now, self.cfg)
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0][0]["coin"], "P0")
+        # NEUTRAL(max 3) · 보유 4 = 오버캡 → 가드가 막는다(교체 매수 불가 상태의 매도 방지)
+        self.assertFalse(engine.rotation_allowed(len(st["positions"]), 3))
+        self.assertTrue(engine.rotation_allowed(len(st["positions"]), 4))
 
 
 class IntrabarTest(unittest.TestCase):
@@ -777,11 +811,12 @@ class IntrabarTest(unittest.TestCase):
         rec2 = engine.execute_sell(st2, st2["positions"][0], 100.0, 1.0, "TIME_STOP", self.now, self.cfg, trades2)
         self.assertEqual((rec2["intrabar"], rec2["fill_basis"]), (False, "snapshot_ticker"))
 
-    def test_strategy_summary_mentions_v130(self):
+    def test_strategy_summary_mentions_v131(self):
         s = engine.strategy_summary(self.cfg)
-        for txt in ("v1.3.0", "거래대금 상위 60종목", "VPD는 참고", "신선/낡음/스캔 없음 프로파일이 모두 같은 가중치",
+        for txt in ("v1.3.1", "거래대금 상위 60종목", "VPD는 참고", "신선/낡음/스캔 없음 프로파일이 모두 같은 가중치",
                     "장중 1분봉 체결", "-5%~+2% 밴드", "점수 80점 이상", "회차당 최대 1건", "기준 60점",
-                    "OKX USDT 무기한선물 숏 슬리브", "약세 미러 점수"):
+                    "OKX USDT 무기한선물 숏 슬리브", "약세 미러 점수",
+                    "슬롯이 정확히 가득 찼을 때만", "상한 초과 보유면 미발동"):
             self.assertIn(txt, s)
 
 

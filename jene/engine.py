@@ -14,6 +14,9 @@ Jene — 1주일 모의투자 대결 엔진 (PAPER ONLY)
                 로테이션 사각지대 수정(24h·−5%~+2% 밴드·후보 80+·격차 ≥8·회차당 최대 1건).
         v1.3.0: 멀티 베뉴 — OKX USDT 무기한선물 숏 슬리브(2x 격리 공식·펀딩비 실측 정산·강제청산 공식),
                 장중 손절 1분봉 종가 확인(H7), 직전 5분 급등 추격 필터(H6), OKX 펀딩비·OI·스프레드 필터.
+        v1.3.1: 로테이션 가드 — 슬롯이 정확히 가득 찼을 때(보유 = 최대 슬롯)만 교체한다. 국면 하향으로
+                상한 초과 보유가 된 상태(len > max_pos)에서는 매도 후 교체 매수가 불가능하므로 로테이션을 발동하지
+                않는다(강제 축소 없음 — 기존 손절·수익보호·트레일·시간손절만 작동).
 - 산출물(state.json, trades.jsonl, equity_curve.csv, briefing_latest.md)은 모두 원자적 쓰기.
 
 사용법:
@@ -1072,6 +1075,18 @@ def _rotation_band(rc: dict) -> tuple[float, float]:
     return -band, band
 
 
+def rotation_allowed(n_positions: int, max_pos: int) -> bool:
+    """v1.3.1: 로테이션은 슬롯이 '정확히' 가득 찼을 때(len == max_pos)만 허용한다.
+
+    - len == max_pos: 한 슬롯을 팔면 빈 슬롯이 생겨 대기 후보를 교체 매수할 수 있다(정상 로테이션).
+    - len > max_pos: 국면 하향(BULL 4→NEUTRAL 3 등)으로 상한을 초과한 상태. 로테이션 매도를 하면
+      매도 후에도 슬롯이 가득 차(len == max_pos) 교체 매수가 불가능해, '교체' 없이 손실만 확정하는
+      강제 축소가 된다 — 국면 전환 시 기존 보유를 강제 청산하지 않는다는 원칙에 어긋나므로 차단한다.
+    - len < max_pos: 여유 슬롯이 있어 일반 신규 진입 루프가 채우므로 로테이션 대상이 아니다.
+    """
+    return int(n_positions) == int(max_pos)
+
+
 def plan_rotation(state: dict, passed: list[dict], tickers: dict[str, dict],
                   now: datetime, cfg: dict) -> list[tuple[dict, dict]]:
     """정체·패배 슬롯 로테이션(v1.2.0): (매도할 포지션, 교체 진입할 후보) 쌍 목록.
@@ -1651,7 +1666,8 @@ STRATEGY_SUMMARY_TMPL = (
     "손절 −{sl}%, +{pl_trig}% 수익보호(손절선 +{pl_floor}%), +{tp1}% 1차 익절 {tp1_frac}%·트레일 {trail}%, "
     "+{tp2}% 2차 익절 {tp2_frac}% ({trail_tight}%로 조임), 보유 {hold_h}시간 내 +{time_gain}% 미달 시 시간손절. "
     "{intrabar_txt}"
-    "정체·패배 슬롯 로테이션: 보유 {rot_hold}시간 이상·수익률 {rot_low}%~+{rot_high}% 밴드 + 점수 {rot_min}점 이상·보유 진입점수 대비 ≥{rot_gap}점 높은 신규 후보 대기 시 {rot_max_txt} 교체(왕복비용 {rt_cost}% 감안). "
+    "정체·패배 슬롯 로테이션: 슬롯이 정확히 가득 찼을 때만(보유 = 최대 슬롯; 국면 하향으로 상한 초과 보유면 미발동 — 강제 축소 없음) "
+    "보유 {rot_hold}시간 이상·수익률 {rot_low}%~+{rot_high}% 밴드 + 점수 {rot_min}점 이상·보유 진입점수 대비 ≥{rot_gap}점 높은 신규 후보 대기 시 {rot_max_txt} 교체(왕복비용 {rt_cost}% 감안). "
     "스테이블코인·초저유동성(24h {liq}억 미만)·신규상장(완료일봉 {new_d}일 미만)·스프레드 {spread}% 초과 제외. "
     "점수 높은 슬롯은 확신 배수({conv}~1.0)로 비중 확대. 매수·매도 모두 Upbit 수수료 {fee}% + 슬리피지 {slip}% 차감(PAPER 전용, 공개 시세만 사용)."
 )
@@ -1728,7 +1744,7 @@ def _perp_summary_txt(cfg: dict) -> str:
     if not sc.get("enabled", False):
         return " OKX 무기한선물 슬리브는 꺼져 있다."
     return (
-        f" v1.3.0 멀티 베뉴 — Upbit 현물과 별도로 OKX USDT 무기한선물 숏 슬리브 운영: 레버리지 {float(pk['leverage']):g}배, "
+        f" v1.3.1 멀티 베뉴(v1.3.0 도입) — Upbit 현물과 별도로 OKX USDT 무기한선물 숏 슬리브 운영: 레버리지 {float(pk['leverage']):g}배, "
         f"회당 증거금 평가액의 {float(pk['margin_pct_per_slot']):g}%(최대 {int(pk['max_positions'])}슬롯·총 {float(pk['max_total_margin_pct']):g}%), "
         f"OKX 공개 API만 시세·펀딩비·OI 조회(수수료 {pk['fee_pct']}% + 슬리피지 {pk['slippage_pct']}%, 펀딩비는 funding-rate-history 실측 realizedRate 정산, 강제청산은 OKX 격리 공식). "
         f"숏 신호는 약세 미러 점수(윗꼬리 WPI5 음수 {float(w.get('wick', 0))*100:.0f}% · 거래대금 급증 {float(w.get('volume', 0))*100:.0f}% · 약세 모멘텀 {float(w.get('momentum', 0))*100:.0f}% · 유동성 {float(w.get('liquidity', 0))*100:.0f}% · 약세 RS {float(w.get('rs', 0))*100:.0f}%) ≥{float(sc.get('min_score', 60)):g}점 + "
@@ -2170,8 +2186,10 @@ def run_cycle(cfg: dict, args) -> int:
             if to_kst(cooldowns[m]) <= now:
                 cooldowns.pop(m, None)
 
-        # (C) 정체 슬롯 로테이션: 슬롯이 가득 찼고 더 강한 대기 후보가 있을 때만 보수적으로 교체
-        if len(state["positions"]) >= max_pos:
+        # (C) 정체 슬롯 로테이션: 슬롯이 정확히 가득 찼고(len == max_pos) 더 강한 대기 후보가 있을 때만 보수적으로 교체
+        #     v1.3.1: 국면 하향으로 상한 초과 보유(len > max_pos)가 된 상태에서는 매도 후 교체 매수가 불가능하므로
+        #     로테이션을 발동하지 않는다(강제 축소 없이 기존 청산 규칙으로만 자연 축소).
+        if rotation_allowed(len(state["positions"]), max_pos):
             for pos, cand in plan_rotation(state, passed, tickers, now, cfg):
                 t = tickers.get(pos["market"])
                 if not t:
