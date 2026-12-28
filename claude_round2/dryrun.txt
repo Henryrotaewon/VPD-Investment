@@ -1,1 +1,1 @@
-full 420
+drill2 --seconds 300 --hold 15 --drill ETH-USDT-SWAP,SOL-USDT-SWAP,UNI-USDT-SWAP
