@@ -5,25 +5,53 @@
  "mode": "paper",
  "dry_run": true,
  "note": "예행 기록이며 대회 성적이 아님",
- "updated_at": "2026-12-28T18:38:43.207+09:00",
+ "updated_at": "2026-12-28T18:42:04.943+09:00",
  "started_at": "2026-12-28T18:38:11.051+09:00",
  "ends_at": "2026-12-28T18:45:11.000+09:00",
  "status": "running",
  "goal_reached_kst": null,
  "start_krw": 5000000,
- "equity_krw": 4986813,
- "return_pct": -0.26,
- "max_drawdown_pct": 0.26,
+ "equity_krw": 4717731,
+ "return_pct": -5.65,
+ "max_drawdown_pct": 7.55,
  "by_place_krw": {
   "upbit": 0,
-  "이동 중": 4986813
+  "binance": 4717731
  },
- "positions": [],
- "orders": 0,
- "ledger_lines": 3,
- "ledger_hash": "6036dfacf2ff1b85bc1164eac124bfcb7b1f67bb09eea8a06b340912ebb9f70d",
- "usdtkrw": 1347.5,
- "last_scan": null,
+ "positions": [
+  {
+   "exchange": "binance",
+   "symbol": "XRPUSDT",
+   "quote_source": "okx XRP-USDT-SWAP",
+   "side": "short",
+   "qty": -85682.0,
+   "entry": 0.7682479616488878,
+   "price": 0.7684,
+   "notional_usdt": 65838.05,
+   "leverage": 18.25,
+   "exchange_max_leverage": 75.0,
+   "maintenance_margin_rate": 0.006,
+   "liquidation_price": 0.805479470950203,
+   "stop": 0.7925286167302527,
+   "take_profit": null,
+   "profit_taken": false,
+   "opened_kst": "2026-12-28T18:39:39.937+09:00"
+  }
+ ],
+ "orders": 1,
+ "ledger_lines": 13,
+ "ledger_hash": "6170ad4dd47ef4497793838a40c1c9701df1792563c87d49d88e613647323d13",
+ "usdtkrw": 1348.5,
+ "last_scan": {
+  "time_kst": "2026-12-28T18:39:31.978+09:00",
+  "coins": 20,
+  "btc_24h_pct": -3.11,
+  "pick": "XRP-USDT-SWAP",
+  "score": -2.06,
+  "too_thin": [
+   "BTW-USDT-SWAP"
+  ]
+ },
  "strategy": {
   "name": "r2-v1",
   "fast": 24,
