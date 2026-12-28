@@ -4,17 +4,17 @@
  "mode": "paper",
  "dry_run": true,
  "note": "예행 기록이며 대회 성적이 아님",
- "updated_at": "2026-12-28T12:19:24.925+09:00",
+ "updated_at": "2026-12-28T12:29:08.024+09:00",
  "started_at": "2026-12-28T12:11:23.236+09:00",
  "ends_at": "2027-01-04T12:19:23.236+09:00",
  "status": "running",
  "start_krw": 5000000,
- "equity_krw": 4345686,
- "return_pct": -13.09,
- "max_drawdown_pct": 20.16,
+ "equity_krw": 4201788,
+ "return_pct": -15.96,
+ "max_drawdown_pct": 25.13,
  "by_place_krw": {
   "upbit": 0,
-  "okx": 4345686
+  "okx": 4201788
  },
  "positions": [
   {
@@ -22,8 +22,8 @@
    "side": "short",
    "qty": -28719.0,
    "entry": 0.5608067175040912,
-   "price": 0.5583,
-   "notional_usdt": 16033.82,
+   "price": 0.562,
+   "notional_usdt": 16140.08,
    "leverage": 4.36,
    "exchange_max_leverage": 8.0,
    "maintenance_margin_rate": 0.055,
