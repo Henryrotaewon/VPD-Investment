@@ -1,0 +1,25 @@
+name: Claude Round 2 Dev
+# 2라운드 봇 시험과 예행 (claude-round2 브랜치에서만). 예행 기록은 claude-round2-dryrun 브랜치에 쌓이고 대회 성적이 아니다.
+on:
+  push:
+    branches: [claude-round2]
+    paths: ['claude_round2/*.py', 'claude_round2/*.json', 'claude_round2/tests/**', 'claude_round2/dryrun.txt', '.github/workflows/claude-round2-dev.yml']
+permissions:
+  contents: write
+jobs:
+  dry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: python3 -m unittest discover -s claude_round2/tests
+      - run: claude_round2/open_ledger.sh claude-round2-dryrun
+      - name: Dry run
+        run: |
+          read -r name args < claude_round2/dryrun.txt
+          python3 claude_round2/bot.py --out "$RUNNER_TEMP/ledger/$name" --git "$RUNNER_TEMP/ledger" $args
+          python3 claude_round2/audit.py --out "$RUNNER_TEMP/ledger/$name" --online
+      - name: Keep the audit
+        if: always()
+        run: cd "$RUNNER_TEMP/ledger" && git add -A && (git diff --cached --quiet || git commit -qm "예행 검산") && git push -q origin HEAD

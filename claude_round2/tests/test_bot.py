@@ -1,0 +1,103 @@
+"""가짜 거래소와 가짜 시계로 봇 전체를 돌린다: 시작, 전송 잠금, 진입, 손절, 이익 확정, 청산, 끊김, 이어받기, 확정 전 시작 금지."""
+import json, math, sys, tempfile, unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parents[1]))
+import audit, bot as B, strategy as S
+from core import Reject, quote
+from market import Gap
+
+CFG = json.loads((Path(__file__).parents[1] / "settings.json").read_text(encoding="utf-8")); H = 3_600_000; M = 60_000
+T0 = 1_800_000_000_000 // H * H; X, BTC = "X-USDT-SWAP", "BTC-USDT-SWAP"
+CFG = dict(CFG, strategy=dict(leverage=5.0, stop_days=1.5, min_stop=.02, max_stop=.18, take_at=1.0, min_score=2.0, reinvest_below=.75))
+
+
+class Fake:
+    """X는 path(분) 가격을 따라가고, 신호가 잡히도록 과거 봉은 꾸준히 오른다."""
+    def __init__(self, path=lambda m: 100.0):
+        self.t, self.path, self.seq, self.down, self.rate = T0 + 10_000, path, 0, False, .0001
+    def now(self): return self.t
+    def sleep(self, s): self.t += int(s * 1000)
+    def px(self, t=None): return self.path(((t or self.t) - T0) / M)
+    def ok(self):
+        if self.down: raise Gap("끊김")
+    def instruments(self): return {X: dict(ct=.1, lot=1, min=1, lever=50), BTC: dict(ct=.01, lot=1, min=1, lever=100)}
+    def book(self, sym, sz=400):
+        self.ok(); self.t += 100; self.seq += 1; p = self.px() if sym == X else 5e4; z = 3000 + self.seq % 7
+        return quote("okx", sym, [(p * (1 - .0001 * (i + 1)), z) for i in range(50)], [(p * (1 + .0001 * (i + 1)), z) for i in range(50)], self.t - 60, self.t, self.seq)
+    def tiers(self, sym): self.ok(); return [[1e4, 50.0, .01], [1e6, 10.0, .05]], self.t
+    def mark(self, sym): self.ok(); return (self.px() if sym == X else 5e4), self.t
+    def next_funding(self, sym): self.ok(); return (self.t // (8 * H) + 1) * 8 * H, self.rate
+    def funding_history(self, sym, since): self.ok(); return {t: self.rate for t in range(-(-since // (8 * H)) * 8 * H, self.t + 1, 8 * H)}
+    def volumes(self): self.ok(); return [(BTC, 1e9), (X, 1e8)]
+    def candles(self, sym, bar, since=None, limit=100, mark=False):
+        self.ok(); w = M if bar == "1m" else H; out = []
+        for t in range(since if since is not None else self.t // w * w - limit * w, self.t // w * w, w):
+            if bar == "1H": n = (t - T0) // H; c = (100 if sym == X else 5e4) * math.exp(.004 * n + (.006 if sym == X else .03) * (n % 2)); out.append((t, c, c, c, c, 1e7))
+            else:
+                v = [self.px(t + i * 10_000) for i in range(6)]; out.append((t, v[0], max(v), min(v), v[-1], 1e6))
+        return out
+    def usdt_book(self): self.ok(); return quote("upbit", "USDT", [(1345, 1e6)], [(1346, 1e6)], self.t, self.t)
+    def fx(self): self.ok(); return 1345.5, self.t
+
+
+class Whole(unittest.TestCase):
+    def setUp(self): self.d = tempfile.TemporaryDirectory(); self.addCleanup(self.d.cleanup)
+    def make(self, path=lambda m: 100.0, **k):
+        self.mk = Fake(path); b = B.Bot(dict(CFG, **k), self.mk, self.d.name, True, sleep=self.mk.sleep); b.start(self.mk.t, T0 + 168 * H); return b
+    def run_min(self, b, m, every=2):
+        end = self.mk.t + m * M
+        while self.mk.t < end and b.m["status"] == "running":
+            try: b.tick()
+            except (Gap, Reject): b.flush()
+            self.mk.sleep(every if b.m["trade"] else 20)
+    def rows(self): return [json.loads(x) for x in Path(self.d.name, "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+    def clean(self):
+        bad, _ = audit.audit(self.rows(), CFG); self.assertEqual(bad, [])
+
+    def test_cash_moves_before_any_trade_and_entry_stays_inside_margin(self):
+        b = self.make(); self.run_min(b, 25); self.assertIsNone(b.m["trade"]); self.assertEqual(b.b.bal("okx", "USDT"), 0); self.assertTrue(b.b.s["transit"])
+        self.run_min(b, 10); r = self.rows(); self.assertEqual([x["kind"] for x in r[:4]], ["deposit", "spot", "transfer_out", "transfer_in"]); self.assertEqual(b.m["trade"]["side"], 1)
+        p = b.b.s["pos"]["okx|" + X]; self.assertAlmostEqual(p["qty"] * 100 / b.b.bal("okx", "USDT"), 5, delta=.1); self.assertGreater(sum(x["kind"] == "swap" for x in r), 0); self.clean()
+
+    def test_stop_fills_at_the_bid_after_the_signal(self):
+        b = self.make(lambda m: 100 if m < 55 else 90); self.run_min(b, 57); r = [x for x in self.rows() if x["kind"] == "swap" and x["reduce_only"]]
+        self.assertTrue(r); self.assertIn("손절", r[0]["reason"]); self.assertLessEqual(r[0]["price"], 90); self.assertGreaterEqual(B.ms(r[0]["quote"]["received_kst"]), r[0]["signal_ms"]); self.assertIsNone(b.m["trade"]); self.clean()
+
+    def test_half_is_taken_and_rest_stops_above_entry(self):
+        b = self.make(lambda m: 100 if m < 62 else (112 if m < 70 else 100)); self.run_min(b, 45); st = b.m["trade"]["stop"]; self.assertLess(st, .11)
+        self.run_min(b, 20); self.assertTrue(b.m["trade"]["took"]); self.assertGreater(S.stop_line(b.m["trade"], b.p), b.m["trade"]["entry"]); self.run_min(b, 7)
+        r = [x for x in self.rows() if x["kind"] == "swap" and x["reduce_only"]]; self.assertEqual({x["reason"] for x in r}, {"이익 일부 확정", "추적 손절"} if r[-1]["reason"] == "추적 손절" else {"이익 일부 확정", "본전 손절"}); self.assertIsNone(b.m["trade"]); self.assertGreater(b.m["equity"], 5e6); self.clean()
+
+    def test_crash_through_liquidation_while_offline_is_found_afterwards(self):
+        b = self.make(lambda m: 100 if not 60 <= m < 62 else 70); self.run_min(b, 50); self.assertTrue(b.m["trade"]); b.flush(); self.mk.t += 20 * M      # 20분 끊김, 그 사이 급락 뒤 회복
+        c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 3); self.assertEqual(c.m["status"], "eliminated"); r = self.rows()[-1]; self.assertEqual(r["kind"], "liquidation"); self.assertIn("1분봉", r["basis"]); self.assertEqual(c.m["equity"], 0); self.clean()
+
+    def test_stop_crossed_while_offline_closes_at_the_next_real_quote(self):
+        b = self.make(lambda m: 100 if not 60 <= m < 62 else 88); self.run_min(b, 50); w = b.m["trade"]["stop"]; self.assertLess(w, .12); b.flush(); self.mk.t += 20 * M
+        c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 3); r = [x for x in self.rows() if x["kind"] == "swap" and x["reduce_only"]]
+        self.assertIn("1분봉", r[0]["reason"]); self.assertAlmostEqual(r[0]["price"], 100, delta=.3); self.clean()
+
+    def test_no_trade_while_data_is_down(self):
+        b = self.make(); self.run_min(b, 45); n = len(self.rows()); self.mk.down = True; self.run_min(b, 5); self.assertEqual(len(self.rows()), n); self.mk.down = False; self.run_min(b, 2); self.assertTrue(b.m["trade"]); self.clean()
+
+    def test_funding_is_charged_at_the_exchange_rate_and_time(self):
+        b = self.make(); self.run_min(b, 60); nf = b.m["trade"]["funding"]; self.mk.t = nf - 30_000; self.run_min(b, 3); f = [x for x in self.rows() if x["kind"] == "funding"]
+        self.assertEqual(len(f), 1); self.assertEqual(B.ms(f[0]["funding_time_kst"]), nf); self.assertAlmostEqual(f[0]["paid_usdt"], f[0]["qty"] * 100 * .0001); self.clean()
+
+    def test_target_closes_everything_and_stops(self):
+        b = self.make(lambda m: 100 * (1 if m < 60 else 1.003 ** (m - 60)), strategy=dict(CFG["strategy"], take_at=0)); self.run_min(b, 240); self.assertEqual(b.m["status"], "target_reached"); self.assertGreaterEqual(b.m["equity"], 1e7); self.assertFalse(b.b.s["pos"]); self.clean()
+
+    def test_end_of_round_closes(self):
+        b = self.make(); self.run_min(b, 45); b.m["end"] = self.mk.t; self.run_min(b, 1); self.assertEqual(b.m["status"], "round_finished"); self.assertFalse(b.b.s["pos"]); self.clean()
+
+    def test_audit_catches_an_edited_line(self):
+        b = self.make(); self.run_min(b, 45); r = self.rows(); r[1]["price"] *= .99; self.assertTrue(audit.audit(r, CFG)[0])
+
+    def test_contest_does_not_start_before_confirmation_or_start_time(self):
+        mk = Fake(); keep, argv = B.Live, sys.argv; self.addCleanup(lambda: (setattr(B, "Live", keep), setattr(sys, "argv", argv))); B.Live = lambda: mk
+        for cfg in (dict(CFG, confirmed=False, start_kst="2020-01-01T00:00:00+09:00"), dict(CFG, confirmed=True, start_kst="2099-01-01T00:00:00+09:00")):
+            f = Path(self.d.name) / "s.json"; f.write_text(json.dumps(cfg)); sys.argv = ["bot.py", "--out", self.d.name + "/real", "--seconds", "1", "--settings", str(f)]; self.assertEqual(B.main(), 0); self.assertFalse((Path(self.d.name) / "real" / "ledger.jsonl").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
