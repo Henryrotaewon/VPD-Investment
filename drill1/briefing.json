@@ -1,0 +1,50 @@
+{
+ "agent": "claude",
+ "round": 2,
+ "mode": "paper",
+ "dry_run": true,
+ "note": "예행 기록이며 대회 성적이 아님",
+ "updated_at": "2026-12-28T11:51:49.422+09:00",
+ "started_at": "2026-12-28T11:46:55.811+09:00",
+ "ends_at": "2026-12-28T12:06:55.811+09:00",
+ "status": "running",
+ "start_krw": 5000000,
+ "equity_krw": 4113884,
+ "return_pct": -17.72,
+ "max_drawdown_pct": 18.94,
+ "by_place_krw": {
+  "upbit": 0,
+  "okx": 4113884
+ },
+ "positions": [],
+ "orders": 9,
+ "ledger_lines": 137,
+ "ledger_hash": "bbdb2a90759b7018c2c9cbe2aecf279b1723d9346560398272c616d69c99af56",
+ "usdtkrw": 1345.5,
+ "last_scan": null,
+ "strategy": {
+  "name": "r2-v1",
+  "fast": 24,
+  "slow": 72,
+  "min_score": 2.0,
+  "btc_filter": true,
+  "universe": 20,
+  "min_volume": 20000000,
+  "leverage": 0.0,
+  "risk": 0.35,
+  "stop_days": 1.5,
+  "min_stop": 0.01,
+  "max_stop": 0.18,
+  "take_at": 1.0,
+  "take_frac": 0.5,
+  "trail_after": 0.5,
+  "breakeven": 0.003,
+  "reinvest_below": 0.75,
+  "entry_band": 0.001,
+  "exit_band": 0.002,
+  "entry_seconds": 90
+ },
+ "notes": [
+  "STRK-USDT-SWAP 호가 물량 부족"
+ ]
+}
