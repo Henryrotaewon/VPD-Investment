@@ -7,11 +7,11 @@
  "position": null,
  "last_signal_hour": 499565,
  "trades": 5,
- "usdtkrw": 1346.0,
- "last_ok_ms": 1798436401629,
+ "usdtkrw": 1346.5,
+ "last_ok_ms": 1798437002292,
  "fx_sources": {
   "upbit": 1346.0,
-  "bithumb": 1346.0
+  "bithumb": 1347.0
  },
  "last_scan": {
   "time_kst": "2026-12-28T14:00:10+09:00",
