@@ -117,3 +117,4 @@
 {"type": "decision", "ts_kst": "2026-12-28T10:38:59+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 3) / 슬롯 가득 참 — 신규 진입 없음"}
 {"type": "decision", "ts_kst": "2026-12-28T11:08:46+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 3) / 슬롯 가득 참 — 신규 진입 없음"}
 {"type": "decision", "ts_kst": "2026-12-28T11:38:35+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 3) / 슬롯 가득 참 — 신규 진입 없음"}
+{"type": "decision", "ts_kst": "2026-12-28T12:08:39+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 3) / 슬롯 가득 참 — 신규 진입 없음"}
