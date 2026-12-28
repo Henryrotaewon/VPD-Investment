@@ -866,12 +866,12 @@
   "fx": 1346.5,
   "peak": 5000000.0,
   "mdd": 0.20988285456074063,
-  "equity": 3954131,
+  "equity": 3999734,
   "by": {
    "upbit": 0,
-   "binance": 3954130
+   "binance": 3999734
   },
-  "equity_at": 1798429740944,
+  "equity_at": 1798429747542,
   "csv": 0,
   "daily": null,
   "scan": null,
