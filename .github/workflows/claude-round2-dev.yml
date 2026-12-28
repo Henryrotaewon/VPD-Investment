@@ -19,6 +19,7 @@ jobs:
         run: |
           read -r name args < claude_round2/dryrun.txt; [ "$name" = none ] && exit 0
           python3 claude_round2/bot.py --out "$RUNNER_TEMP/ledger/$name" --git "$RUNNER_TEMP/ledger" $args
+          case "$args" in *--drill*) ;; *) sleep 100; python3 claude_round2/bot.py --out "$RUNNER_TEMP/ledger/$name" --git "$RUNNER_TEMP/ledger" $args;; esac   # 끊겼다가 이어받는 것까지 시험
           python3 claude_round2/audit.py --out "$RUNNER_TEMP/ledger/$name" --online
       - name: Keep the audit
         if: always()

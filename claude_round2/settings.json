@@ -1,20 +1,40 @@
 {
- "_note": "원칙이 확정되면 이 파일만 고친다. confirmed가 false면 대회 장부는 시작되지 않고 예행만 돈다.",
- "confirmed": false,
+ "_note": "원칙은 2026-12-28 11:43 주최자가 확정. 시작 시각 전에는 장부를 만들지 않는다. 공통 수수료표나 환율 출처가 정해지면 시작 전에 이 파일을 고친다. 시작 뒤에는 strategy만 바꿀 수 있다 (4-3).",
+ "confirmed": true,
  "start_kst": "2027-01-04T09:00:00+09:00",
  "end_kst": "2027-01-11T09:00:00+09:00",
  "start_krw": 5000000,
  "goal_krw": 10000000,
  "common_leverage_cap": null,
- "book_share": 0.10,
+ "book_share": 0.1,
  "max_quote_age_ms": 5000,
  "pair_gap_ms": 2000,
  "extra_cost": 0.0005,
  "fees": {
-  "okx": {"swap": 0.0005, "source": "OKX 도움말 'Consolidation of Token Pair Fee Groups' 일반 등급 선물 시장가 0.0500% (2026-08-14 적용)"},
-  "upbit": {"spot": 0.0005, "source": "업비트 원화마켓 0.05%. 공지의 '할인 전 0.139%'는 실제 적용된 적이 없다고 공정위가 밝힘 (2026-03-24 보도)"}
+  "okx": {
+   "swap": 0.0005,
+   "source": "OKX 도움말 'Consolidation of Token Pair Fee Groups' 일반 등급 선물 시장가 0.0500% (2026-08-14 적용)"
+  },
+  "upbit": {
+   "spot": 0.0005,
+   "source": "업비트 원화마켓 0.05%. 공지의 '할인 전 0.139%'는 실제 적용된 적이 없다고 공정위가 밝힘 (2026-03-24 보도)"
+  }
  },
- "fx": {"source": "업비트 KRW-USDT 호가 중간값"},
- "funding_in": {"minutes": 30, "fee_usdt": 1.0, "note": "업비트에서 산 USDT를 OKX로 옮기는 시간과 출금 수수료. 가정값이며 공통 값이 정해지면 바꾼다"},
- "strategy": {}
+ "fx": {
+  "source": "업비트 KRW-USDT 호가 중간값"
+ },
+ "funding_in": {
+  "minutes": 30,
+  "fee_usdt": 1.0,
+  "note": "업비트에서 산 USDT를 OKX로 옮기는 시간과 출금 수수료. 가정값이며 공통 값이 정해지면 바꾼다"
+ },
+ "strategy": {
+  "name": "r2-v1",
+  "min_score": 1.5,
+  "risk": 0.65,
+  "leverage": 0.0,
+  "stop_days": 1.5,
+  "take_at": 0.0,
+  "universe": 20
+ }
 }
