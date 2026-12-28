@@ -1,19 +1,1041 @@
 {
  "dry_run": true,
  "book": {
-  "n": 13,
-  "prev": "10b420213346dde50db295ffc2a7592ff1bafbdf1abba44e4c44be6136c17e3e",
+  "n": 33,
+  "prev": "6538606a37496e57bf63bb52ed47c68f1677447ce4b42ed4716f47f23c9d9440",
   "bal": {
    "upbit": {
     "KRW": 0.0576626006513834,
     "USDT": 0.0
    },
    "binance": {
-    "USDT": 3238.0557788439646
+    "USDT": 3202.9795055439645
    }
   },
   "transit": [],
-  "pos": {},
+  "pos": {
+   "binance|UNIUSDT": {
+    "venue": "binance",
+    "symbol": "UNIUSDT",
+    "qty": 7763.0,
+    "entry": 4.518391511013784,
+    "lev": 11.01,
+    "tiers": [
+     [
+      2214.83942414175,
+      50.0,
+      0.0065,
+      {
+       "okx_live": 50.0,
+       "binance_table": 75.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      11074.19712070875,
+      50.0,
+      0.01,
+      {
+       "okx_live": 50.0,
+       "binance_table": 50.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      14500.0,
+      40.0,
+      0.015,
+      {
+       "okx_live": 50.0,
+       "binance_table": 40.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      22148.3942414175,
+      40.0,
+      0.015,
+      {
+       "okx_live": 40.0,
+       "binance_table": 40.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      29000.0,
+      25.0,
+      0.02,
+      {
+       "okx_live": 40.0,
+       "binance_table": 25.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      58000.0,
+      20.0,
+      0.02,
+      {
+       "okx_live": 20.0,
+       "binance_table": 25.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      110741.9712070875,
+      18.18,
+      0.02,
+      {
+       "okx_live": 18.18,
+       "binance_table": 25.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      116000.0,
+      18.18,
+      0.025,
+      {
+       "okx_live": 18.18,
+       "binance_table": 20.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      174000.0,
+      16.66,
+      0.025,
+      {
+       "okx_live": 16.66,
+       "binance_table": 20.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      221483.942414175,
+      15.38,
+      0.03,
+      {
+       "okx_live": 15.38,
+       "binance_table": 20.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      232000.0,
+      10.0,
+      0.05,
+      {
+       "okx_live": 15.38,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      290000.0,
+      10.0,
+      0.05,
+      {
+       "okx_live": 14.28,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      348000.0,
+      10.0,
+      0.05,
+      {
+       "okx_live": 13.33,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      406000.0,
+      10.0,
+      0.05,
+      {
+       "okx_live": 12.5,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      464000.0,
+      10.0,
+      0.05,
+      {
+       "okx_live": 11.76,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      522000.0,
+      10.0,
+      0.055,
+      {
+       "okx_live": 11.11,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      580000.0,
+      10.0,
+      0.06,
+      {
+       "okx_live": 10.52,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      638000.0,
+      10.0,
+      0.065,
+      {
+       "okx_live": 10.0,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      696000.0,
+      9.52,
+      0.07,
+      {
+       "okx_live": 9.52,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      754000.0,
+      9.09,
+      0.075,
+      {
+       "okx_live": 9.09,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      812000.0,
+      8.69,
+      0.08,
+      {
+       "okx_live": 8.69,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      870000.0,
+      8.33,
+      0.085,
+      {
+       "okx_live": 8.33,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      928000.0,
+      8.0,
+      0.09,
+      {
+       "okx_live": 8.0,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      986000.0,
+      7.69,
+      0.095,
+      {
+       "okx_live": 7.69,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1044000.0,
+      7.4,
+      0.1,
+      {
+       "okx_live": 7.4,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1102000.0,
+      7.14,
+      0.105,
+      {
+       "okx_live": 7.14,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1107419.7120708749,
+      6.89,
+      0.11,
+      {
+       "okx_live": 6.89,
+       "binance_table": 10.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1160000.0,
+      5.0,
+      0.11,
+      {
+       "okx_live": 6.89,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1218000.0,
+      5.0,
+      0.115,
+      {
+       "okx_live": 6.66,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1276000.0,
+      5.0,
+      0.12,
+      {
+       "okx_live": 6.45,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1334000.0,
+      5.0,
+      0.125,
+      {
+       "okx_live": 6.25,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1392000.0,
+      5.0,
+      0.13,
+      {
+       "okx_live": 6.06,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1450000.0,
+      5.0,
+      0.135,
+      {
+       "okx_live": 5.88,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1508000.0,
+      5.0,
+      0.14,
+      {
+       "okx_live": 5.71,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1566000.0,
+      5.0,
+      0.145,
+      {
+       "okx_live": 5.55,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1624000.0,
+      5.0,
+      0.15,
+      {
+       "okx_live": 5.4,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1682000.0,
+      5.0,
+      0.155,
+      {
+       "okx_live": 5.26,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1740000.0,
+      5.0,
+      0.16,
+      {
+       "okx_live": 5.12,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1798000.0,
+      5.0,
+      0.165,
+      {
+       "okx_live": 5.0,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1856000.0,
+      4.87,
+      0.17,
+      {
+       "okx_live": 4.87,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1914000.0,
+      4.76,
+      0.175,
+      {
+       "okx_live": 4.76,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      1972000.0,
+      4.65,
+      0.18,
+      {
+       "okx_live": 4.65,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2030000.0,
+      4.54,
+      0.185,
+      {
+       "okx_live": 4.54,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2088000.0,
+      4.44,
+      0.19,
+      {
+       "okx_live": 4.44,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2146000.0,
+      4.34,
+      0.195,
+      {
+       "okx_live": 4.34,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2204000.0,
+      4.25,
+      0.2,
+      {
+       "okx_live": 4.25,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2214839.4241417497,
+      4.16,
+      0.205,
+      {
+       "okx_live": 4.16,
+       "binance_table": 5.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2262000.0,
+      4.0,
+      0.205,
+      {
+       "okx_live": 4.16,
+       "binance_table": 4.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2320000.0,
+      4.0,
+      0.21,
+      {
+       "okx_live": 4.08,
+       "binance_table": 4.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2378000.0,
+      4.0,
+      0.215,
+      {
+       "okx_live": 4.0,
+       "binance_table": 4.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2436000.0,
+      3.92,
+      0.22,
+      {
+       "okx_live": 3.92,
+       "binance_table": 4.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2494000.0,
+      3.84,
+      0.225,
+      {
+       "okx_live": 3.84,
+       "binance_table": 4.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2552000.0,
+      3.77,
+      0.23,
+      {
+       "okx_live": 3.77,
+       "binance_table": 4.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2610000.0,
+      3.7,
+      0.235,
+      {
+       "okx_live": 3.7,
+       "binance_table": 4.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2668000.0,
+      3.63,
+      0.24,
+      {
+       "okx_live": 3.63,
+       "binance_table": 4.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2726000.0,
+      3.57,
+      0.245,
+      {
+       "okx_live": 3.57,
+       "binance_table": 4.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2768549.280177187,
+      3.5,
+      0.25,
+      {
+       "okx_live": 3.5,
+       "binance_table": 4.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2784000.0,
+      2.0,
+      0.25,
+      {
+       "okx_live": 3.5,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2842000.0,
+      2.0,
+      0.255,
+      {
+       "okx_live": 3.44,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2900000.0,
+      2.0,
+      0.26,
+      {
+       "okx_live": 3.38,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      2958000.0,
+      2.0,
+      0.265,
+      {
+       "okx_live": 3.33,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3016000.0,
+      2.0,
+      0.27,
+      {
+       "okx_live": 3.27,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3074000.0,
+      2.0,
+      0.275,
+      {
+       "okx_live": 3.22,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3132000.0,
+      2.0,
+      0.28,
+      {
+       "okx_live": 3.17,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3190000.0,
+      2.0,
+      0.285,
+      {
+       "okx_live": 3.12,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3248000.0,
+      2.0,
+      0.29,
+      {
+       "okx_live": 3.07,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3306000.0,
+      2.0,
+      0.295,
+      {
+       "okx_live": 3.03,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3364000.0,
+      2.0,
+      0.3,
+      {
+       "okx_live": 2.98,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3422000.0,
+      2.0,
+      0.305,
+      {
+       "okx_live": 2.94,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3480000.0,
+      2.0,
+      0.31,
+      {
+       "okx_live": 2.89,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3538000.0,
+      2.0,
+      0.315,
+      {
+       "okx_live": 2.85,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3596000.0,
+      2.0,
+      0.32,
+      {
+       "okx_live": 2.81,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3654000.0,
+      2.0,
+      0.325,
+      {
+       "okx_live": 2.77,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3712000.0,
+      2.0,
+      0.33,
+      {
+       "okx_live": 2.73,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3770000.0,
+      2.0,
+      0.335,
+      {
+       "okx_live": 2.7,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3828000.0,
+      2.0,
+      0.34,
+      {
+       "okx_live": 2.66,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3886000.0,
+      2.0,
+      0.345,
+      {
+       "okx_live": 2.63,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      3944000.0,
+      2.0,
+      0.35,
+      {
+       "okx_live": 2.59,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4002000.0,
+      2.0,
+      0.355,
+      {
+       "okx_live": 2.56,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4060000.0,
+      2.0,
+      0.36,
+      {
+       "okx_live": 2.53,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4118000.0,
+      2.0,
+      0.365,
+      {
+       "okx_live": 2.5,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4176000.0,
+      2.0,
+      0.37,
+      {
+       "okx_live": 2.46,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4234000.0,
+      2.0,
+      0.375,
+      {
+       "okx_live": 2.43,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4292000.0,
+      2.0,
+      0.38,
+      {
+       "okx_live": 2.4,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4350000.0,
+      2.0,
+      0.385,
+      {
+       "okx_live": 2.38,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4408000.0,
+      2.0,
+      0.39,
+      {
+       "okx_live": 2.35,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4466000.0,
+      2.0,
+      0.395,
+      {
+       "okx_live": 2.32,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4524000.0,
+      2.0,
+      0.4,
+      {
+       "okx_live": 2.29,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4582000.0,
+      2.0,
+      0.405,
+      {
+       "okx_live": 2.27,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4640000.0,
+      2.0,
+      0.41,
+      {
+       "okx_live": 2.24,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4698000.0,
+      2.0,
+      0.415,
+      {
+       "okx_live": 2.22,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4756000.0,
+      2.0,
+      0.42,
+      {
+       "okx_live": 2.19,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4814000.0,
+      2.0,
+      0.425,
+      {
+       "okx_live": 2.17,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4872000.0,
+      2.0,
+      0.43,
+      {
+       "okx_live": 2.15,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4930000.0,
+      2.0,
+      0.435,
+      {
+       "okx_live": 2.12,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      4988000.0,
+      2.0,
+      0.44,
+      {
+       "okx_live": 2.1,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      5046000.0,
+      2.0,
+      0.445,
+      {
+       "okx_live": 2.08,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      5104000.0,
+      2.0,
+      0.45,
+      {
+       "okx_live": 2.06,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      5162000.0,
+      2.0,
+      0.455,
+      {
+       "okx_live": 2.04,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      5220000.0,
+      2.0,
+      0.46,
+      {
+       "okx_live": 2.02,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ],
+     [
+      5278000.0,
+      2.0,
+      0.465,
+      {
+       "okx_live": 2.0,
+       "binance_table": 2.0,
+       "binance_table_date": "2026-11-30"
+      }
+     ]
+    ],
+    "source": "okx",
+    "opened": 1798429668646
+   }
+  },
   "used": {
    "upbit|USDT|buy": {
     "seq": null,
@@ -384,6 +1406,28 @@
       3.3210000000002253
      ]
     }
+   },
+   "binance|UNIUSDT|buy": {
+    "seq": 26642546837,
+    "ts": 1798429683952,
+    "lv": {
+     "4.517": [
+      218.0,
+      21.8
+     ],
+     "4.518": [
+      1137.0,
+      113.7
+     ],
+     "4.519": [
+      1313.0,
+      131.3
+     ],
+     "4.52": [
+      1750.0,
+      80.19999999999999
+     ]
+    }
    }
   },
   "wiped": false
@@ -392,22 +1436,35 @@
   "started": 1798429613021,
   "end": 1798429913021,
   "status": "running",
-  "trade": null,
+  "trade": {
+   "sym": "UNI-USDT-SWAP",
+   "side": 1,
+   "stop": 0.05501074686881097,
+   "best": 4.518391511013784,
+   "took": false,
+   "entry": 4.518391511013784,
+   "lev": 11.01,
+   "opened": 1798429684842,
+   "checked": 1798429740000,
+   "funding": 1798444800000,
+   "px": 4.518391511013784,
+   "line0": 4.26983141934722
+  },
   "hour": 499563,
   "due": [],
   "fx": 1346.5,
   "peak": 5000000.0,
   "mdd": 0.1289199858606277,
-  "equity": 4355400,
+  "equity": 4355682,
   "by": {
    "upbit": 0,
-   "binance": 4355400
+   "binance": 4355682
   },
-  "equity_at": 1798429664800,
+  "equity_at": 1798429667589,
   "csv": 0,
   "daily": null,
   "scan": null,
-  "orders": 2,
+  "orders": 3,
   "strategy": "r2-v1",
   "fx_ts": 1798429656825
  }
