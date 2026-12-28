@@ -251,10 +251,12 @@ class Bot:
         t["line0"] = S.stop_line(t, self.p); self.flush(); self.publish(f"{d['sym']} 진입"); return True
 
     def deep(self, c):
-        """닫을 때 쓸 가격 범위 안에서, 보이는 잔량의 10%씩 max_refreshes번이면 포지션 전체를 닫을 수 있는지. 양쪽 호가를 모두 본다."""
-        q = self.mk.book(c[0]); eq = self.b.bal("okx", "USDT"); lev = S.leverage(S.stop_width(c[2], self.p), self.mk.instruments()[c[0]]["lever"], self.p); b = self.p["exit_band"]
-        near = [sum(p * z for p, z in q[k] if abs(p / q[k][0][0] - 1) <= b) * self.cfg["book_share"] for k in ("bids", "asks")]
-        return min(near) * self.p["max_refreshes"] >= eq * lev
+        """지금 보이는 잔량의 10%만으로 포지션 전체를 한 번에 닫아도 평균 밀림이 max_impact 안인지. 양쪽 호가를 모두 본다."""
+        q = self.mk.book(c[0]); eq = self.b.bal("okx", "USDT"); lev = S.leverage(S.stop_width(c[2], self.p), self.mk.instruments()[c[0]]["lever"], self.p); bad = []
+        for side, k in (("sell", "bids"), ("buy", "asks")):
+            top = q[k][0][0]; n = eq * lev / top; got, px, _ = self.b.walk(q, side, n)
+            bad.append(abs(px / top - 1) if px and got >= n * (1 - 1e-9) else 1.0)
+        return max(bad) <= self.p["max_impact"]
 
     def look(self, now):
         """새 1시간봉이 닫힌 뒤 한 번 신호를 계산한다."""
