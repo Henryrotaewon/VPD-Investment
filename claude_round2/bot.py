@@ -274,7 +274,7 @@ class Bot:
                 self.m["hour"] = hour; self.notes.append("1시간봉이 5분 넘게 비어 이번 시간은 건너뜀")
             return
         cands, btc = S.rank(hours, self.p); self.m["hour"] = hour; best, thin = None, []
-        for c in cands[:6]:                                      # 호가가 얇아 급할 때 빠져나오기 어려운 종목은 건너뛰고 다음으로 강한 것을 본다
+        for c in cands:                                      # 호가가 얇아 급할 때 빠져나오기 어려운 종목은 건너뛰고 다음으로 강한 것을 본다
             try:
                 ok = self.deep(c)
             except Reject:
