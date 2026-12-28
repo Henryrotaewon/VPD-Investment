@@ -1,0 +1,52 @@
+{
+ "dry_run": true,
+ "book": {
+  "n": 2,
+  "prev": "87c64ef1afb8452842536ffa13103624372b3a99355f0fd92a4f377e51603800",
+  "bal": {
+   "upbit": {
+    "KRW": 0.0576626006513834,
+    "USDT": 3708.2442
+   }
+  },
+  "transit": [],
+  "pos": {},
+  "used": {
+   "upbit|USDT|buy": {
+    "seq": null,
+    "ts": 1798448133045,
+    "lv": {
+     "1347.0": [
+      1303128.32104411,
+      3708.2442
+     ]
+    }
+   }
+  },
+  "wiped": false
+ },
+ "bot": {
+  "round": 1,
+  "started": 1798448134050,
+  "end": 1798448854000,
+  "status": "running",
+  "goal_at": null,
+  "trade": null,
+  "hour": null,
+  "due": [],
+  "fx": 1346.5,
+  "peak": 5000000.0,
+  "mdd": 0.0023684555705398846,
+  "equity": 4988158,
+  "by": {
+   "upbit": 4988158
+  },
+  "equity_at": 1798448134534,
+  "csv": 1798448134296,
+  "daily": null,
+  "scan": null,
+  "orders": 0,
+  "strategy": "r2-v1",
+  "fx_ts": 1798448133845
+ }
+}
