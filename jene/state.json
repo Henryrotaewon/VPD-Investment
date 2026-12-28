@@ -6,8 +6,8 @@
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-29T04:08:49+09:00",
-    "runs": 132,
+    "last_run_kst": "2026-12-29T04:39:06+09:00",
+    "runs": 133,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -16,7 +16,7 @@
     "eliminated_at_kst": null,
     "vpd_asof_kst": "2026-12-28 07:25:12 KST"
   },
-  "cash_krw": 2572072.037692026,
+  "cash_krw": 1716277.1988608288,
   "positions": [
     {
       "market": "KRW-EUL",
@@ -40,7 +40,7 @@
       "rs_pct": 0.68,
       "rs_score": 0.327,
       "regime_at_entry": "BULL",
-      "last_price": 905.0
+      "last_price": 908.0
     },
     {
       "market": "KRW-VTHO",
@@ -65,11 +65,35 @@
       "rs_score": 0.518,
       "regime_at_entry": "NEUTRAL",
       "last_price": 0.516
+    },
+    {
+      "market": "KRW-TRUST",
+      "coin": "TRUST",
+      "qty": 6573.177455595048,
+      "entry_price": 130.0,
+      "entry_price_eff": 130.195,
+      "cost_krw": 855794.8,
+      "opened_at_kst": "2026-12-29T04:39:06+09:00",
+      "peak_price": 130.0,
+      "stop_price": 122.2,
+      "tp1_done": false,
+      "tp2_done": false,
+      "score": 91.1,
+      "vpd": 23.0,
+      "wpi5": 31.96,
+      "vwpi5": 31.83,
+      "vol_ratio": 11.69,
+      "chg24": 16.07,
+      "wick_status": "BULLISH_WICK",
+      "rs_pct": 17.37,
+      "rs_score": 0.995,
+      "regime_at_entry": "NEUTRAL",
+      "last_price": 130.0
     }
   ],
   "realized_pnl_krw": -427321.9375227809,
-  "fees_paid_krw": 18912.698519207894,
-  "slippage_paid_krw": 37603.36963014217,
+  "fees_paid_krw": 19339.955053821574,
+  "slippage_paid_krw": 38457.88269936953,
   "peak_equity_krw": 5020215.406312822,
   "mdd_pct": -9.55,
   "stats": {
@@ -81,22 +105,24 @@
     "gross_loss_krw": 704643.4484201455,
     "profit_factor": 0.19
   },
-  "cooldowns": {
-    "KRW-TRUST": "2026-12-29T04:38:51+09:00"
-  },
+  "cooldowns": {},
   "last_briefing": {
-    "ts_kst": "2026-12-29T04:08:49+09:00",
-    "equity_krw": 4541033.8,
-    "cum_return_pct": -9.18,
-    "cash_krw": 2572072.0,
+    "ts_kst": "2026-12-29T04:39:06+09:00",
+    "equity_krw": 4543846.0,
+    "cum_return_pct": -9.12,
+    "cash_krw": 1716277.2,
     "positions": [
       {
         "coin": "EUL",
-        "weight_pct": 19.3
+        "weight_pct": 19.4
       },
       {
         "coin": "VTHO",
         "weight_pct": 18.5
+      },
+      {
+        "coin": "TRUST",
+        "weight_pct": 18.8
       }
     ],
     "perp_positions": [
@@ -104,23 +130,23 @@
         "coin": "ME",
         "side": "short",
         "margin_krw": 180925.7,
-        "unrealized_krw": 29153.4
+        "unrealized_krw": 29998.4
       },
       {
         "coin": "GMT",
         "side": "short",
         "margin_krw": 40929.3,
-        "unrealized_krw": 3312.3
+        "unrealized_krw": 3653.3
       }
     ],
-    "perp_equity_krw": 253248.8,
+    "perp_equity_krw": 254434.8,
     "perp_fx_krw": 1348.5,
     "btc_regime": "NEUTRAL",
     "status": "ACTIVE",
-    "decision": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 2) / 현금/노출 한도 또는 중복 보유로 신규 진입 없음",
+    "decision": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 3) / 신규 진입 TRUST 86만원",
     "weight_profile": "stale_vpd",
     "vpd_stale": true,
-    "vpd_age_hours": 20.73,
+    "vpd_age_hours": 21.23,
     "applied_weights": {
       "vpd": 0.0,
       "wick": 0.293,
@@ -131,13 +157,13 @@
     },
     "btc_trend_aligned": true
   },
-  "last_equity_krw": 4541033.8,
-  "last_invested_krw": 1715713.0,
+  "last_equity_krw": 4543846.0,
+  "last_invested_krw": 2573134.0,
   "signal_state": {
-    "ts_kst": "2026-12-29T04:08:49+09:00",
+    "ts_kst": "2026-12-29T04:39:06+09:00",
     "engine_version": "1.3.2",
     "vpd_asof_kst": "2026-12-28 07:25:12 KST",
-    "vpd_age_hours": 20.73,
+    "vpd_age_hours": 21.23,
     "vpd_stale": true,
     "vpd_max_age_hours": 18.0,
     "weight_profile": "stale_vpd",
@@ -166,9 +192,9 @@
       "rs": 0.2
     },
     "btc_chg24_by_venue": {
-      "upbit": -1.48,
-      "binance": -3.46,
-      "bithumb": -3.35
+      "upbit": -1.3,
+      "binance": -3.22,
+      "bithumb": -3.05
     },
     "btc_trend_aligned": true,
     "short_top": []
@@ -184,7 +210,7 @@
       "size_coin": 8952.0,
       "entry_px_usdt": 0.02999,
       "entry_px_eff_usdt": 0.029975005,
-      "mark_px_usdt": 0.02756,
+      "mark_px_usdt": 0.02749,
       "leverage": 2.0,
       "mmr": 0.0125,
       "margin_usdt": 134.16812238,
@@ -208,7 +234,7 @@
       "okx_funding_pct": -0.0187,
       "okx_oi_usd": 859847.45861,
       "okx_spread_pct": 0.067,
-      "unrealized_usdt": 21.61912476
+      "unrealized_usdt": 22.24576476
     },
     {
       "venue": "okx_usdt_swap",
@@ -220,7 +246,7 @@
       "size_coin": 14049.0,
       "entry_px_usdt": 0.004323,
       "entry_px_eff_usdt": 0.0043208385,
-      "mark_px_usdt": 0.004146,
+      "mark_px_usdt": 0.004128,
       "leverage": 2.0,
       "mmr": 0.0125,
       "margin_usdt": 30.35173004,
@@ -244,7 +270,7 @@
       "okx_funding_pct": 0.005,
       "okx_oi_usd": 426507.703083,
       "okx_spread_pct": 0.023,
-      "unrealized_usdt": 2.45630609
+      "unrealized_usdt": 2.70918809
     }
   ],
   "perp_realized_pnl_krw": 0.0,
@@ -254,5 +280,5 @@
     "losses": 0
   },
   "perp_fx_krw": 1348.5,
-  "perp_equity_krw": 253248.8
+  "perp_equity_krw": 254434.8
 }
