@@ -132,7 +132,7 @@
   "round": 2,
   "started": 1798450091050,
   "end": 1798450511000,
-  "status": "running",
+  "status": "round_finished",
   "goal_at": null,
   "trade": null,
   "hour": 499569,
@@ -140,13 +140,13 @@
   "fx": 1347.5,
   "peak": 5000000.0,
   "mdd": 0.07331522498937582,
-  "equity": 4747011,
+  "equity": 4748461,
   "by": {
    "upbit": 0,
-   "binance": 4747011
+   "binance": 4748461
   },
-  "equity_at": 1798450509936,
-  "csv": 1798450091287,
+  "equity_at": 1798450512857,
+  "csv": 1798450511437,
   "daily": null,
   "scan": {
    "time_kst": "2026-12-28T18:29:26.607+09:00",
@@ -160,6 +160,7 @@
   },
   "orders": 1,
   "strategy": "r2-v1",
-  "fx_ts": 1798450499345
+  "fx_ts": 1798450499345,
+  "finished": 1798450512857
  }
 }
