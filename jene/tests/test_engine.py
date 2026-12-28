@@ -442,7 +442,7 @@ class LedgerPreservationTest(unittest.TestCase):
     def test_existing_risk_and_filter_rules_unchanged(self):
         cfg = engine.load_config()
         rk, uni, sig = cfg["risk"], cfg["universe"], cfg["signal"]
-        self.assertEqual(cfg["version"], "1.3.1")
+        self.assertEqual(cfg["version"], "1.3.2")
         self.assertEqual(rk["hard_stop_pct"], 6.0)
         self.assertEqual(rk["profit_lock_trigger_pct"], 8.0)
         self.assertEqual(rk["profit_lock_floor_pct"], 2.0)
@@ -811,13 +811,118 @@ class IntrabarTest(unittest.TestCase):
         rec2 = engine.execute_sell(st2, st2["positions"][0], 100.0, 1.0, "TIME_STOP", self.now, self.cfg, trades2)
         self.assertEqual((rec2["intrabar"], rec2["fill_basis"]), (False, "snapshot_ticker"))
 
-    def test_strategy_summary_mentions_v131(self):
+    def test_strategy_summary_mentions_v132(self):
         s = engine.strategy_summary(self.cfg)
-        for txt in ("v1.3.1", "거래대금 상위 60종목", "VPD는 참고", "신선/낡음/스캔 없음 프로파일이 모두 같은 가중치",
+        for txt in ("v1.3.2", "거래대금 상위 60종목", "VPD는 참고", "신선/낡음/스캔 없음 프로파일이 모두 같은 가중치",
                     "장중 1분봉 체결", "-5%~+2% 밴드", "점수 80점 이상", "회차당 최대 1건", "기준 60점",
-                    "OKX USDT 무기한선물 숏 슬리브", "약세 미러 점수",
+                    "OKX USDT 무기한선물 숏 슬리브", "약세 미러 점수", "부분 익절(TP1/TP2) 뒤에도",
                     "슬롯이 정확히 가득 찼을 때만", "상한 초과 보유면 미발동"):
             self.assertIn(txt, s)
+
+
+class IntrabarSequenceV132Test(unittest.TestCase):
+    """v1.3.2: 부분 익절(TP1/TP2) 뒤에도 같은 창의 남은 분봉으로 고점·트레일링·손절을 판정한다."""
+
+    def setUp(self):
+        self.cfg = engine.load_config()
+        self.now = engine.to_kst("2026-12-28T13:38:44+09:00")
+        self.since = engine.to_kst("2026-12-28T13:08:49+09:00")
+
+    def _pos(self, entry=45.5, peak=55.0, stop=46.41):
+        return {"market": "KRW-HOLO", "coin": "HOLO", "qty": 1000.0, "entry_price": entry,
+                "cost_krw": 45500.0, "opened_at_kst": "2026-12-28T01:38:34+09:00",
+                "peak_price": peak, "stop_price": stop, "tp1_done": False, "tp2_done": False,
+                "score": 68.0, "last_price": entry}
+
+    @staticmethod
+    def _m(ts, o, h, l, c=None):
+        return {"candle_date_time_kst": ts, "opening_price": o, "high_price": h, "low_price": l,
+                "trade_price": c if c is not None else o}
+
+    def test_tp1_then_trail_from_later_high_in_same_window(self):
+        # 13:23 고가 54.0 → TP1(53.69, 40%) — v1.3.1은 여기서 멈춰 peak 54.0에 머물렀다.
+        # v1.3.2는 13:24~13:38을 계속 순회해 13:29 고가 56.4로 peak·트레일(51.888)을 갱신하고,
+        # 13:38 종가 51.4가 그 밑이라 TRAIL_STOP을 낸다.
+        pos = self._pos()
+        minutes = [
+            self._m("2026-12-28T13:23:00", 52.5, 54.0, 52.5, 53.9),
+            self._m("2026-12-28T13:24:00", 53.9, 54.4, 53.5, 53.9),
+            self._m("2026-12-28T13:29:00", 53.3, 56.4, 53.1, 55.3),
+            self._m("2026-12-28T13:35:00", 52.1, 52.2, 51.2, 51.9),   # 종가 51.9 > 51.888 → 털지 않음
+            self._m("2026-12-28T13:38:00", 51.9, 51.9, 51.2, 51.4),   # 종가 51.4 ≤ 51.888 → TRAIL_STOP
+        ]
+        ev = engine.evaluate_intrabar_sequence(pos, minutes, self.since, self.now, self.cfg)
+        self.assertEqual([e["reason"] for e in ev], ["TAKE_PROFIT_1", "TRAIL_STOP"])
+        self.assertAlmostEqual(ev[0]["price"], 53.69, places=6)
+        self.assertAlmostEqual(ev[0]["fraction"], 0.40)
+        self.assertTrue(ev[1]["intrabar"])
+        self.assertEqual(ev[1]["trigger_kst"], "2026-12-28T13:38:00+09:00")
+        self.assertAlmostEqual(ev[1]["price"], 51.4, places=6)
+        self.assertEqual(ev[1]["fraction"], 1.0)
+        self.assertTrue(pos["tp1_done"])
+        self.assertAlmostEqual(pos["peak_price"], 56.4, places=6)
+        self.assertAlmostEqual(pos["stop_price"], 56.4 * 0.92, places=6)
+
+    def test_tp1_only_when_no_later_trigger(self):
+        pos = self._pos()
+        minutes = [
+            self._m("2026-12-28T13:23:00", 52.5, 54.0, 52.5, 53.9),
+            self._m("2026-12-28T13:29:00", 53.3, 56.4, 53.1, 55.3),
+            self._m("2026-12-28T13:38:00", 55.0, 55.2, 54.0, 54.5),   # 종가 54.5 > 51.888
+        ]
+        ev = engine.evaluate_intrabar_sequence(pos, minutes, self.since, self.now, self.cfg)
+        self.assertEqual([e["reason"] for e in ev], ["TAKE_PROFIT_1"])
+        self.assertAlmostEqual(pos["peak_price"], 56.4, places=6)
+        self.assertAlmostEqual(pos["stop_price"], 56.4 * 0.92, places=6)
+
+    def test_tp1_then_tp2_in_same_window(self):
+        # 진입 100 · TP1 118(+18%) · TP2 145(+45%) · 트레일 8% → 13:10 TP1, 13:20 고가 146 → TP2 145
+        pos = self._pos(entry=100.0, peak=100.0, stop=94.0)
+        minutes = [
+            self._m("2026-12-28T13:10:00", 117.0, 119.0, 116.5, 118.5),
+            self._m("2026-12-28T13:20:00", 144.0, 146.0, 143.0, 145.5),
+            self._m("2026-12-28T13:25:00", 145.0, 145.5, 138.0, 138.5),   # 트레일 146×0.92=134.32 위 → 트리거 없음
+        ]
+        ev = engine.evaluate_intrabar_sequence(pos, minutes, self.since, self.now, self.cfg)
+        self.assertEqual([e["reason"] for e in ev], ["TAKE_PROFIT_1", "TAKE_PROFIT_2"])
+        self.assertAlmostEqual(ev[1]["price"], 145.0, places=6)
+        self.assertAlmostEqual(ev[1]["fraction"], 0.30)
+        self.assertTrue(pos["tp2_done"])
+        self.assertAlmostEqual(pos["peak_price"], 146.0, places=6)
+
+    def test_tp1_then_hard_stop_same_window(self):
+        pos = self._pos(entry=100.0, peak=100.0, stop=94.0)
+        minutes = [
+            self._m("2026-12-28T13:10:00", 117.0, 119.0, 116.5, 118.5),
+            self._m("2026-12-28T13:20:00", 113.0, 113.5, 108.0, 108.5),   # 종가 108.5 ≤ 트레드 109.48(119×0.92)
+        ]
+        ev = engine.evaluate_intrabar_sequence(pos, minutes, self.since, self.now, self.cfg)
+        self.assertEqual([e["reason"] for e in ev], ["TAKE_PROFIT_1", "TRAIL_STOP"])
+        self.assertTrue(ev[1]["fraction"] >= 1.0 - 1e-12)
+        self.assertAlmostEqual(ev[1]["price"], 108.5, places=6)
+
+    def test_perp_tp1_then_trail_same_window(self):
+        # 숏 진입 1.0 · TP1 0.88(−12%) 50% · 그 뒤 저가 0.84로 extreme 갱신 → 트레일 3%(×1.03) 0.8652
+        # 다음 봉 종가 0.87 ≥ 0.8652 → TRAIL_STOP
+        p = {"inst_id": "TEST-USDT-SWAP", "coin": "TEST", "side": "short", "size_coin": 1000.0,
+             "contracts": 1000.0, "entry_px_usdt": 1.0, "entry_px_eff_usdt": 1.0, "mark_px_usdt": 1.0,
+             "leverage": 2.0, "margin_usdt": 500.0, "cost_krw": 675_000.0, "liq_px_usdt": 1.48,
+             "stop_px_usdt": 1.04, "extreme_px_usdt": 1.0, "funding_usdt": 0.0, "last_funding_ts_ms": 0,
+             "tp1_done": False, "opened_at_kst": engine.iso_kst(self.now)}
+        minutes = [
+            {"ts": 1000, "o": 0.90, "h": 0.91, "l": 0.875, "c": 0.88, "confirm": True},
+            {"ts": 2000, "o": 0.88, "h": 0.89, "l": 0.84, "c": 0.85, "confirm": True},
+            {"ts": 3000, "o": 0.85, "h": 0.88, "l": 0.84, "c": 0.87, "confirm": True},
+        ]
+        ev = engine.evaluate_perp_intrabar_sequence(p, minutes, 0, 10_000, self.cfg)
+        self.assertEqual([e["reason"] for e in ev], ["TAKE_PROFIT_1", "TRAIL_STOP"])
+        self.assertAlmostEqual(ev[0]["price"], 0.88, places=8)
+        self.assertAlmostEqual(ev[0]["fraction"], 0.5)
+        self.assertEqual(ev[1]["trigger_ms"], 3000)
+        self.assertAlmostEqual(ev[1]["price"], 0.87, places=8)
+        self.assertTrue(p["tp1_done"])
+        self.assertAlmostEqual(p["extreme_px_usdt"], 0.84, places=8)
+        self.assertAlmostEqual(p["stop_px_usdt"], 0.84 * 1.03, places=8)
 
 
 class PerpSleeveTest(unittest.TestCase):

@@ -17,6 +17,8 @@ Jene — 1주일 모의투자 대결 엔진 (PAPER ONLY)
         v1.3.1: 로테이션 가드 — 슬롯이 정확히 가득 찼을 때(보유 = 최대 슬롯)만 교체한다. 국면 하향으로
                 상한 초과 보유가 된 상태(len > max_pos)에서는 매도 후 교체 매수가 불가능하므로 로테이션을 발동하지
                 않는다(강제 축소 없음 — 기존 손절·수익보호·트레일·시간손절만 작동).
+        v1.3.2: 장중 1분봉 부분 익절 뒤 나머지 분봉 순회 — TP1/TP2 체결에서 멈추지 않고 같은 창의
+                남은 분봉으로 고점·트레일링·손절·다음 목표를 계속 판정한다(현물·OKX perp 공통).
 - 산출물(state.json, trades.jsonl, equity_curve.csv, briefing_latest.md)은 모두 원자적 쓰기.
 
 사용법:
@@ -1066,6 +1068,35 @@ def evaluate_intrabar(pos: dict, minutes: list[dict], since: datetime, now: date
     return None
 
 
+def evaluate_intrabar_sequence(pos: dict, minutes: list[dict], since: datetime, now: datetime,
+                               cfg: dict) -> list[dict]:
+    """v1.3.2: 한 회차 1분봉 창을 부분 익절 뒤에도 끝까지 순회한다.
+
+    v1.3.1까지는 evaluate_intrabar가 첫 트리거에서 바로 반환해, TP1(40%) 체결 뒤 같은 창의
+    남은 분봉을 고점·트레일링·손절 판정에 쓰지 않았다(103회차 HOLO가 13:23 TP1 뒤 13:29
+    고가 56.4를 놓쳐 peak 54.0·트레일 49.68에 머문 사례). 이제 TP1·TP2 같은 부분 익절 뒤에는
+    그 트리거 분의 다음 분부터 남은 창을 다시 순회해 고점 갱신·트레일 손절·다음 목표를 계속
+    판정한다(같은 분에 손절·익절이 겹치면 evaluate_intrabar가 손절을 먼저 적용하는 원칙은 그대로).
+    pos의 tp1_done·tp2_done은 여기서 갱신한다. 반환: 시간순 트리거 목록(최대 3건).
+    """
+    out: list[dict] = []
+    scan_since = since
+    for _ in range(3):  # TP1 → TP2 → 손절(또는 TP2 → 손절) 최대 3건
+        res = evaluate_intrabar(pos, minutes, scan_since, now, cfg)
+        if not res:
+            break
+        out.append(res)
+        if res["reason"] == "TAKE_PROFIT_1":
+            pos["tp1_done"] = True
+        elif res["reason"] == "TAKE_PROFIT_2":
+            pos["tp2_done"] = True
+        if res["reason"] in ("TAKE_PROFIT_1", "TAKE_PROFIT_2") and float(res["fraction"]) < 1.0:
+            scan_since = to_kst(res["trigger_kst"])
+            continue
+        break
+    return out
+
+
 def _rotation_band(rc: dict) -> tuple[float, float]:
     """로테이션 수익률 밴드 (하한, 상한) %. v1.2.0은 band_low_pct/band_high_pct, 레거시는 ±band_pct."""
     if "band_low_pct" in rc or "band_high_pct" in rc:
@@ -1344,6 +1375,28 @@ def evaluate_perp_intrabar(p: dict, minutes: list[dict], since_ms: int, now_ms: 
                 return {"fraction": float(pk["tp1_sell_fraction"]), "reason": "TAKE_PROFIT_1",
                         "price": round(price, 10), "trigger_ms": ts, "fill_basis": basis, "intrabar": True}
     return None
+
+
+def evaluate_perp_intrabar_sequence(p: dict, minutes: list[dict], since_ms: int, now_ms: int,
+                                    cfg: dict) -> list[dict]:
+    """v1.3.2: OKX perp 1분봉도 TP1 부분 익절 뒤 같은 창의 남은 확정 봉을 계속 순회한다.
+    (v1.3.1까지는 TP1 트리거에서 멈춰 나머지 창의 극단값·트레일링·손절을 갱신하지 않았다.)
+    p의 tp1_done은 여기서 갱신한다. 반환: 시간순 트리거 목록(최대 2건: TP1 → 손절/청산).
+    """
+    out: list[dict] = []
+    scan_since = since_ms
+    for _ in range(2):
+        res = evaluate_perp_intrabar(p, minutes, scan_since, now_ms, cfg)
+        if not res:
+            break
+        out.append(res)
+        if res["reason"] == "TAKE_PROFIT_1":
+            p["tp1_done"] = True
+        if res["reason"] == "TAKE_PROFIT_1" and float(res["fraction"]) < 1.0:
+            scan_since = int(res["trigger_ms"])
+            continue
+        break
+    return out
 
 
 def settle_perp_funding(pos: dict, history: list, now_ms: int, px_lookup) -> float:
@@ -1709,7 +1762,8 @@ def strategy_summary(cfg: dict) -> str:
     if ib.get("enabled", False):
         intrabar_txt = ("장중 1분봉 체결(전방 한정): 보유 종목은 직전 회차 이후~현재 1분봉을 시간순 순회해 고가(high)로 고점·수익보호·트레일링을 갱신하고, "
                         "low가 손절선 이하인 첫 분에 손절(분 시가가 손절선 아래면 시가 체결), high가 TP1/TP2 목표가 이상인 첫 분에 익절(max(목표가, 분 시가)) — "
-                        "같은 분에 걸리면 손절 우선. 분봉 조회 실패 시 경고 로그 후 스냅샷 가격으로 대체. ")
+                        "같은 분에 걸리면 손절 우선. 부분 익절(TP1/TP2) 뒤에도 같은 창의 남은 분봉으로 고점·트레일링·손절·다음 목표를 계속 판정한다. "
+                        "분봉 조회 실패 시 경고 로그 후 스냅샷 가격으로 대체. ")
     else:
         intrabar_txt = ""
     band_low, band_high = _rotation_band(rot)
@@ -1744,7 +1798,7 @@ def _perp_summary_txt(cfg: dict) -> str:
     if not sc.get("enabled", False):
         return " OKX 무기한선물 슬리브는 꺼져 있다."
     return (
-        f" v1.3.1 멀티 베뉴(v1.3.0 도입) — Upbit 현물과 별도로 OKX USDT 무기한선물 숏 슬리브 운영: 레버리지 {float(pk['leverage']):g}배, "
+        f" v1.3.2 멀티 베뉴(v1.3.0 도입) — Upbit 현물과 별도로 OKX USDT 무기한선물 숏 슬리브 운영: 레버리지 {float(pk['leverage']):g}배, "
         f"회당 증거금 평가액의 {float(pk['margin_pct_per_slot']):g}%(최대 {int(pk['max_positions'])}슬롯·총 {float(pk['max_total_margin_pct']):g}%), "
         f"OKX 공개 API만 시세·펀딩비·OI 조회(수수료 {pk['fee_pct']}% + 슬리피지 {pk['slippage_pct']}%, 펀딩비는 funding-rate-history 실측 realizedRate 정산, 강제청산은 OKX 격리 공식). "
         f"숏 신호는 약세 미러 점수(윗꼬리 WPI5 음수 {float(w.get('wick', 0))*100:.0f}% · 거래대금 급증 {float(w.get('volume', 0))*100:.0f}% · 약세 모멘텀 {float(w.get('momentum', 0))*100:.0f}% · 유동성 {float(w.get('liquidity', 0))*100:.0f}% · 약세 RS {float(w.get('rs', 0))*100:.0f}%) ≥{float(sc.get('min_score', 60)):g}점 + "
@@ -2063,16 +2117,11 @@ def run_cycle(cfg: dict, args) -> int:
                         trades.append({"type": "event", "ts_kst": iso_kst(now), "side": "HOLD",
                                        "event": "INTRABAR_FALLBACK", "detail": msg})
                     else:
-                        res = evaluate_intrabar(pos, minutes, since, now, cfg)
-                        if res:
+                        for res in evaluate_intrabar_sequence(pos, minutes, since, now, cfg):
                             execute_sell(
                                 state, pos, res["price"], res["fraction"], res["reason"], now, cfg, trades,
                                 note=f"장중 1분봉 트리거 {res['trigger_kst']} ({res['fill_basis']})",
                                 intrabar=True, trigger_kst=res["trigger_kst"], fill_basis=res["fill_basis"])
-                            if res["reason"] == "TAKE_PROFIT_1":
-                                pos["tp1_done"] = True
-                            elif res["reason"] == "TAKE_PROFIT_2":
-                                pos["tp2_done"] = True
                             done_intrabar = True
                 if done_intrabar:
                     continue
@@ -2115,14 +2164,11 @@ def run_cycle(cfg: dict, args) -> int:
                                    "detail": f"{pos['coin']} 펀딩 정산 {added:+.6f} USDT ({added * fx:+,.1f}원)"})
             exited = False
             if mins:
-                res = evaluate_perp_intrabar(pos, mins, since_ms, now_ms, cfg)
-                if res:
+                for res in evaluate_perp_intrabar_sequence(pos, mins, since_ms, now_ms, cfg):
                     trig_kst = iso_kst(datetime.fromtimestamp(res["trigger_ms"] / 1000.0, KST))
                     perp_close(state, pos, res["price"], res["fraction"], fx, now, cfg, trades, res["reason"],
                                note=f"OKX 1분봉 트리거 {trig_kst} ({res['fill_basis']})",
                                intrabar=True, trigger_ms=res["trigger_ms"], fill_basis=res["fill_basis"])
-                    if res["reason"] == "TAKE_PROFIT_1":
-                        pos["tp1_done"] = True
                     exited = True
             if exited:
                 continue

@@ -1,6 +1,6 @@
 {
   "name": "Jene",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "mode": "PAPER_ONLY",
   "competition": {
     "title": "Jene 1주일 모의투자 대결 (5,000,000 KRW → 10,000,000 KRW)",
@@ -155,7 +155,7 @@
       "enabled": true,
       "minute_count": 60,
       "stop_confirm": "minute_close",
-      "note": "v1.2.0 장중 1분봉 체결 정확도(전방 한정): 보유 종목만 직전 회차 이후~현재 1분봉을 시간순 순회. high로 peak·+8% 수익보호·트레일링 갱신, high≥TP1/TP2 목표가 첫 분에 익절(체결가 max(목표가, 분 시가)). v1.3.0: 손절은 1분봉 '종가 확인'(stop_confirm=minute_close) — low가 손절선을 찍어도 그 분 종가가 손절선 위로 돌아오면 털지 않고(윗/아래꼬리 손절 방지), 종가가 손절선 이하일 때 그 종가에 체결한다. stop_confirm 미설정 레거시는 이전 방식(low 터치 즉시, stop_price 체결)으로 폴백. 분봉 조회 실패 시 경고 로그 후 스냅샷 가격 폴백."
+      "note": "v1.2.0 장중 1분봉 체결 정확도(전방 한정): 보유 종목만 직전 회차 이후~현재 1분봉을 시간순 순회. high로 peak·+8% 수익보호·트레일링 갱신, high≥TP1/TP2 목표가 첫 분에 익절(체결가 max(목표가, 분 시가)). v1.3.0: 손절은 1분봉 '종가 확인'(stop_confirm=minute_close) — low가 손절선을 찍어도 그 분 종가가 손절선 위로 돌아오면 털지 않고(윗/아래꼬리 손절 방지), 종가가 손절선 이하일 때 그 종가에 체결한다. stop_confirm 미설정 레거시는 이전 방식(low 터치 즉시, stop_price 체결)으로 폴백. 분봉 조회 실패 시 경고 로그 후 스냅샷 가격 폴백. v1.3.2: 부분 익절(TP1/TP2)로 evaluate_intrabar가 반환해도 그 트리거 분 다음부터 같은 창의 남은 분봉을 계속 순회해 고점·트레일링·손절·다음 목표를 판정한다(현물 evaluate_intrabar_sequence·OKX perp evaluate_perp_intrabar_sequence). v1.3.1까지는 첫 TP1에서 멈춰 남은 창의 고가·트레일 손절을 놓쳤다."
     }
   },
   "paths": {
