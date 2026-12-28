@@ -139,6 +139,9 @@ class Whole(unittest.TestCase):
         b = self.make(); self.mk.t = (self.mk.t // (24 * H)) * 24 * H + 22 * H + 29 * M; b.m["marked"] = self.mk.t; self.run_min(b, 3); d = json.loads(Path(self.d.name, "daily.jsonl").read_text().splitlines()[0]); self.assertEqual(d["at_kst"][11:16], "07:30")
         self.assertEqual([m["basis"] for m in self.marks()].count("07:30"), 1)
 
+    def test_lower_target_from_settings_stops_there(self):
+        b = self.make(lambda m: 100 * (1 if m < 60 else 1.003 ** (m - 60)), goal_krw=6_000_000); self.run_min(b, 120); self.assertEqual(b.m["status"], "target_reached"); self.assertTrue(6e6 <= b.m["equity"] < 6.3e6); self.assertEqual([x for x in self.rows() if x["kind"] == "swap"][-1]["reason"], "목표 600만원"); self.clean()
+
     def test_values_are_still_marked_after_the_target_is_reached(self):
         b = self.make(lambda m: 100 * (1 if m < 60 else 1.003 ** (m - 60)), strategy=dict(CFG["strategy"], take_at=0)); self.run_min(b, 240); self.assertEqual(b.m["status"], "target_reached"); n = len(self.rows()); end = b.m["end"] = T0 + 9 * H
         self.mk.t = end + 17 * M; b.loop(5); self.assertTrue(b.m["closed"]); self.assertEqual(b.m["status"], "target_reached"); self.assertEqual(len(self.rows()), n); self.assertEqual(self.marks()[-1]["basis"], "라운드 종료"); self.clean()

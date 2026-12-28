@@ -1,1 +1,1 @@
-main2 --seconds 200 --drill ETH-USDT-SWAP --hold 30
+none

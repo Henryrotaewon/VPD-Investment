@@ -249,7 +249,7 @@ class Bot:
         self.b.usable(q, now, 0, True)
         eq, by = self.equity({k: q}); self.mark_equity(eq, by, now); t["entry"] = self.b.s["pos"][k]["entry"]; t["px"] = px
         if eq >= self.cfg["goal_krw"] * 1.002:
-            return self.exit("목표 1,000만원")
+            return self.exit(f"목표 {self.cfg['goal_krw'] // 10_000:,}만원")
         line = S.stop_line(t, self.p)
         if t.get("hit") or s * (px - line) <= 0:
             return self.exit(t.get("hit") or ("본전 손절" if t["took"] else "추적 손절"))
