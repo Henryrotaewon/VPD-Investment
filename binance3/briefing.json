@@ -4,23 +4,33 @@
  "mode": "paper",
  "dry_run": true,
  "note": "예행 기록이며 대회 성적이 아님",
- "updated_at": "2026-12-28T12:56:26.512+09:00",
+ "updated_at": "2026-12-28T12:57:28.822+09:00",
  "started_at": "2026-12-28T12:56:26.267+09:00",
  "ends_at": "2027-01-04T12:57:26.267+09:00",
  "status": "running",
  "start_krw": 5000000,
- "equity_krw": 4988158,
- "return_pct": -0.24,
- "max_drawdown_pct": 0.24,
+ "equity_krw": 4986813,
+ "return_pct": -0.26,
+ "max_drawdown_pct": 0.26,
  "by_place_krw": {
-  "upbit": 4988158
+  "upbit": 0,
+  "binance": 4986813
  },
  "positions": [],
  "orders": 0,
- "ledger_lines": 2,
- "ledger_hash": "673ecc6bdad6259cfd602a66188d8de9c2c348db9bbafa24159b7678e5fbdb5d",
+ "ledger_lines": 4,
+ "ledger_hash": "37ff4d8838c1ea32b633ea7841597e9469a09b6e53768904a7c0d0651f8a8275",
  "usdtkrw": 1346.5,
- "last_scan": null,
+ "last_scan": {
+  "time_kst": "2026-12-28T12:56:48.181+09:00",
+  "coins": 20,
+  "btc_24h_pct": -1.41,
+  "pick": null,
+  "score": null,
+  "too_thin": [
+   "BTW-USDT-SWAP"
+  ]
+ },
  "strategy": {
   "name": "r2-v1",
   "fast": 24,
