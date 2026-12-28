@@ -7,6 +7,7 @@ st = json.load(open(os.path.join(HERE, "state.json"), encoding="utf-8"))
 cash = st["start_capital"]
 spot = {}
 lev_margin = 0.0
+lev_leverage = 5.0
 fees = 0.0
 events = [json.loads(l) for l in open(os.path.join(HERE, "ledger.jsonl"), encoding="utf-8")]
 voided = set()
@@ -27,12 +28,22 @@ for ev in events:
         # margin + opening fee (margin*lev*0.05%) left cash
         fee = ev["margin"] * ev.get("leverage", 5) * 0.0005  # v4: 8x opens must audit correctly
         cash -= ev["margin"] + fee; fees += fee; lev_margin = ev["margin"]
+        lev_leverage = ev.get("leverage", 5)
     elif t == "arb":
         cash += ev["profit"]; fees += ev["fee"]
+    elif t == "transfer_fee":  # v10 rebalancing withdrawal/transfer fee
+        cash -= ev["fee"]; fees += ev["fee"]
     elif t == "funding":
         lev_margin -= ev["krw"]; fees += ev["krw"]
     elif t == "lev_close":
-        cash += ev.get("value", 0); lev_margin = 0.0
+        # agent deducts the closing fee (margin*lev*0.05%) from the payout;
+        # older events did not record it, so reconstruct margin from value/pnl
+        fee = ev.get("fee")
+        if fee is None and ev.get("pnl_pct_margin") is not None and ev.get("value"):
+            margin_at_close = ev["value"] / (1 + ev["pnl_pct_margin"])
+            fee = margin_at_close * lev_leverage * 0.0005
+        fee = fee or 0.0
+        cash += ev.get("value", 0) - fee; fees += fee; lev_margin = 0.0
 ok = True
 def check(name, a, b, tol=1.0):
     global ok
