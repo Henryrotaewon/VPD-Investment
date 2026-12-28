@@ -1,0 +1,19 @@
+{
+ "lines": 59,
+ "ok": true,
+ "issues": [],
+ "balances": {
+  "upbit": {
+   "KRW": 0.07187679968774319,
+   "USDT": 0.0
+  },
+  "okx": {
+   "USDT": 3693.8933918800008
+  }
+ },
+ "positions": {
+  "okx|BTW-USDT-SWAP": -28719.0
+ },
+ "last_hash": "bf28b065dfb976f5f85f1ba7275be7f59f5c7ae97181175c70d26741de49a7c0",
+ "candle_checked": 55
+}
