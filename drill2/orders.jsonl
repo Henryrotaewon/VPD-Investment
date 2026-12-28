@@ -1,0 +1,1 @@
+{"time_kst": "2026-12-28T12:38:14.547+09:00", "symbol": "ETH-USDT-SWAP", "side": "buy", "reduce_only": false, "asked": 47.19465536201792, "filled": 46.239, "average": 1560.474221112048, "first_best": 1560.42, "impact_bp": 0.35, "seconds": 3.6, "notional_usdt": 72155, "reason": "예행 시험 진입", "dry_run": true}
