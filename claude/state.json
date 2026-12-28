@@ -5,17 +5,17 @@
  "status": "running",
  "wallet_krw": 4839768.906544236,
  "position": null,
- "last_signal_hour": 499564,
+ "last_signal_hour": 499565,
  "trades": 5,
- "usdtkrw": 1347.5,
- "last_ok_ms": 1798433401907,
+ "usdtkrw": 1347.0,
+ "last_ok_ms": 1798434010023,
  "fx_sources": {
   "upbit": 1347.0,
-  "bithumb": 1348.0
+  "bithumb": 1347.0
  },
  "last_scan": {
-  "time_kst": "2026-12-28T13:00:12+09:00",
-  "btc_24h_pct": -1.42,
+  "time_kst": "2026-12-28T14:00:10+09:00",
+  "btc_24h_pct": -1.74,
   "pick": null,
   "score": null
  },
