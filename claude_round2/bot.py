@@ -273,7 +273,13 @@ class Bot:
             return
         cands, btc = S.rank(hours, self.p); self.m["hour"] = hour; best, thin = None, []
         for c in cands[:6]:                                      # 호가가 얇아 급할 때 빠져나오기 어려운 종목은 건너뛰고 다음으로 강한 것을 본다
-            if self.deep(c):
+            try:
+                ok = self.deep(c)
+            except Reject:
+                ok = False
+            except Gap:
+                self.m["hour"] = None; raise
+            if ok:
                 best = c; break
             thin.append(c[0])
         self.m["scan"] = dict(time_kst=iso(self.mk.now()), coins=len(hours), btc_24h_pct=round((2.718281828459045 ** btc - 1) * 100, 2), pick=best and best[0], score=best and round(best[1], 2), too_thin=thin)
