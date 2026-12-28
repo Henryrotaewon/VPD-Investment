@@ -98,6 +98,14 @@ class Whole(unittest.TestCase):
         for cfg in (dict(CFG, confirmed=False, start_kst="2020-01-01T00:00:00+09:00"), dict(CFG, confirmed=True, start_kst="2099-01-01T00:00:00+09:00")):
             f = Path(self.d.name) / "s.json"; f.write_text(json.dumps(cfg)); sys.argv = ["bot.py", "--out", self.d.name + "/real", "--seconds", "1", "--settings", str(f)]; self.assertEqual(B.main(), 0); self.assertFalse((Path(self.d.name) / "real" / "ledger.jsonl").exists())
 
+    def test_job_started_early_waits_and_opens_the_ledger_at_the_exact_time(self):
+        mk = Fake(); keep = (B.Live, B.time.sleep, sys.argv); self.addCleanup(lambda: (setattr(B, "Live", keep[0]), setattr(B.time, "sleep", keep[1]), setattr(sys, "argv", keep[2])))
+        B.Live = lambda: mk; B.time.sleep = mk.sleep; start = mk.t + 3 * H; keep_loop = B.Bot.loop; self.addCleanup(lambda: setattr(B.Bot, "loop", keep_loop)); B.Bot.loop = lambda s, n: s.tick()
+        f = Path(self.d.name) / "s.json"; f.write_text(json.dumps(dict(CFG, confirmed=True, start_kst=B.iso(start), end_kst=B.iso(start + 168 * H))))
+        sys.argv = ["bot.py", "--out", self.d.name + "/real", "--seconds", "1", "--settings", str(f), "--wait", "19000"]; self.assertEqual(B.main(), 0)
+        r = [json.loads(x) for x in Path(self.d.name, "real", "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertGreaterEqual(r[0]["ms"], start); self.assertLess(r[0]["ms"], start + 2000); self.assertEqual(r[0]["amount"], 5e6); self.assertNotIn("dry_run", r[-1]); self.assertEqual(audit.audit(r, CFG)[0], [])
+
 
 if __name__ == "__main__":
     unittest.main()

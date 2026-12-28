@@ -327,13 +327,16 @@ def drill(bot, names, hold):
 
 def main():
     a = argparse.ArgumentParser(); a.add_argument("--out", required=True); a.add_argument("--seconds", type=int, required=True); a.add_argument("--settings", default=str(HERE / "settings.json"))
-    a.add_argument("--dry", action="store_true"); a.add_argument("--drill", default=""); a.add_argument("--hold", type=int, default=20); a.add_argument("--git"); a = a.parse_args()
+    a.add_argument("--dry", action="store_true"); a.add_argument("--drill", default=""); a.add_argument("--hold", type=int, default=20); a.add_argument("--wait", type=int, default=0, help="시작까지 이만큼(초) 안이면 기다렸다 시작"); a.add_argument("--git"); a = a.parse_args()
     cfg = json.loads(Path(a.settings).read_text(encoding="utf-8")); dry = a.dry or bool(a.drill); mk = Live(); now = mk.now()
     if not dry:
         if not cfg["confirmed"]:
             print("원칙과 시작 시각이 확정되지 않아(confirmed=false) 대회 장부를 시작하지 않음"); return 0
-        if now < ms(cfg["start_kst"]):
+        wait = ms(cfg["start_kst"]) - now
+        if wait > a.wait * 1000:
             print("시작 시각 전"); return 0
+        while wait > 0:                                          # 시작 직전에 켜진 작업은 정각까지 기다린다. 그 전에는 장부를 만들지 않는다
+            time.sleep(min(20, wait / 1000 + .05)); now = mk.now(); wait = ms(cfg["start_kst"]) - now
     if a.drill:
         cfg = dict(cfg, funding_in=dict(cfg["funding_in"], minutes=.2))        # 예행에서는 전송 잠금을 12초로 줄여 시험한다
     bot = Bot(cfg, mk, a.out, dry, a.git)

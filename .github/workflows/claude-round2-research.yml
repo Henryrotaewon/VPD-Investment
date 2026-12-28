@@ -1,0 +1,19 @@
+name: Claude Round 2 Research
+on:
+  push:
+    branches: [claude-round2]
+    paths: ['claude_round2/research/contest*.py', 'claude_round2/research/data_run.txt', '.github/workflows/claude-round2-research.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - id: d
+        run: echo "run=$(head -1 claude_round2/research/data_run.txt)" >> "$GITHUB_OUTPUT"; echo "py=$(sed -n 2p claude_round2/research/data_run.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with: {run-id: '${{ steps.d.outputs.run }}', github-token: '${{ github.token }}', path: data}
+      - run: python3 -m pip install -q numpy numba && python3 claude_round2/research/${{ steps.d.outputs.py }} data

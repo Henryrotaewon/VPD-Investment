@@ -17,7 +17,7 @@ jobs:
       - run: claude_round2/open_ledger.sh claude-round2-dryrun
       - name: Dry run
         run: |
-          read -r name args < claude_round2/dryrun.txt
+          read -r name args < claude_round2/dryrun.txt; [ "$name" = none ] && exit 0
           python3 claude_round2/bot.py --out "$RUNNER_TEMP/ledger/$name" --git "$RUNNER_TEMP/ledger" $args
           python3 claude_round2/audit.py --out "$RUNNER_TEMP/ledger/$name" --online
       - name: Keep the audit
