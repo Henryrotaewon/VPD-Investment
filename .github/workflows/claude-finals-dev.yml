@@ -1,0 +1,38 @@
+name: Claude Finals Dev
+# 본선 봇 시험과 예행 (claude-finals-dev 브랜치에서만, main에는 넣지 않음). 예행 기록은 claude-finals-dryrun 브랜치에 쌓이고 대회 성적이 아니다.
+on:
+  push:
+    branches: [claude-finals-dev]
+    paths: ['claude_round2/**', '.github/workflows/claude-finals-dev.yml', 'rehearsal/**']
+permissions:
+  contents: write
+  actions: read
+concurrency: {group: 'claude-finals-dev', cancel-in-progress: false}
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs: {what: '${{ steps.w.outputs.what }}'}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s claude_round2/tests
+      - id: w
+        run: echo "what=$(cat rehearsal/what.txt)" >> "$GITHUB_OUTPUT"
+  research:
+    needs: pick
+    if: contains(needs.pick.outputs.what, 'research')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {run-id: 52211060335, github-token: '${{ github.token }}', path: data}
+      - run: python3 -m pip install -q numpy numba && python3 claude_round2/research/contest6.py data
+  rehearse:
+    needs: pick
+    if: contains(needs.pick.outputs.what, 'rehearse')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: claude_round2/open_ledger.sh claude-finals-dryrun
+      - run: rehearsal/run.sh
