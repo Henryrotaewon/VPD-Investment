@@ -1,0 +1,14 @@
+name: Claude Round 2 Dev
+# 2라운드 봇 준비용 (claude-round2 브랜치에서만). 1라운드 작업, 장부와 무관하다.
+on:
+  push:
+    branches: [claude-round2]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 claude_round2/research/probe_okx.py
