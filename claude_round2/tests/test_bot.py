@@ -77,6 +77,25 @@ class Whole(unittest.TestCase):
         c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 3); r = [x for x in self.rows() if x["kind"] == "swap" and x["reduce_only"]]
         self.assertIn("1분봉", r[0]["reason"]); self.assertAlmostEqual(r[0]["price"], 100, delta=.3); self.clean()
 
+    def test_job_killed_while_entering_is_picked_up_with_its_stop(self):
+        b = self.make(); keep = b.adopt; b.adopt = lambda: (_ for _ in ()).throw(KeyboardInterrupt())
+        with self.assertRaises(KeyboardInterrupt): self.run_min(b, 45)
+        self.assertTrue(b.b.s["pos"]); self.assertIsNone(b.m["trade"]); n = len(self.rows())
+        c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 2); self.assertEqual(c.m["trade"]["sym"], X); self.assertEqual(len(self.rows()), n); self.assertEqual(len(c.b.s["pos"]), 1); self.clean()
+
+    def test_stop_still_works_when_the_krw_rate_is_down(self):
+        b = self.make(lambda m: 100 if m < 55 else 90); self.run_min(b, 50); self.assertTrue(b.m["trade"])
+        def down(): raise Gap("업비트 끊김")
+        self.mk.fx = down; b.fx_at = 0; self.run_min(b, 7); self.assertFalse(b.b.s["pos"]); self.clean()
+
+    def test_closing_continues_after_an_outage_in_the_middle(self):
+        b = self.make(lambda m: 100 if not 55 <= m < 55.2 else 94); self.run_min(b, 54); full = abs(b.b.s["pos"]["okx|" + X]["qty"]); book, n = self.mk.book, [0]
+        def thin(sym, sz=400):
+            q = book(sym); q["bids"] = [(p, 5.0 + self.mk.seq % 3) for p, _ in q["bids"]]; n[0] += 1
+            if b.m["trade"] and b.m["trade"].get("hit") and n[0] % 5 == 0: raise Gap("끊김")
+            return q
+        self.mk.book = thin; self.run_min(b, 5); self.assertFalse(b.b.s["pos"]); r = [x for x in self.rows() if x["kind"] == "swap" and x["reduce_only"]]; self.assertGreater(len(r), 1); self.assertAlmostEqual(sum(x["qty"] for x in r), full); self.clean()
+
     def test_no_trade_while_data_is_down(self):
         b = self.make(); self.run_min(b, 45); n = len(self.rows()); self.mk.down = True; self.run_min(b, 5); self.assertEqual(len(self.rows()), n); self.mk.down = False; self.run_min(b, 2); self.assertTrue(b.m["trade"]); self.clean()
 
@@ -100,7 +119,7 @@ class Whole(unittest.TestCase):
 
     def test_job_started_early_waits_and_opens_the_ledger_at_the_exact_time(self):
         mk = Fake(); keep = (B.Live, B.time.sleep, sys.argv); self.addCleanup(lambda: (setattr(B, "Live", keep[0]), setattr(B.time, "sleep", keep[1]), setattr(sys, "argv", keep[2])))
-        B.Live = lambda: mk; B.time.sleep = mk.sleep; start = mk.t + 3 * H; keep_loop = B.Bot.loop; self.addCleanup(lambda: setattr(B.Bot, "loop", keep_loop)); B.Bot.loop = lambda s, n: s.tick()
+        B.Live = lambda: mk; B.time.sleep = mk.sleep; start = mk.t + 3 * H; keep_loop = B.Bot.loop; self.addCleanup(lambda: setattr(B.Bot, "loop", keep_loop)); B.Bot.loop = lambda s, n, f=None: s.tick()
         f = Path(self.d.name) / "s.json"; f.write_text(json.dumps(dict(CFG, confirmed=True, start_kst=B.iso(start), end_kst=B.iso(start + 168 * H))))
         sys.argv = ["bot.py", "--out", self.d.name + "/real", "--seconds", "1", "--settings", str(f), "--wait", "19000"]; self.assertEqual(B.main(), 0)
         r = [json.loads(x) for x in Path(self.d.name, "real", "ledger.jsonl").read_text(encoding="utf-8").splitlines()]

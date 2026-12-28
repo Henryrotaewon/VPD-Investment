@@ -49,7 +49,14 @@ class Bot:
     def publish(self, why="", every=600):
         if not self.git or (not why and time.time() - self.pub < every):
             return
-        self.pub = time.time(); r = lambda *a: subprocess.run(["git", "-C", self.git, *a], capture_output=True, text=True)
+        self.pub = time.time()
+
+        def r(*a):
+            try:
+                return subprocess.run(["git", "-C", self.git, *a], capture_output=True, text=True, timeout=45)
+            except subprocess.TimeoutExpired:
+                return subprocess.CompletedProcess(a, 124)
+
         r("add", "-A")
         if r("diff", "--cached", "--quiet").returncode:
             r("commit", "-qm", f"{'예행 ' if self.dry else ''}라운드2 장부 {iso(self.mk.now())[:16]} {why}".strip())
@@ -62,7 +69,13 @@ class Bot:
     # ------------------------------------------------------------ 값
     def rate(self):
         if time.time() - self.fx_at > 20:
-            self.fx, ts = self.mk.fx(); self.fx_at = time.time(); self.m["fx"], self.m["fx_ts"] = self.fx, ts
+            try:
+                self.fx, ts = self.mk.fx(); self.m["fx"], self.m["fx_ts"] = self.fx, ts
+            except Gap as e:                                      # 환율이 끊겨도 손절은 해야 하므로 마지막 값을 쓰고 적어 둔다
+                if not self.fx:
+                    raise
+                self.notes.append(f"환율이 끊겨 {iso(self.m['fx_ts'])} 값을 씀: {e}")
+            self.fx_at = time.time()
         return self.fx
 
     def equity(self, quotes):
@@ -79,7 +92,7 @@ class Bot:
             now = self.mk.now()
             if now > end and not reduce:
                 break
-            if reduce and key not in self.b.s["pos"]:
+            if reduce and (key not in self.b.s["pos"] or now - signal > 600_000):      # 10분 넘게 못 닫으면 다음 바퀴에서 다시
                 break
             try:
                 q = self.mk.book(sym); now = self.mk.now(); top = q["asks" if side == "buy" else "bids"][0][0]; first = first or top
@@ -176,6 +189,8 @@ class Bot:
 
     def exit(self, reason, frac=1.0):
         t = self.m["trade"]; sym = t["sym"]; p = self.b.s["pos"][f"okx|{sym}"]; i = self.mk.instruments()[sym]; step = i["lot"] * i["ct"]
+        if frac == 1.0:
+            t["hit"] = t.get("hit") or reason                    # 닫다가 끊겨도 이어서 끝까지 닫는다
         qty = abs(p["qty"]) if frac == 1.0 else max(step, int(abs(p["qty"]) * frac / step) * step)
         self.work(sym, "sell" if t["side"] > 0 else "buy", qty, reason, True, self.p["exit_band"], 60)
         if f"okx|{sym}" not in self.b.s["pos"]:
@@ -222,12 +237,18 @@ class Bot:
         if lev < 1:
             self.notes.append(f"{sym} 배율 {lev}, 열지 않음"); return False
         nf = self.mk.next_funding(sym)[0]; now = self.mk.now()
-        got = self.work(sym, "buy" if side > 0 else "sell", eq * lev / px, reason, False, self.p["entry_band"], seconds or self.p["entry_seconds"], lev, tiers, dict(strategy=self.p["name"], stop_frac=stop))
-        if not got:
-            return False
-        e = self.b.s["pos"][f"okx|{sym}"]["entry"]; now = self.mk.now(); self.m["orders"] += 1
-        t = self.m["trade"] = dict(sym=sym, side=side, stop=stop, best=e, took=False, entry=e, lev=lev, opened=now, checked=now // MIN * MIN + MIN, funding=nf, px=e)
-        t["line0"] = S.stop_line(t, self.p); self.flush(); self.publish(f"{sym} 진입"); return True
+        self.m["pending"] = dict(sym=sym, side=side, stop=stop, lev=lev, funding=nf); self.flush()
+        self.work(sym, "buy" if side > 0 else "sell", eq * lev / px, reason, False, self.p["entry_band"], seconds or self.p["entry_seconds"], lev, tiers, dict(strategy=self.p["name"], stop_frac=stop))
+        return self.adopt()
+
+    def adopt(self):
+        """체결된 포지션에 손절선을 붙인다. 진입하는 도중에 작업이 끊겼어도 다음 작업이 여기서 이어받는다."""
+        d = self.m.pop("pending", None)
+        if not d or f"okx|{d['sym']}" not in self.b.s["pos"]:
+            self.flush(); return False
+        e = self.b.s["pos"][f"okx|{d['sym']}"]["entry"]; now = self.mk.now(); self.m["orders"] += 1
+        t = self.m["trade"] = dict(sym=d["sym"], side=d["side"], stop=d["stop"], best=e, took=False, entry=e, lev=d["lev"], opened=now, checked=now // MIN * MIN + MIN, funding=d["funding"], px=e)
+        t["line0"] = S.stop_line(t, self.p); self.flush(); self.publish(f"{d['sym']} 진입"); return True
 
     def look(self, now):
         """새 1시간봉이 닫힌 뒤 한 번 신호를 계산한다."""
@@ -248,11 +269,18 @@ class Bot:
         self.m["scan"] = dict(time_kst=iso(self.mk.now()), coins=len(hours), btc_24h_pct=round((2.718281828459045 ** btc - 1) * 100, 2), pick=best and best[0], score=best and round(best[1], 2))
         self.log("scans.jsonl", dict(self.m["scan"], dry_run=self.dry))
         if best:
-            self.enter(best[0], 1 if best[1] > 0 else -1, best[2], f"추세 점수 {best[1]:.2f}")
+            try:
+                self.enter(best[0], 1 if best[1] > 0 else -1, best[2], f"추세 점수 {best[1]:.2f}")
+            except Gap:
+                if not self.m.get("pending"):
+                    self.m["hour"] = None                        # 열기 전에 끊겼으면 이번 시간에 다시 본다
+                raise
 
     # ------------------------------------------------------------ 한 바퀴
     def tick(self):
         now = self.mk.now(); m = self.m; self.b.settle(now); self.funding(now)
+        if m.get("pending") and not m["trade"]:
+            self.adopt()
         if m["trade"]:
             if now >= m["end"]:
                 self.exit("라운드 종료")
@@ -295,9 +323,9 @@ class Bot:
                     status=m["status"], start_krw=self.cfg["start_krw"], equity_krw=m["equity"], return_pct=round((m["equity"] / self.cfg["start_krw"] - 1) * 100, 2), max_drawdown_pct=round(m["mdd"] * 100, 2),
                     by_place_krw=m["by"], positions=pos, orders=m["orders"], ledger_lines=self.b.s["n"], ledger_hash=self.b.s["prev"], usdtkrw=m["fx"], last_scan=m["scan"], strategy=self.p, notes=notes)
 
-    def loop(self, seconds):
+    def loop(self, seconds, stop_file=None):
         stop = time.time() + seconds; bad = 0
-        while time.time() < stop and self.m["status"] == "running":
+        while time.time() < stop and self.m["status"] == "running" and not (stop_file and os.path.exists(stop_file)):
             try:
                 self.tick(); bad = 0
             except (Gap, Reject) as e:                            # 자료가 끊기면 아무것도 체결하지 않고 다시 받는다
@@ -327,7 +355,7 @@ def drill(bot, names, hold):
 
 def main():
     a = argparse.ArgumentParser(); a.add_argument("--out", required=True); a.add_argument("--seconds", type=int, required=True); a.add_argument("--settings", default=str(HERE / "settings.json"))
-    a.add_argument("--dry", action="store_true"); a.add_argument("--drill", default=""); a.add_argument("--hold", type=int, default=20); a.add_argument("--wait", type=int, default=0, help="시작까지 이만큼(초) 안이면 기다렸다 시작"); a.add_argument("--lock", type=float, help="예행에서만: 전송 잠금(분)"); a.add_argument("--git"); a = a.parse_args()
+    a.add_argument("--dry", action="store_true"); a.add_argument("--drill", default=""); a.add_argument("--hold", type=int, default=20); a.add_argument("--wait", type=int, default=0, help="시작까지 이만큼(초) 안이면 기다렸다 시작"); a.add_argument("--lock", type=float, help="예행에서만: 전송 잠금(분)"); a.add_argument("--git"); a.add_argument("--stop-file"); a = a.parse_args()
     cfg = json.loads(Path(a.settings).read_text(encoding="utf-8")); dry = a.dry or bool(a.drill); mk = Live(); now = mk.now()
     if not dry:
         if not cfg["confirmed"]:
@@ -349,7 +377,7 @@ def main():
             bot.b.settle(mk.now()); bot.bring_cash(mk.now()); time.sleep(1)
         drill(bot, a.drill.split(","), a.hold); bot.flush(); put(bot.out / "briefing.json", bot.briefing(mk.now())); bot.publish("예행 끝")
     else:
-        bot.loop(a.seconds)
+        bot.loop(a.seconds, a.stop_file)
     print(json.dumps(bot.briefing(mk.now()), ensure_ascii=False)[:1500]); return 0
 
 

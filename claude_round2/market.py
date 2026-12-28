@@ -35,11 +35,16 @@ class Live:
         """OKX 서버 시각에 맞춘 지금(ms). 호가 나이를 거래소 시각으로 재기 위해서다."""
         if time.time() - self.synced > 600:
             best = None
-            for _ in range(3):
-                a = time.time(); t = int(self.okx("public/time")[0]["ts"]); b = time.time()
-                if best is None or b - a < best[0]:
-                    best = (b - a, t - (a + b) / 2 * 1000)
-            self.offset, self.synced = best[1], time.time()
+            try:
+                for _ in range(3):
+                    a = time.time(); t = int(self.okx("public/time")[0]["ts"]); b = time.time()
+                    if best is None or b - a < best[0]:
+                        best = (b - a, t - (a + b) / 2 * 1000)
+            except Gap:
+                if not self.synced:
+                    raise
+            if best:
+                self.offset, self.synced = best[1], time.time()
         return int(time.time() * 1000 + self.offset)
 
     # ---- OKX 선물

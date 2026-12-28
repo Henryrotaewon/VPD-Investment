@@ -101,7 +101,7 @@ def online(rows):
 if __name__ == "__main__":
     a = argparse.ArgumentParser(); a.add_argument("--out", required=True); a.add_argument("--online", action="store_true"); a = a.parse_args(); d = Path(a.out)
     if not (d / "ledger.jsonl").exists(): print("장부 없음"); sys.exit(0)
-    cfg = json.loads((Path(__file__).parent / "settings.json").read_text(encoding="utf-8")); rows = [json.loads(x) for x in (d / "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+    cfg = json.loads((Path(__file__).parent / "settings.json").read_text(encoding="utf-8")); rows = [json.loads(x) for x in (d / "ledger.jsonl").read_text(encoding="utf-8").rpartition("\n")[0].splitlines()]      # 쓰는 중인 마지막 줄은 뺀다
     bad, end = audit(rows, cfg); res = dict(lines=len(rows), ok=not bad, issues=bad[:20], **end)
     if a.online: res["candle_checked"], more = online(rows); bad += more; res["ok"], res["issues"] = not bad, bad[:20]
-    (d / "audit.json").write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"); print(json.dumps(res, ensure_ascii=False)); sys.exit(2 if bad else 0)
+    t = d / "audit.json.tmp"; t.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"); t.replace(d / "audit.json"); print(json.dumps(res, ensure_ascii=False)); sys.exit(2 if bad else 0)
