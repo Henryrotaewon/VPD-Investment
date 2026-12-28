@@ -22,11 +22,13 @@ def ms(text):
     return int(datetime.fromisoformat(text).timestamp() * 1000)
 
 
-def quote(venue, symbol, bids, asks, ts, recv, seq=None):
-    """한 번 받은 호가. 수량은 코인 단위. ts는 거래소가 찍은 시각, recv는 받은 시각(모두 ms)."""
+def quote(venue, symbol, bids, asks, ts, recv, seq=None, source=None, source_symbol=None, contract_multiplier=1):
+    """한 번 받은 호가. 수량은 코인 단위. ts는 거래소가 찍은 시각, recv는 받은 시각(모두 ms).
+
+    source: 시세를 가져온 거래소와 종목 (2-2 선물 예외에서는 기록하는 거래소 venue와 다르다)."""
     if not bids or not asks or bids[0][0] >= asks[0][0]:
         raise Reject(f"{venue} {symbol} 호가가 비었거나 뒤집힘")
-    return dict(venue=venue, symbol=symbol, bids=bids, asks=asks, ts=ts, recv=recv, seq=seq)
+    return dict(venue=venue, symbol=symbol, bids=bids, asks=asks, ts=ts, recv=recv, seq=seq, source=source or venue, source_symbol=source_symbol or symbol, mult=contract_multiplier)
 
 
 def canon(obj):
@@ -145,7 +147,7 @@ class Book:
 
     @staticmethod
     def _q(q):
-        return dict(exchange_time_kst=iso(q["ts"]), received_kst=iso(q["recv"]), seq=q["seq"], best_bid=q["bids"][0][0], best_ask=q["asks"][0][0])
+        return dict(source=q["source"], symbol=q["source_symbol"], exchange_time_kst=iso(q["ts"]), received_kst=iso(q["recv"]), seq=q["seq"], best_bid=q["bids"][0][0], best_ask=q["asks"][0][0])
 
     # ------------------------------------------------------------ 현물
     def spot(self, now, q, side, qty, quote_asset, signal, reason, limit=None, step=0.0, partial=True, opening=True):
@@ -169,7 +171,7 @@ class Book:
     @staticmethod
     def tier(tiers, qty):
         """거래소가 이 수량에 허용하는 (최대 배율, 유지증거금률). 표 밖이면 열 수 없다."""
-        for hi, lev, mmr in tiers:
+        for hi, lev, mmr, *_ in tiers:
             if qty <= hi * (1 + 1e-9):
                 return lev, mmr
         return 0.0, 1.0
@@ -191,6 +193,10 @@ class Book:
             raise Reject("반대 포지션을 먼저 닫아야 함")
         elif not tiers or not tiers_ms or not lev:
             raise Reject("거래소 배율 한도를 확인하지 못함")
+        elif now - tiers_ms > 5 * 60_000:
+            raise Reject("배율 한도를 확인한 지 5분이 넘음")
+        if p and p["source"] != q["source"]:
+            raise Reject("진입할 때와 다른 거래소 시세")                 # 2-2: 진입부터 청산까지 한 거래소 시세만
 
         def f():
             got, px, taken = self.walk(q, side, qty, limit, step)
@@ -214,23 +220,26 @@ class Book:
                     raise Reject(f"{lev:g}배는 이 크기의 거래소 한도 {top:g}배를 넘음")
                 self._add(v, "USDT", -(fee + extra))
                 self.s["pos"][key] = dict(p or {}, venue=v, symbol=q["symbol"], qty=np, entry=((p["entry"] * have if p else 0.0) + px * sgn * got) / np,
-                                          lev=lev, tiers=tiers, opened=p["opened"] if p else now)
+                                          lev=lev, tiers=tiers, source=q["source"], opened=p["opened"] if p else now)
                 mk = dict(marks or {}); mk[key] = q["bids"][0][0] if np > 0 else q["asks"][0][0]      # 지금 되팔 수 있는 값으로 본다
                 equity = self.bal(v, "USDT") + self.upnl(v, mk)
                 need = sum(abs(x["qty"]) * mk.get(k, x["entry"]) / x["lev"] for k, x in self.s["pos"].items() if x["venue"] == v)
                 if need > equity * (1 + 1e-9):
                     raise Reject(f"개시증거금 부족: {need:.2f} USDT 필요, {equity:.2f} 있음")
                 more = dict(leverage=lev, exchange_max_leverage=top, maintenance_margin_rate=mmr, limit_checked_kst=iso(tiers_ms), initial_margin_usdt=round(need, 4))
+                own = next((t[3:] for t in tiers if abs(np) <= t[0] * (1 + 1e-9)), [])
+                if own:
+                    more["limit_sources"] = own[0]
             self._use(q, side, taken)
-            return self._line(now, "swap", venue=v, symbol=q["symbol"], side=side, reduce_only=reduce_only, qty=got, price=px, fee=fee, extra_cost=extra,
+            return self._line(now, "swap", venue=v, symbol=q["symbol"], side=side, reduce_only=reduce_only, qty=got, price=px, fee=fee, extra_cost=extra, contract_multiplier=q["mult"],
                               realized_usdt=realized, signal_ms=signal, reason=reason, quote=self._q(q), levels=taken, **more, **(note or {}))
         return self._atomic(f)
 
-    def funding(self, now, key, qty, mark, rate, when):
+    def funding(self, now, key, qty, mark, rate, when, source=None):
         """펀딩비 (3-3). 요율이 +면 롱이 낸다. 모자라면 0까지만 내려가고 청산 점검이 뒤따른다."""
         v = key.split("|")[0]; pay = qty * mark * rate; w = self.bal(v, "USDT") - pay
         self.s["bal"].setdefault(v, {})["USDT"] = max(0.0, w)
-        return self._line(now, "funding", venue=v, symbol=key.split("|")[1], qty=qty, mark=mark, rate=rate, funding_time_kst=iso(when), paid_usdt=pay)
+        return self._line(now, "funding", venue=v, symbol=key.split("|")[1], qty=qty, mark=mark, rate=rate, funding_time_kst=iso(when), paid_usdt=pay, source=source or v)
 
     def maintenance(self, venue, marks):
         fee = self.cfg["fees"][venue]["swap"]; m = 0.0

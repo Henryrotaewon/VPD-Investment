@@ -1,10 +1,34 @@
-"""공개 시세만 읽는다. OKX 무기한 선물(호가, 표시가격, 펀딩, 계약 규칙, 배율 한도)과 업비트 KRW-USDT. 키가 없고 주문을 내지 않는다."""
+"""공개 시세만 읽는다. OKX 무기한 선물(호가, 표시가격, 펀딩, 계약 규칙, 배율 한도)과 업비트 KRW-USDT. 키가 없고 주문을 내지 않는다.
+
+원칙 2-2의 선물 예외: 바이낸스 USDT 무기한 선물 매매로 기록하고, 호가·표시가격·펀딩·배율 한도는 처음부터 끝까지 OKX의 같은 코인 선물에서 받는다.
+바이낸스에는 접속하지 않는다. 어떤 코인이 바이낸스 선물에 있는지는 binance_table.json(2026-11-30 기준 공개 표)으로만 안다.
+"""
 import json, time, urllib.request
+from pathlib import Path
 
 from core import Reject, quote
 
 OKX = "https://www.okx.com/api/v5/"
 UPBIT = "https://api.upbit.com/v1/"
+VENUE, SOURCE = "binance", "okx"
+_T = json.loads(Path(__file__).with_name("binance_table.json").read_text(encoding="utf-8")); TABLE, TABLE_DATE = _T["symbols"], _T["as_of"]
+
+
+def contract(sym):
+    """OKX 종목 -> (바이낸스 계약 이름, 계약 하나가 나타내는 코인 수). 표에 없거나 어느 계약인지 분명하지 않으면 None."""
+    c = sym.split("-")[0]
+    hit = [(f"{pre}{c}USDT", m) for pre, m in (("", 1), ("1000", 1000), ("1M", 1_000_000), ("1000000", 1_000_000)) if f"{pre}{c}USDT" in TABLE]
+    return hit[0] if len(hit) == 1 else None
+
+
+def merge(okx, table, px):
+    """두 구간표를 합친다: [상한 수량(코인), 더 낮은 최대 배율, 더 높은 유지증거금률, 근거]. 어느 한쪽 표를 넘는 크기는 열 수 없다."""
+    a, b = okx, [[u / px, lev, mmr] for u, lev, mmr in table]; at = lambda t, q: next((r for r in t if q <= r[0] * (1 + 1e-12)), None); out = []
+    for hi in sorted({r[0] for r in a} | {r[0] for r in b}):
+        x, y = at(a, hi), at(b, hi)
+        if x and y:
+            out.append([hi, min(x[1], y[1]), max(x[2], y[2]), dict(okx_live=x[1], binance_table=y[1], binance_table_date=TABLE_DATE)])
+    return out
 
 
 class Gap(Exception):
@@ -53,23 +77,24 @@ class Live:
         if time.time() - self._inst_at > 3600:
             self._inst = {x["instId"]: dict(ct=float(x["ctVal"]) * float(x["ctMult"]), lot=float(x["lotSz"]), min=float(x["minSz"]), lever=float(x["lever"]))
                           for x in self.okx("public/instruments?instType=SWAP")
-                          if x["settleCcy"] == "USDT" and x["ctType"] == "linear" and x["instCategory"] == "1" and x["state"] == "live" and x.get("ruleType", "normal") == "normal"}
+                          if x["settleCcy"] == "USDT" and x["ctType"] == "linear" and x["instCategory"] == "1" and x["state"] == "live" and x.get("ruleType", "normal") == "normal" and contract(x["instId"])}
             self._inst_at = time.time()
         return self._inst
 
     def book(self, sym, sz=400):
         d = self.okx(f"market/books?instId={sym}&sz={sz}"); recv = self.now(); ct = self.instruments()[sym]["ct"]; k = d[0]
         lv = lambda s: [(float(x[0]), float(x[1]) * ct) for x in k[s] if float(x[1]) > 0]
-        return quote("okx", sym, lv("bids"), lv("asks"), int(k["ts"]), recv, k.get("seqId"))
+        name, mult = contract(sym)
+        return quote(VENUE, name, lv("bids"), lv("asks"), int(k["ts"]), recv, k.get("seqId"), SOURCE, sym, mult)
 
-    def tiers(self, sym):
-        """이 계약의 배율 구간표: [(상한 수량(코인), 최대 배율, 유지증거금률)], 받은 시각. 계약별 최대 배율도 넘지 않는다."""
+    def tiers(self, sym, px):
+        """지금 받은 OKX 구간표와 바이낸스 공개 표 가운데 불리한 쪽: [상한 수량(코인), 최대 배율, 유지증거금률, 근거]들과 OKX에서 확인한 시각."""
         d = [x for x in self.okx(f"public/position-tiers?instType=SWAP&tdMode=cross&instFamily={sym[:-5]}") if x["instFamily"] == sym[:-5]]
         i = self.instruments()[sym]
         t = [[float(x["maxSz"]) * i["ct"], min(float(x["maxLever"]), i["lever"]), float(x["mmr"])] for x in sorted(d, key=lambda x: int(x["tier"]))]
         if not t:
             raise Gap(f"{sym} 배율 구간표 없음")
-        return t, self.now()
+        return merge(t, TABLE[contract(sym)[0]], px), self.now()
 
     def mark(self, sym):
         d = self.okx(f"public/mark-price?instType=SWAP&instId={sym}")[0]

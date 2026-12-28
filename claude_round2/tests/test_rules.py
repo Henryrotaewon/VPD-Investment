@@ -5,6 +5,7 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 from core import Book, Reject, quote
 
 CFG = dict(json.loads((Path(__file__).parents[1] / "settings.json").read_text(encoding="utf-8")), common_leverage_cap=None)
+CFG["fees"] = dict(CFG["fees"], okx=dict(swap=.0005))      # 계산기 시험은 거래소 이름과 관계없다
 T = 1_800_000_000_000
 TIERS = [[10.0, 50.0, .01], [100.0, 20.0, .025]]
 
@@ -71,6 +72,19 @@ class Money(unittest.TestCase):
         with self.assertRaises(Reject): swap(b, x, "buy", 11, lev=21)                             # 10개가 넘으면 한도 20배
         with self.assertRaises(Reject): b.swap(T, x, "buy", 1, T, "한도 모름", lev=2)
         r = swap(b, x, "buy", 1, lev=50); self.assertEqual((r["leverage"], r["exchange_max_leverage"]), (50, 50)); self.assertTrue(r["limit_checked_kst"])
+
+    def test_limit_checked_long_ago_is_refused(self):
+        with self.assertRaises(Reject): book().swap(T + 301_000, q([(99.9, 1e6)], [(100, 1e6)], t=T + 301_000), "buy", 1, T, "오래된 한도", tiers=TIERS, tiers_ms=T, lev=2)
+
+    def test_exit_must_use_the_same_quote_source_as_entry(self):
+        b = book(); swap(b, q([(99.9, 1e6)], [(100, 1e6)]), "buy", 1); x = dict(q([(99.9, 1e6)], [(100, 1e6)], seq=2), source="other")
+        with self.assertRaises(Reject): swap(b, x, "sell", 1, reduce_only=True)
+
+    def test_binance_record_uses_the_worse_of_both_limits(self):
+        import market as M
+        r = M.merge([[100, 50, .01], [1000, 20, .02]], [[2000, 75, .005], [5000, 25, .015], [20000, 10, .05]], 10)      # 표의 상한은 USDT, 가격 10
+        self.assertEqual([x[:3] for x in r], [[100, 50, .01], [200, 20, .02], [500, 20, .02], [1000, 10, .05]]); self.assertEqual(r[0][3]["binance_table"], 75)      # 표 상한 2000개까지여도 OKX 상한 1000개에서 끝
+        self.assertEqual(M.contract("PEPE-USDT-SWAP"), ("1000PEPEUSDT", 1000)); self.assertIsNone(M.contract("NOSUCHCOIN-USDT-SWAP")); self.assertIsNone(M.contract("CAT-USDT-SWAP"))      # CATUSDT와 1000CATUSDT가 함께 있어 분명하지 않음
 
     def test_common_cap_setting_applies_when_set(self):
         b = book(); b.cfg = dict(CFG, common_leverage_cap=5)

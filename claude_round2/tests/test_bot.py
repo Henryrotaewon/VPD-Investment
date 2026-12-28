@@ -7,7 +7,7 @@ from core import Reject, quote
 from market import Gap
 
 CFG = json.loads((Path(__file__).parents[1] / "settings.json").read_text(encoding="utf-8")); H = 3_600_000; M = 60_000
-T0 = 1_800_000_000_000 // H * H; X, BTC = "X-USDT-SWAP", "BTC-USDT-SWAP"
+T0 = 1_800_000_000_000 // H * H; X, BTC = "UNI-USDT-SWAP", "BTC-USDT-SWAP"; KX = "binance|UNIUSDT"
 CFG = dict(CFG, strategy=dict(leverage=5.0, stop_days=1.5, min_stop=.02, max_stop=.18, take_at=1.0, min_score=2.0, reinvest_below=.75))
 
 
@@ -23,8 +23,8 @@ class Fake:
     def instruments(self): return {X: dict(ct=.1, lot=1, min=1, lever=50), BTC: dict(ct=.01, lot=1, min=1, lever=100)}
     def book(self, sym, sz=400):
         self.ok(); self.t += 100; self.seq += 1; p = self.px() if sym == X else 5e4; z = 3000 + self.seq % 7
-        return quote("okx", sym, [(p * (1 - .0001 * (i + 1)), z) for i in range(50)], [(p * (1 + .0001 * (i + 1)), z) for i in range(50)], self.t - 60, self.t, self.seq)
-    def tiers(self, sym): self.ok(); return [[1e4, 50.0, .01], [1e6, 10.0, .05]], self.t
+        return quote("binance", sym.split("-")[0] + "USDT", [(p * (1 - .0001 * (i + 1)), z) for i in range(50)], [(p * (1 + .0001 * (i + 1)), z) for i in range(50)], self.t - 60, self.t, self.seq, "okx", sym)
+    def tiers(self, sym, px): self.ok(); o = dict(okx_live=50.0, binance_table=75.0); return [[1e4, 50.0, .01, o], [1e6, 10.0, .05, dict(o, okx_live=10.0)]], self.t
     def mark(self, sym): self.ok(); return (self.px() if sym == X else 5e4), self.t
     def next_funding(self, sym): self.ok(); return (self.t // (8 * H) + 1) * 8 * H, self.rate
     def funding_history(self, sym, since): self.ok(); return {t: self.rate for t in range(-(-since // (8 * H)) * 8 * H, self.t + 1, 8 * H)}
@@ -55,9 +55,9 @@ class Whole(unittest.TestCase):
         bad, _ = audit.audit(self.rows(), CFG); self.assertEqual(bad, [])
 
     def test_cash_moves_before_any_trade_and_entry_stays_inside_margin(self):
-        b = self.make(); self.run_min(b, 25); self.assertIsNone(b.m["trade"]); self.assertEqual(b.b.bal("okx", "USDT"), 0); self.assertTrue(b.b.s["transit"])
+        b = self.make(); self.run_min(b, 25); self.assertIsNone(b.m["trade"]); self.assertEqual(b.b.bal("binance", "USDT"), 0); self.assertTrue(b.b.s["transit"])
         self.run_min(b, 10); r = self.rows(); self.assertEqual([x["kind"] for x in r[:4]], ["deposit", "spot", "transfer_out", "transfer_in"]); self.assertEqual(b.m["trade"]["side"], 1)
-        p = b.b.s["pos"]["okx|" + X]; self.assertAlmostEqual(p["qty"] * 100 / b.b.bal("okx", "USDT"), 5, delta=.1); self.assertGreater(sum(x["kind"] == "swap" for x in r), 0); self.clean()
+        p = b.b.s["pos"][KX]; e = next(x for x in r if x["kind"] == "swap"); self.assertEqual((e["venue"], e["symbol"], e["quote"]["source"], e["quote"]["symbol"]), ("binance", "UNIUSDT", "okx", X)); self.assertAlmostEqual(p["qty"] * 100 / b.b.bal("binance", "USDT"), 5, delta=.1); self.assertGreater(sum(x["kind"] == "swap" for x in r), 0); self.clean()
 
     def test_stop_fills_at_the_bid_after_the_signal(self):
         b = self.make(lambda m: 100 if m < 55 else 90); self.run_min(b, 57); r = [x for x in self.rows() if x["kind"] == "swap" and x["reduce_only"]]
@@ -89,7 +89,7 @@ class Whole(unittest.TestCase):
         self.mk.fx = down; b.fx_at = 0; self.run_min(b, 7); self.assertFalse(b.b.s["pos"]); self.clean()
 
     def test_closing_continues_after_an_outage_in_the_middle(self):
-        b = self.make(lambda m: 100 if not 55 <= m < 55.2 else 94); self.run_min(b, 54); full = abs(b.b.s["pos"]["okx|" + X]["qty"]); book, n = self.mk.book, [0]
+        b = self.make(lambda m: 100 if not 55 <= m < 55.2 else 94); self.run_min(b, 54); full = abs(b.b.s["pos"][KX]["qty"]); book, n = self.mk.book, [0]
         def thin(sym, sz=400):
             q = book(sym); q["bids"] = [(p, 5.0 + self.mk.seq % 3) for p, _ in q["bids"]]; n[0] += 1
             if b.m["trade"] and b.m["trade"].get("hit") and n[0] % 5 == 0: raise Gap("끊김")
@@ -102,7 +102,7 @@ class Whole(unittest.TestCase):
             q = book(sym)
             if sym == X: q["bids"] = [(p, .1) for p, _ in q["bids"]]
             return q
-        self.mk.book = thin; self.run_min(b, 40); self.assertEqual(b.m["scan"]["too_thin"], [X]); self.assertNotIn("okx|" + X, b.b.s["pos"]); self.clean()
+        self.mk.book = thin; self.run_min(b, 40); self.assertEqual(b.m["scan"]["too_thin"], [X]); self.assertNotIn(KX, b.b.s["pos"]); self.clean()
 
     def test_no_trade_while_data_is_down(self):
         b = self.make(); self.run_min(b, 45); n = len(self.rows()); self.mk.down = True; self.run_min(b, 5); self.assertEqual(len(self.rows()), n); self.mk.down = False; self.run_min(b, 2); self.assertTrue(b.m["trade"]); self.clean()
