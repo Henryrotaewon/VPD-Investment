@@ -119,3 +119,5 @@
 {"type": "decision", "ts_kst": "2026-12-28T11:38:35+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 3) / 슬롯 가득 참 — 신규 진입 없음"}
 {"type": "decision", "ts_kst": "2026-12-28T12:08:39+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 3) / 슬롯 가득 참 — 신규 진입 없음"}
 {"type": "decision", "ts_kst": "2026-12-28T12:38:52+09:00", "side": "HOLD", "event": "NO_TRADE", "detail": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 3) / 슬롯 가득 참 — 신규 진입 없음"}
+{"type": "event", "ts_kst": "2026-12-28T13:08:49+09:00", "side": "HOLD", "event": "PERP_FUNDING", "market": "OKX:ME-USDT-SWAP", "coin": "ME", "funding_usdt": -0.00866568, "funding_krw": -11.7, "detail": "ME 펀딩 정산 -0.008666 USDT (-11.7원)"}
+{"type": "event", "ts_kst": "2026-12-28T13:08:49+09:00", "side": "HOLD", "event": "PERP_FUNDING", "market": "OKX:GMT-USDT-SWAP", "coin": "GMT", "funding_usdt": 0.00175737, "funding_krw": 2.4, "detail": "GMT 펀딩 정산 +0.001757 USDT (+2.4원)"}
