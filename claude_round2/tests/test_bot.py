@@ -14,7 +14,7 @@ CFG = dict(CFG, strategy=dict(leverage=5.0, stop_days=1.5, min_stop=.02, max_sto
 class Fake:
     """X는 path(분) 가격을 따라가고, 신호가 잡히도록 과거 봉은 꾸준히 오른다."""
     def __init__(self, path=lambda m: 100.0):
-        self.t, self.path, self.seq, self.down, self.rate = T0 + 10_000, path, 0, False, .0001
+        self.krw = lambda t: 1345.5; self.t, self.path, self.seq, self.down, self.rate = T0 + 10_000, path, 0, False, .0001
     def now(self): return self.t
     def sleep(self, s): self.t += int(s * 1000)
     def px(self, t=None): return self.path(((t or self.t) - T0) / M)
@@ -37,7 +37,7 @@ class Fake:
                 v = [self.px(t + i * 10_000) for i in range(6)]; out.append((t, v[0], max(v), min(v), v[-1], 1e6))
         return out
     def usdt_book(self): self.ok(); return quote("upbit", "USDT", [(1345, 1e6)], [(1346, 1e6)], self.t, self.t)
-    def fx(self): self.ok(); return 1345.5, self.t
+    def fx(self, at): self.ok(); return dict(rate=self.krw(at // M * M), source="upbit KRW-USDT 1분봉 종가", candle_close_kst=B.iso(at // M * M))
 
 
 class Whole(unittest.TestCase):
@@ -51,8 +51,9 @@ class Whole(unittest.TestCase):
             except (Gap, Reject): b.flush()
             self.mk.sleep(every if b.m["trade"] else 20)
     def rows(self): return [json.loads(x) for x in Path(self.d.name, "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+    def marks(self): return [json.loads(x) for x in Path(self.d.name, "marks.jsonl").read_text(encoding="utf-8").splitlines()]
     def clean(self):
-        bad, _ = audit.audit(self.rows(), CFG); self.assertEqual(bad, [])
+        bad, _ = audit.audit(self.rows(), CFG); self.assertEqual(bad, []); self.assertEqual(audit.check_marks(self.rows(), self.marks(), CFG)[0], [])
 
     def test_cash_moves_before_any_trade_and_entry_stays_inside_margin(self):
         b = self.make(); self.run_min(b, 25); self.assertIsNone(b.m["trade"]); self.assertEqual(b.b.bal("binance", "USDT"), 0); self.assertTrue(b.b.s["transit"])
@@ -85,8 +86,8 @@ class Whole(unittest.TestCase):
 
     def test_stop_still_works_when_the_krw_rate_is_down(self):
         b = self.make(lambda m: 100 if m < 55 else 90); self.run_min(b, 50); self.assertTrue(b.m["trade"])
-        def down(): raise Gap("업비트 끊김")
-        self.mk.fx = down; b.fx_at = 0; self.run_min(b, 7); self.assertFalse(b.b.s["pos"]); self.clean()
+        def down(at): raise Gap("업비트 끊김")
+        self.mk.fx = down; b.fx_min = None; self.run_min(b, 7); self.assertFalse(b.b.s["pos"]); self.clean()
 
     def test_closing_continues_after_an_outage_in_the_middle(self):
         b = self.make(lambda m: 100 if not 55 <= m < 55.2 else 94); self.run_min(b, 54); full = abs(b.b.s["pos"][KX]["qty"]); book, n = self.mk.book, [0]
@@ -114,8 +115,33 @@ class Whole(unittest.TestCase):
     def test_target_closes_everything_and_stops(self):
         b = self.make(lambda m: 100 * (1 if m < 60 else 1.003 ** (m - 60)), strategy=dict(CFG["strategy"], take_at=0)); self.run_min(b, 240); self.assertEqual(b.m["status"], "target_reached"); self.assertGreaterEqual(b.m["equity"], 1e7); self.assertFalse(b.b.s["pos"]); self.clean()
 
-    def test_end_of_round_closes(self):
-        b = self.make(); self.run_min(b, 45); b.m["end"] = self.mk.t; self.run_min(b, 1); self.assertEqual(b.m["status"], "round_finished"); self.assertFalse(b.b.s["pos"]); self.clean()
+    def test_end_of_round_closes_before_the_end_and_marks_at_the_end(self):
+        b = self.make(); end = b.m["end"] = T0 + 2 * H; self.run_min(b, 125); self.assertEqual(b.m["status"], "round_finished"); self.assertFalse(b.b.s["pos"]); self.clean()
+        r = self.rows()[-1]; self.assertEqual(r["reason"], "라운드 종료"); self.assertLess(r["ms"], end); m = self.marks()[-1]; self.assertEqual((m["basis"], B.ms(m["at_kst"])), ("라운드 종료", end))
+        self.assertEqual(json.loads(Path(self.d.name, "daily.jsonl").read_text().splitlines()[-1])["equity_krw"], m["equity_krw"]); self.assertEqual(b.m["equity"], m["equity_krw"])
+
+    def test_drawdown_uses_only_start_hour_marks_fills_and_the_end(self):
+        b = self.make(lambda m: 100 if not 70 <= m < 75 else 96); self.run_min(b, 100); self.assertTrue(b.m["trade"])      # 정각과 정각 사이에 잠깐 내렸다 돌아옴
+        self.assertGreater(b.m["live_mdd"], b.m["mdd"] + .05); self.assertEqual({x["basis"] for x in self.marks()}, {"시작", "체결 직후", "매시 정각"}); self.assertEqual([B.ms(x["at_kst"]) for x in self.marks() if x["basis"] == "매시 정각"], [T0 + H]); self.clean()
+
+    def test_marks_missed_while_offline_are_filled_from_the_candle_that_ended_then(self):
+        b = self.make(lambda m: 100 if m < 100 else 101); self.run_min(b, 50); b.flush(); self.mk.t = T0 + 3 * H + 20 * M
+        c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 1); x = [m for m in self.marks() if m["basis"] == "매시 정각"]
+        self.assertEqual([B.ms(m["at_kst"]) for m in x], [T0 + H, T0 + 2 * H, T0 + 3 * H]); self.assertTrue(all("끊겨" in m["how"] for m in x)); self.assertEqual([round(m["close_prices"][KX], 6) for m in x], [100, 101, 101]); self.clean()
+
+    def test_krw_rate_is_the_candle_that_ended_just_before(self):
+        b = self.make(); self.mk.krw = lambda t: 1300 + (t - T0) / M; self.run_min(b, 65); h = next(m for m in self.marks() if m["basis"] == "매시 정각"); self.assertEqual(h["usdtkrw"]["rate"], 1360)
+        for r in self.rows():
+            if r["kind"] == "swap": self.assertEqual(r["usdtkrw"]["rate"], 1300 + (r["ms"] // M * M - T0) / M)
+        self.clean()
+
+    def test_daily_mark_is_the_0730_value(self):
+        b = self.make(); self.mk.t = (self.mk.t // (24 * H)) * 24 * H + 22 * H + 29 * M; b.m["marked"] = self.mk.t; self.run_min(b, 3); d = json.loads(Path(self.d.name, "daily.jsonl").read_text().splitlines()[0]); self.assertEqual(d["at_kst"][11:16], "07:30")
+        self.assertEqual([m["basis"] for m in self.marks()].count("07:30"), 1)
+
+    def test_values_are_still_marked_after_the_target_is_reached(self):
+        b = self.make(lambda m: 100 * (1 if m < 60 else 1.003 ** (m - 60)), strategy=dict(CFG["strategy"], take_at=0)); self.run_min(b, 240); self.assertEqual(b.m["status"], "target_reached"); n = len(self.rows()); end = b.m["end"] = T0 + 9 * H
+        self.mk.t = end + 17 * M; b.loop(5); self.assertTrue(b.m["closed"]); self.assertEqual(b.m["status"], "target_reached"); self.assertEqual(len(self.rows()), n); self.assertEqual(self.marks()[-1]["basis"], "라운드 종료"); self.clean()
 
     def test_audit_catches_an_edited_line(self):
         b = self.make(); self.run_min(b, 45); r = self.rows(); r[1]["price"] *= .99; self.assertTrue(audit.audit(r, CFG)[0])

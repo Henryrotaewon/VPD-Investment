@@ -1,6 +1,6 @@
-"""2라운드 공통 계산기: 잔고, 체결, 전송, 선물 증거금. 매매 판단과 시세 수집은 여기에 없다.
+"""본선 라운드 계산기: 잔고, 체결, 전송, 선물 증거금. 매매 판단과 시세 수집은 여기에 없다.
 
-원칙(노션 '2라운드 아레나 매매원칙' 초안)의 번호를 주석에 적었다. 실제 주문, 거래소 키, 계좌 연결 코드는 없다.
+원칙(노션 '본선 1라운드 아레나 매매원칙')의 번호를 주석에 적었다. 실제 주문, 거래소 키, 계좌 연결 코드는 없다.
 지키지 못하는 거래는 Reject로 거절하고 잔고를 건드리지 않는다.
 """
 import copy, hashlib, json
@@ -39,7 +39,7 @@ class Book:
     """계좌 전체. 모든 변화는 줄 하나로 남고, 줄은 앞줄의 해시를 물고 이어진다 (5-1)."""
 
     def __init__(self, settings, state=None):
-        self.cfg, self.lines = settings, []
+        self.cfg, self.lines, self.closes = settings, [], {}
         self.s = state or dict(n=0, prev="0" * 64, bal={}, transit=[], pos={}, used={}, wiped=False)
 
     # ------------------------------------------------------------ 잔고
@@ -76,7 +76,7 @@ class Book:
         return self._line(now, "deposit", venue=venue, asset=asset, amount=amount, reason=why)
 
     # ------------------------------------------------------------ 전송 (1-5)
-    def transfer(self, now, src, dst, asset, amount, fee, minutes, open_for_transfer=True):
+    def transfer(self, now, src, dst, asset, amount, fee, minutes, open_for_transfer=True, network=None):
         if not open_for_transfer:
             raise Reject(f"{src} -> {dst} {asset} 입출금 막힘")
         if amount <= 0 or minutes <= 0:
@@ -85,7 +85,7 @@ class Book:
         def f():
             self._add(src, asset, -(amount + fee))
             self.s["transit"].append(dict(src=src, to=dst, asset=asset, amount=amount, sent=now, arrive=now + round(minutes * 60_000)))
-            return self._line(now, "transfer_out", venue=src, to=dst, asset=asset, amount=amount, transfer_fee=fee, minutes=minutes)
+            return self._line(now, "transfer_out", venue=src, to=dst, asset=asset, amount=amount, transfer_fee=fee, minutes=minutes, network=network)
         return self._atomic(f)
 
     def settle(self, now):
@@ -150,7 +150,7 @@ class Book:
         return dict(source=q["source"], symbol=q["source_symbol"], exchange_time_kst=iso(q["ts"]), received_kst=iso(q["recv"]), seq=q["seq"], best_bid=q["bids"][0][0], best_ask=q["asks"][0][0])
 
     # ------------------------------------------------------------ 현물
-    def spot(self, now, q, side, qty, quote_asset, signal, reason, limit=None, step=0.0, partial=True, opening=True):
+    def spot(self, now, q, side, qty, quote_asset, signal, reason, limit=None, step=0.0, partial=True, opening=True, note=None):
         """현물 매수/매도. 가진 돈과 코인 안에서만 (1-4)."""
         v, coin = q["venue"], q["symbol"]; fee_r, ex_r = self.cfg["fees"][v]["spot"], self.cfg["extra_cost"]
         self.usable(q, now, signal, opening)
@@ -164,7 +164,7 @@ class Book:
             self._add(v, quote_asset, -(cash + fee + extra) if side == "buy" else cash - fee - extra)
             self._use(q, side, taken)
             return self._line(now, "spot", venue=v, symbol=coin, quote_asset=quote_asset, side=side, qty=got, price=px, fee=fee, extra_cost=extra,
-                              signal_ms=signal, reason=reason, quote=self._q(q), levels=taken)
+                              signal_ms=signal, reason=reason, quote=self._q(q), levels=taken, **(note or {}))
         return self._atomic(f)
 
     # ------------------------------------------------------------ 선물 (USDT 무기한, 교차 증거금)
@@ -214,7 +214,7 @@ class Book:
                     more["shortfall_usdt"] = -wallet; wallet = 0.0
                 self.s["bal"].setdefault(v, {})["USDT"] = wallet
             else:
-                np = have + sgn * got; top, mmr = self.tier(tiers, abs(np)); cap = self.cfg.get("common_leverage_cap")
+                np = have + sgn * got; top, _ = self.tier(tiers, abs(np)); cap = self.cfg.get("common_leverage_cap")
                 top = min(top, cap) if cap else top
                 if lev > top + 1e-9:
                     raise Reject(f"{lev:g}배는 이 크기의 거래소 한도 {top:g}배를 넘음")
@@ -226,10 +226,16 @@ class Book:
                 need = sum(abs(x["qty"]) * mk.get(k, x["entry"]) / x["lev"] for k, x in self.s["pos"].items() if x["venue"] == v)
                 if need > equity * (1 + 1e-9):
                     raise Reject(f"개시증거금 부족: {need:.2f} USDT 필요, {equity:.2f} 있음")
-                more = dict(leverage=lev, exchange_max_leverage=top, maintenance_margin_rate=mmr, limit_checked_kst=iso(tiers_ms), initial_margin_usdt=round(need, 4))
+                more = dict(leverage=lev, exchange_max_leverage=top, limit_checked_kst=iso(tiers_ms), initial_margin_usdt=round(need, 4))
                 own = next((t[3:] for t in tiers if abs(np) <= t[0] * (1 + 1e-9)), [])
                 if own:
                     more["limit_sources"] = own[0]
+            left = self.s["pos"].get(key)                          # 체결 뒤 남은 포지션의 유지증거금과 청산가 (3-3)
+            if left:
+                rate = self.tier(left["tiers"], abs(left["qty"]))[1]; at = (marks or {}).get(key, px)
+                more.update(maintenance_margin_rate=rate, maintenance_margin_usdt=round(abs(left["qty"]) * at * rate, 6), liquidation_price=self.liquidation_price(key))
+            else:
+                more.update(liquidation_price=None)
             self._use(q, side, taken)
             return self._line(now, "swap", venue=v, symbol=q["symbol"], side=side, reduce_only=reduce_only, qty=got, price=px, fee=fee, extra_cost=extra, contract_multiplier=q["mult"],
                               realized_usdt=realized, signal_ms=signal, reason=reason, quote=self._q(q), levels=taken, **more, **(note or {}))
@@ -284,6 +290,7 @@ class Book:
     def value_krw(self, fx, quotes, spot_quotes=None):
         """지금 모두 팔았을 때 비용을 빼고 남는 원화. 전송 중인 돈은 한 번만 센다.
 
+        포지션마다 닫는다고 본 평균가를 self.closes에 남겨, 장부와 환율만으로 다시 계산할 수 있게 한다.
         선물은 쓸 수 있는 10% 물량으로 닫고, 모자라면 나머지는 보이는 마지막 가격으로 본다. USDT는 공통 환율에서 업비트 매도 비용을 뺀다.
         """
         out = 1 - self.cfg["fees"]["upbit"]["spot"] - self.cfg["extra_cost"]; krw = usdt = 0.0; by = {}
@@ -301,9 +308,10 @@ class Book:
                 w = 0.0
             if w is not None:
                 krw += w; by[v] = by.get(v, 0.0) + w
+        self.closes = {}
         for k, p in self.s["pos"].items():
             q = quotes[k]; side = "sell" if p["qty"] > 0 else "buy"; n = abs(p["qty"]); got, px, _ = self.walk(q, side, n)
-            cash = got * (px or 0) + (n - got) * q["bids" if side == "sell" else "asks"][-1][0]
+            cash = got * (px or 0) + (n - got) * q["bids" if side == "sell" else "asks"][-1][0]; self.closes[k] = cash / n
             r = self.cfg["fees"][p["venue"]]["swap"] + self.cfg["extra_cost"]
             u = (1 if p["qty"] > 0 else -1) * (cash - n * p["entry"]) - cash * r
             usdt += u; by[p["venue"]] = by.get(p["venue"], 0.0) + u * fx * out

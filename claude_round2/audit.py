@@ -3,7 +3,7 @@
   python3 audit.py --out DIR [--online]     --online이면 체결가를 거래소의 그 1분봉과도 비교한다
 """
 import argparse, hashlib, json, sys, time, urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ms = lambda x: int(datetime.fromisoformat(x).timestamp() * 1000)
@@ -76,9 +76,51 @@ def audit(rows, cfg):
             for a, x in b.items():
                 if x < -1e-6: no(f"{w} {a} 잔고가 음수")
                 if not near(x, r["balances"].get(w, {}).get(a, 0.0), 1e-7): no(f"{w} {a} 잔고가 다름: 장부 {r['balances'].get(w, {}).get(a, 0.0)}, 다시 계산 {x}")
+        if k == "swap":                                      # 남은 포지션의 청산가를 장부의 유지증거금률만으로 다시 계산
+            p = pos.get(f"{v}|{r['symbol']}"); want = None
+            if p: a, e = p; rate = r["maintenance_margin_rate"] + cfg["fees"][v]["swap"]; want = max(0.0, (a * e - bal[v]["USDT"]) / (a - rate * abs(a)))
+            if (want is None) != (r["liquidation_price"] is None) or (want is not None and not near(want, r["liquidation_price"], 1e-6)): no("청산가가 다름")
+        if k in ("spot", "swap") and not 0 <= r["ms"] - ms(r["usdtkrw"]["candle_close_kst"]) and not r["usdtkrw"].get("stale"): no("끝나지 않은 1분봉의 환율")
         if set(pos) != set(r["positions"]) or any(not near(pos[x][0], r["positions"][x]["qty"]) or not near(pos[x][1], r["positions"][x]["entry"]) for x in pos if x in r["positions"]): no("포지션이 다름")
         if len(transit) != len(r["in_transit"]): no("이동 중인 돈이 다름")
     return bad, dict(balances=bal, positions={k: v[0] for k, v in pos.items()}, last_hash=prev)
+
+
+def check_marks(rows, marks, cfg):
+    """평가 시점마다 장부의 그 줄 잔고와 적힌 환율, 닫는 가격만으로 평가금액과 최대 낙폭을 다시 계산한다 (6-2, 6-5). 1원 넘게 다르면 어긋난 것."""
+    bad, peak, mdd = [], 0.0, 0.0; ex = cfg["extra_cost"]; out = 1 - cfg["fees"]["upbit"]["spot"] - ex
+    for i, m in enumerate(marks, 1):
+        r = rows[m["ledger_n"] - 1]; fx = m["usdtkrw"]["rate"]; krw = usdt = 0.0
+        for a, x in [(a, x) for b in r["balances"].values() for a, x in b.items()] + [(t["asset"], t["amount"]) for t in r["in_transit"]]:
+            if a == "KRW": krw += x
+            elif a == "USDT": usdt += x
+        for key, p in r["positions"].items():
+            px = m["close_prices"][key]; usdt += p["qty"] * (px - p["entry"]) - abs(p["qty"]) * px * (cfg["fees"][key.split("|")[0]]["swap"] + ex)
+        eq = max(0.0, krw + max(0.0, usdt) * fx * out)
+        if abs(eq - m["equity_krw"]) > 1: bad.append(f"평가 {i}번째 줄: {m['equity_krw']}원, 다시 계산 {eq:.1f}원")
+        if m["basis"] != "07:30":
+            peak = max(peak, eq); mdd = max(mdd, 1 - eq / peak)
+        if abs(mdd * 100 - m["max_drawdown_pct"]) > .001: bad.append(f"평가 {i}번째 줄: 최대 낙폭 {m['max_drawdown_pct']}, 다시 계산 {mdd * 100:.4f}")
+    got = {m["at_kst"][:16] for m in marks if m["basis"] != "체결 직후"}
+    if marks:                                                    # 빠진 정각이 없는지
+        a, b = ms(marks[0]["at_kst"]) // 3_600_000 + 1, ms(marks[-1]["at_kst"]) // 3_600_000
+        miss = [h for h in range(a, b + 1) if datetime.fromtimestamp(h * 3600, timezone(timedelta(hours=9))).isoformat()[:16] not in got]
+        if miss: bad.append(f"정각 평가 {len(miss)}개가 빠짐")
+    return bad, round(mdd * 100, 4)
+
+
+def online_fx(rows, marks):
+    """적힌 환율이 업비트(또는 빗썸) 그 1분봉 종가와 같은지. (비교한 수, 어긋난 것)"""
+    base = dict(upbit="https://api.upbit.com/v1/", bithumb="https://api.bithumb.com/v1/"); bad, seen, n = [], {}, 0
+    for x in [r["usdtkrw"] for r in rows if "usdtkrw" in r] + [m["usdtkrw"] for m in marks]: seen[(x["source"].split()[0], x["candle_close_kst"])] = x["rate"]
+    for (v, t), p in seen.items():
+        try:
+            to = datetime.fromisoformat(t).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            d = json.load(urllib.request.urlopen(urllib.request.Request(f"{base[v]}candles/minutes/1?market=KRW-USDT&count=1&to={to}", headers={"User-Agent": "paper-arena-audit/2.0"}), timeout=10))[0]
+        except Exception: continue
+        n += 1; time.sleep(.12)
+        if abs(float(d["trade_price"]) - p) > 1e-9: bad.append(f"{t} 환율 {p}, {v} 1분봉 종가 {d['trade_price']}")
+    return n, bad
 
 
 def online(rows):
@@ -105,6 +147,7 @@ if __name__ == "__main__":
     a = argparse.ArgumentParser(); a.add_argument("--out", required=True); a.add_argument("--online", action="store_true"); a = a.parse_args(); d = Path(a.out)
     if not (d / "ledger.jsonl").exists(): print("장부 없음"); sys.exit(0)
     cfg = json.loads((Path(__file__).parent / "settings.json").read_text(encoding="utf-8")); rows = [json.loads(x) for x in (d / "ledger.jsonl").read_text(encoding="utf-8").rpartition("\n")[0].splitlines()]      # 쓰는 중인 마지막 줄은 뺀다
-    bad, end = audit(rows, cfg); res = dict(lines=len(rows), ok=not bad, issues=bad[:20], **end)
-    if a.online: res["candle_checked"], more = online(rows); bad += more; res["ok"], res["issues"] = not bad, bad[:20]
+    f = d / "marks.jsonl"; marks = [m for m in (json.loads(x) for x in f.read_text(encoding="utf-8").rpartition("\n")[0].splitlines()) if m["ledger_n"] <= len(rows)] if f.exists() else []
+    bad, end = audit(rows, cfg); more, end["max_drawdown_pct"] = check_marks(rows, marks, cfg); bad += more; end["marks"] = len(marks); res = dict(lines=len(rows), ok=not bad, issues=bad[:20], **end)
+    if a.online: res["candle_checked"], more = online(rows); bad += more; res["fx_checked"], more = online_fx(rows, marks); bad += more; res["ok"], res["issues"] = not bad, bad[:20]
     t = d / "audit.json.tmp"; t.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"); t.replace(d / "audit.json"); print(json.dumps(res, ensure_ascii=False)); sys.exit(2 if bad else 0)

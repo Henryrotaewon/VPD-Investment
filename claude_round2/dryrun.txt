@@ -1,1 +1,1 @@
-none
+main1 --seconds 420 --drill BTC-USDT-SWAP,PUMP-USDT-SWAP,SOL-USDT-SWAP --hold 45
