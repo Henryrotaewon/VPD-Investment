@@ -184,9 +184,9 @@
   "hour": 499571,
   "due": [],
   "fx": {
-   "rate": 1348.0,
+   "rate": 1347.0,
    "source": "upbit KRW-USDT 1분봉 종가",
-   "candle_close_kst": "2026-12-28T20:18:00.000+09:00"
+   "candle_close_kst": "2026-12-28T20:19:00.000+09:00"
   },
   "marked": 1798455600000,
   "closed": false,
@@ -194,12 +194,12 @@
   "mdd": 0.10874145289473736,
   "live_peak": 5000000.0,
   "live_mdd": 0.04347356718924067,
-  "equity": 4880558,
+  "equity": 4876937,
   "by": {
    "upbit": 0,
-   "binance": 4880558
+   "binance": 4876937
   },
-  "equity_at": 1798456739618,
+  "equity_at": 1798456741264,
   "csv": 0,
   "scan": null,
   "orders": 1,
