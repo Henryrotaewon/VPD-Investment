@@ -1,1 +1,1 @@
-binance2 --seconds 110 --dry --lock 0.2
+binance3 --seconds 60 --dry --lock 0.1
