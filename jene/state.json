@@ -6,8 +6,8 @@
     "competition_start_kst": "2026-12-25T01:00:00+09:00",
     "competition_end_kst": "2027-01-01T23:59:59+09:00",
     "first_run_kst": "2026-12-25T01:25:24+09:00",
-    "last_run_kst": "2026-12-28T15:38:50+09:00",
-    "runs": 107,
+    "last_run_kst": "2026-12-28T16:08:47+09:00",
+    "runs": 108,
     "initial_capital_krw": 5000000.0,
     "target_equity_krw": 10000000.0,
     "status": "ACTIVE",
@@ -40,7 +40,7 @@
       "rs_pct": 0.68,
       "rs_score": 0.327,
       "regime_at_entry": "BULL",
-      "last_price": 917.0
+      "last_price": 919.0
     },
     {
       "market": "KRW-TRUST",
@@ -50,7 +50,7 @@
       "entry_price_eff": 131.1965,
       "cost_krw": 655671.6,
       "opened_at_kst": "2026-12-28T15:38:50+09:00",
-      "peak_price": 131.0,
+      "peak_price": 136.0,
       "stop_price": 123.14,
       "tp1_done": false,
       "tp2_done": false,
@@ -89,9 +89,9 @@
     "KRW-HOLO": "2026-12-29T02:09:38+09:00"
   },
   "last_briefing": {
-    "ts_kst": "2026-12-28T15:38:50+09:00",
-    "equity_krw": 4609622.9,
-    "cum_return_pct": -7.81,
+    "ts_kst": "2026-12-28T16:08:47+09:00",
+    "equity_krw": 4612670.6,
+    "cum_return_pct": -7.75,
     "cash_krw": 2824284.4,
     "positions": [
       {
@@ -108,23 +108,23 @@
         "coin": "ME",
         "side": "short",
         "margin_krw": 180724.5,
-        "unrealized_krw": 18630.2
+        "unrealized_krw": 19474.3
       },
       {
         "coin": "GMT",
         "side": "short",
         "margin_krw": 40883.8,
-        "unrealized_krw": 2551.7
+        "unrealized_krw": 2816.6
       }
     ],
-    "perp_equity_krw": 241790.9,
+    "perp_equity_krw": 242899.9,
     "perp_fx_krw": 1347.0,
     "btc_regime": "NEUTRAL",
     "status": "ACTIVE",
-    "decision": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 2) / 신규 진입 TRUST 66만원",
+    "decision": "국면 NEUTRAL → 최대 3슬롯 / 슬롯 20.0% / 최대노출 60.0% (보유 2) / 현금/노출 한도 또는 중복 보유로 신규 진입 없음",
     "weight_profile": "fresh",
     "vpd_stale": false,
-    "vpd_age_hours": 8.23,
+    "vpd_age_hours": 8.73,
     "applied_weights": {
       "vpd": 0.0,
       "wick": 0.293,
@@ -135,13 +135,13 @@
     },
     "btc_trend_aligned": true
   },
-  "last_equity_krw": 4609622.9,
-  "last_invested_krw": 1543547.7,
+  "last_equity_krw": 4612670.6,
+  "last_invested_krw": 1545486.3,
   "signal_state": {
-    "ts_kst": "2026-12-28T15:38:50+09:00",
+    "ts_kst": "2026-12-28T16:08:47+09:00",
     "engine_version": "1.3.2",
     "vpd_asof_kst": "2026-12-28 07:25:12 KST",
-    "vpd_age_hours": 8.23,
+    "vpd_age_hours": 8.73,
     "vpd_stale": false,
     "vpd_max_age_hours": 18.0,
     "weight_profile": "fresh",
@@ -170,9 +170,9 @@
       "rs": 0.2
     },
     "btc_chg24_by_venue": {
-      "upbit": -1.94,
-      "binance": -2.07,
-      "bithumb": -2.23
+      "upbit": -1.87,
+      "binance": -2.16,
+      "bithumb": -2.3
     },
     "btc_trend_aligned": true,
     "short_top": []
@@ -188,7 +188,7 @@
       "size_coin": 8952.0,
       "entry_px_usdt": 0.02999,
       "entry_px_eff_usdt": 0.029975005,
-      "mark_px_usdt": 0.02843,
+      "mark_px_usdt": 0.02836,
       "leverage": 2.0,
       "mmr": 0.0125,
       "margin_usdt": 134.16812238,
@@ -212,7 +212,7 @@
       "okx_funding_pct": -0.0187,
       "okx_oi_usd": 859847.45861,
       "okx_spread_pct": 0.067,
-      "unrealized_usdt": 13.83088476
+      "unrealized_usdt": 14.45752476
     },
     {
       "venue": "okx_usdt_swap",
@@ -224,7 +224,7 @@
       "size_coin": 14049.0,
       "entry_px_usdt": 0.004323,
       "entry_px_eff_usdt": 0.0043208385,
-      "mark_px_usdt": 0.004186,
+      "mark_px_usdt": 0.004172,
       "leverage": 2.0,
       "mmr": 0.0125,
       "margin_usdt": 30.35173004,
@@ -248,7 +248,7 @@
       "okx_funding_pct": 0.005,
       "okx_oi_usd": 426507.703083,
       "okx_spread_pct": 0.023,
-      "unrealized_usdt": 1.89434609
+      "unrealized_usdt": 2.09103209
     }
   ],
   "perp_realized_pnl_krw": 0.0,
@@ -258,5 +258,5 @@
     "losses": 0
   },
   "perp_fx_krw": 1347.0,
-  "perp_equity_krw": 241790.9
+  "perp_equity_krw": 242899.9
 }
