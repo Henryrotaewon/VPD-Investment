@@ -4,23 +4,47 @@
  "mode": "paper",
  "dry_run": true,
  "note": "예행 기록이며 대회 성적이 아님",
- "updated_at": "2026-12-28T12:11:24.457+09:00",
+ "updated_at": "2026-12-28T12:19:24.925+09:00",
  "started_at": "2026-12-28T12:11:23.236+09:00",
  "ends_at": "2027-01-04T12:19:23.236+09:00",
  "status": "running",
  "start_krw": 5000000,
- "equity_krw": 4988156,
- "return_pct": -0.24,
- "max_drawdown_pct": 0.24,
+ "equity_krw": 4345686,
+ "return_pct": -13.09,
+ "max_drawdown_pct": 20.16,
  "by_place_krw": {
-  "upbit": 4988156
+  "upbit": 0,
+  "okx": 4345686
  },
- "positions": [],
- "orders": 0,
- "ledger_lines": 2,
- "ledger_hash": "5d0976e96c1ce737f139f3309d66c3367ff271f2a424d7ca9fc64334f1fc41b9",
+ "positions": [
+  {
+   "symbol": "BTW-USDT-SWAP",
+   "side": "short",
+   "qty": -28719.0,
+   "entry": 0.5608067175040912,
+   "price": 0.5583,
+   "notional_usdt": 16033.82,
+   "leverage": 4.36,
+   "exchange_max_leverage": 8.0,
+   "maintenance_margin_rate": 0.055,
+   "liquidation_price": 0.6531773130443502,
+   "stop": 0.609159256125113,
+   "take_profit": null,
+   "profit_taken": false,
+   "opened_kst": "2026-12-28T12:13:17.518+09:00"
+  }
+ ],
+ "orders": 1,
+ "ledger_lines": 59,
+ "ledger_hash": "bf28b065dfb976f5f85f1ba7275be7f59f5c7ae97181175c70d26741de49a7c0",
  "usdtkrw": 1345.5,
- "last_scan": null,
+ "last_scan": {
+  "time_kst": "2026-12-28T12:12:35.463+09:00",
+  "coins": 20,
+  "btc_24h_pct": -1.41,
+  "pick": "BTW-USDT-SWAP",
+  "score": -2.19
+ },
  "strategy": {
   "name": "r2-v1",
   "fast": 24,
