@@ -250,6 +250,12 @@ class Bot:
         t = self.m["trade"] = dict(sym=d["sym"], side=d["side"], stop=d["stop"], best=e, took=False, entry=e, lev=d["lev"], opened=now, checked=now // MIN * MIN + MIN, funding=d["funding"], px=e)
         t["line0"] = S.stop_line(t, self.p); self.flush(); self.publish(f"{d['sym']} 진입"); return True
 
+    def deep(self, c):
+        """닫을 때 쓸 가격 범위 안에서, 보이는 잔량의 10%씩 max_refreshes번이면 포지션 전체를 닫을 수 있는지. 양쪽 호가를 모두 본다."""
+        q = self.mk.book(c[0]); eq = self.b.bal("okx", "USDT"); lev = S.leverage(S.stop_width(c[2], self.p), self.mk.instruments()[c[0]]["lever"], self.p); b = self.p["exit_band"]
+        near = [sum(p * z for p, z in q[k] if abs(p / q[k][0][0] - 1) <= b) * self.cfg["book_share"] for k in ("bids", "asks")]
+        return min(near) * self.p["max_refreshes"] >= eq * lev
+
     def look(self, now):
         """새 1시간봉이 닫힌 뒤 한 번 신호를 계산한다."""
         hour = now // 3_600_000
@@ -265,8 +271,12 @@ class Bot:
             if now % 3_600_000 > 5 * MIN:
                 self.m["hour"] = hour; self.notes.append("1시간봉이 5분 넘게 비어 이번 시간은 건너뜀")
             return
-        best, btc = S.pick(hours, self.p); self.m["hour"] = hour
-        self.m["scan"] = dict(time_kst=iso(self.mk.now()), coins=len(hours), btc_24h_pct=round((2.718281828459045 ** btc - 1) * 100, 2), pick=best and best[0], score=best and round(best[1], 2))
+        cands, btc = S.rank(hours, self.p); self.m["hour"] = hour; best, thin = None, []
+        for c in cands[:6]:                                      # 호가가 얇아 급할 때 빠져나오기 어려운 종목은 건너뛰고 다음으로 강한 것을 본다
+            if self.deep(c):
+                best = c; break
+            thin.append(c[0])
+        self.m["scan"] = dict(time_kst=iso(self.mk.now()), coins=len(hours), btc_24h_pct=round((2.718281828459045 ** btc - 1) * 100, 2), pick=best and best[0], score=best and round(best[1], 2), too_thin=thin)
         self.log("scans.jsonl", dict(self.m["scan"], dry_run=self.dry))
         if best:
             try:

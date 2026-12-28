@@ -96,6 +96,14 @@ class Whole(unittest.TestCase):
             return q
         self.mk.book = thin; self.run_min(b, 5); self.assertFalse(b.b.s["pos"]); r = [x for x in self.rows() if x["kind"] == "swap" and x["reduce_only"]]; self.assertGreater(len(r), 1); self.assertAlmostEqual(sum(x["qty"] for x in r), full); self.clean()
 
+    def test_coin_with_a_thin_book_is_skipped(self):
+        b = self.make(); book = self.mk.book
+        def thin(sym, sz=400):
+            q = book(sym)
+            if sym == X: q["bids"] = [(p, .1) for p, _ in q["bids"]]
+            return q
+        self.mk.book = thin; self.run_min(b, 40); self.assertEqual(b.m["scan"]["too_thin"], [X]); self.assertNotIn("okx|" + X, b.b.s["pos"]); self.clean()
+
     def test_no_trade_while_data_is_down(self):
         b = self.make(); self.run_min(b, 45); n = len(self.rows()); self.mk.down = True; self.run_min(b, 5); self.assertEqual(len(self.rows()), n); self.mk.down = False; self.run_min(b, 2); self.assertTrue(b.m["trade"]); self.clean()
 

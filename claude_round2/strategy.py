@@ -4,7 +4,7 @@ import math, statistics as st
 STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 PYUSD RLUSD USDS USDG XUSD BFUSD USDD EUR GBP TRY PAXG XAUT WBTC WETH STETH".split())
 DEFAULT = dict(name="r2-v1", fast=24, slow=72, min_score=1.5, btc_filter=True, universe=20, min_volume=20_000_000,
                leverage=0.0, risk=0.65, stop_days=1.5, min_stop=0.01, max_stop=0.18, take_at=0.0, take_frac=0.5, trail_after=0.5, breakeven=0.003,
-               reinvest_below=0.75, entry_band=0.001, exit_band=0.002, entry_seconds=90)
+               reinvest_below=0.75, entry_band=0.001, exit_band=0.002, entry_seconds=90, max_refreshes=15)
 
 
 def params(settings):
@@ -23,14 +23,14 @@ def signal(rows, p):
     return (0.5 * z[0] + 0.5 * z[1] if z[0] * z[1] > 0 else 0.0), v * 24 ** .5
 
 
-def pick(hours, p):
-    """{종목: 1시간봉} -> 가장 강한 하나 (종목, 점수, 하루 변동성) 또는 None, 그리고 비트코인 24시간 변화."""
-    b = hours["BTC-USDT-SWAP"]; btc = math.log(b[-1][4] / b[-25][4]) if len(b) > 24 else 0.0; best = None
+def rank(hours, p):
+    """{종목: 1시간봉} -> 조건을 넘은 (종목, 점수, 하루 변동성)을 강한 것부터, 그리고 비트코인 24시간 변화."""
+    b = hours["BTC-USDT-SWAP"]; btc = math.log(b[-1][4] / b[-25][4]) if len(b) > 24 else 0.0; out = []
     for s, rows in hours.items():
         z, dv = signal(rows, p)
-        if dv and abs(z) >= p["min_score"] and (not p["btc_filter"] or z * btc > 0) and (best is None or abs(z) > abs(best[1])):
-            best = (s, z, dv)
-    return best, btc
+        if dv and abs(z) >= p["min_score"] and (not p["btc_filter"] or z * btc > 0):
+            out.append((s, z, dv))
+    return sorted(out, key=lambda x: -abs(x[1])), btc
 
 
 def stop_width(dv, p):
