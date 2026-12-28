@@ -31,6 +31,11 @@ def merge(okx, table, px):
     return out
 
 
+def before(name, sec):
+    """1분봉 조회의 to 값(그 시각 전에 시작한 봉까지). 업비트는 UTC에 Z를 붙이고, 빗썸은 Z를 받지 않고 한국 시각으로 읽는다."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sec)) if name == "upbit" else time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(sec + 9 * 3600))
+
+
 class Gap(Exception):
     """자료가 끊김. 이때는 거래하지 않는다."""
 
@@ -136,8 +141,9 @@ class Live:
 
     def fx(self, at):
         """공통 환율: at(ms) 직전에 끝난 업비트 KRW-USDT 1분봉 종가, 업비트가 끊기면 빗썸 (3-4). 거래가 없던 분은 봉이 없으므로 그 앞의 마지막 봉을 쓴다."""
-        to = "&to=" + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at // 60_000 * 60)) if time.time() * 1000 + self.offset - at > 90_000 else ""; err = []
+        late = time.time() * 1000 + self.offset - at > 90_000; m = at // 60_000 * 60; err = []
         for name, base in (("upbit", UPBIT), ("bithumb", BITHUMB)):
+            to = "&to=" + before(name, m) if late else ""
             try:
                 rows = [(calendar.timegm(time.strptime(x["candle_date_time_utc"][:19], "%Y-%m-%dT%H:%M:%S")) * 1000 + 60_000, float(x["trade_price"]))
                         for x in self.raw(f"{base}candles/minutes/1?market=KRW-USDT&count=5{to}")]

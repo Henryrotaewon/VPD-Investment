@@ -407,6 +407,8 @@ def drill(bot, names, hold):
     for i, n in enumerate(names):
         rows = bot.mk.candles(n, "1H", limit=80); _, dv = S.signal(rows, dict(bot.p)); side = 1 if i % 2 == 0 else -1
         if bot.enter(n, side, dv or .05, "예행 시험 진입"):
+            if i == 0:
+                bot.m["marked"] -= 3 * HOUR; bot.due_points(bot.mk.now())      # 끊겼다 돌아온 것처럼, 지난 정각 세 번의 평가를 1분봉으로 남겨 본다
             end = time.time() + hold
             while time.time() < end and bot.m["trade"]:
                 try:

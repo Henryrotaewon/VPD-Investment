@@ -1,3 +1,2 @@
 52211060335
 probe_fx.py
-bithumb-format

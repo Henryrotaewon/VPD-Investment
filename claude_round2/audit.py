@@ -115,7 +115,7 @@ def online_fx(rows, marks):
     for x in [r["usdtkrw"] for r in rows if "usdtkrw" in r] + [m["usdtkrw"] for m in marks]: seen[(x["source"].split()[0], x["candle_close_kst"])] = x["rate"]
     for (v, t), p in seen.items():
         try:
-            to = datetime.fromisoformat(t).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            to = datetime.fromisoformat(t).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if v == "upbit" else t[:19]      # 빗썸은 한국 시각으로 받는다
             d = json.load(urllib.request.urlopen(urllib.request.Request(f"{base[v]}candles/minutes/1?market=KRW-USDT&count=1&to={to}", headers={"User-Agent": "paper-arena-audit/2.0"}), timeout=10))[0]
         except Exception: continue
         n += 1; time.sleep(.12)
