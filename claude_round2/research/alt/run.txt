@@ -1,4 +1,3 @@
 test
-52523185613 52211060335
-arb_loop.py prem.py
 
+fees.py
