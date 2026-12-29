@@ -15,19 +15,19 @@ for z in Z:
         j += 1
 def ff(X, n):                                                        # 최근 n분 안의 마지막 체결가
     i = np.where(np.isfinite(X), np.arange(T)[:, None], -10 ** 6); np.maximum.accumulate(i, 0, out=i); return np.where(np.arange(T)[:, None] - i <= n, np.take_along_axis(X, np.maximum(i, 0), 0), np.nan)
-Q = np.stack([ff(P[0], 3), ff(P[1], 3)]); v10 = np.cumsum(V, 1); v10[:, 10:] -= np.cumsum(V, 1)[:, :-10]; liq = (v10 > 3e7).all(0)
-fee = np.full(J, np.nan)
+Q = np.stack([ff(P[0], 3), ff(P[1], 3)]); cv = np.cumsum(V, 1, dtype=np.float64); v10 = cv.copy(); v10[:, 10:] -= cv[:, :-10]; liq = (v10 > 3e7).all(0) & (np.abs(Q[1] / Q[0] - 1) < .03)      # 3% 넘게 벌어진 것은 입출금이 막힌 코인으로 보고 뺀다
+fee = np.full(J, np.nan); rate = np.zeros(J); px = np.nanmedian(P[1], 0)
 try:
-    d = get("https://api.bithumb.com/v2/fee/inout/ALL"); print("빗썸 수수료 답의 모양:", json.dumps(d, ensure_ascii=False)[:700])
+    d = get("https://api.bithumb.com/v2/fee/inout/ALL"); print("빗썸 수수료 답의 모양:", json.dumps(d, ensure_ascii=False)[:300])
     for x in (d if isinstance(d, list) else d.get("data", [])):
-        for n in x.get("networks", [x]):
-            f = n.get("withdraw_fee_quantity"); c = "KRW-" + str(x.get("currency"))
-            if f not in (None, "") and c in names: k = names.index(c); fee[k] = np.nanmin([fee[k], float(f)])
+        c = "KRW-" + str(x.get("currency"))
+        if c in names and x["networks"]:                          # 빗썸은 많은 코인에 출금액의 1%를 받는다. 500만원어치를 옮길 때 가장 싼 네트워크
+            k = names.index(c); rate[k], fee[k] = min(((float(n["withdraw_rate"] or 0), float(n["withdraw_fee_quantity"] or 0)) for n in x["networks"]), key=lambda y: y[0] * 5e6 + y[1] * np.nan_to_num(px[k]))
 except Exception as e: print("빗썸 수수료를 받지 못함", repr(e)[:200])
 try: w = {("KRW-" + k): (v["deposit_status"], v["withdrawal_status"]) for k, v in get("https://api.bithumb.com/public/assetsstatus/ALL")["data"].items()}
 except Exception: w = {}
-opn = np.array([w.get(n, (1, 1)) == (1, 1) for n in names]); feek = np.nan_to_num(fee * np.nanmedian(P[1], 0), nan=3000.)      # 수수료를 모르면 3,000원으로 본다
-print(f"공통 코인 {J}개, 지금 빗썸 입출금이 열린 코인 {opn.sum()}개, 출금 수수료를 아는 코인 {np.isfinite(fee).sum()}개, 원화로 중간값 {np.nanmedian(feek):,.0f}원")
+opn = np.array([w.get(n, (1, 1)) == (1, 1) for n in names]); feek = np.nan_to_num(fee * px, nan=3000.); FX = (np.full(J, 2000.), feek); RT = (np.zeros(J), rate)      # 업비트 출금 수수료는 모두 2,000원으로 가정(확인 못 함)
+print(f"공통 코인 {J}개, 지금 빗썸 입출금이 열린 코인 {opn.sum()}개, 출금 수수료를 아는 코인 {np.isfinite(fee).sum()}개, 1%를 받는 코인 {(rate > 0).sum()}개")
 G = Q[1] / Q[0] - 1                                                 # 빗썸이 비싸면 +
 big = np.abs(G) > .008; age = np.zeros((T, J), np.int32)             # 같은 방향으로 0.8% 넘게 벌어진 채 이어진 시간
 sg = np.sign(G)
@@ -39,15 +39,15 @@ CO = (.001, .003)
 def loop(s, Tm, h, ok, thr=.004, days=7):
     W, L, t, n, wins = 5e6, 0, s, 0, 0; end = s + days * 1440; use = {}
     while t < end - Tm - 5:
-        A, B = Q[L, t], Q[1 - L, t]; e = B * (1 - h) * (1 - CO[1 - L]) / (A * (1 + h) * (1 + CO[L])) - 1 - feek / W; e = np.where(ok[t], e, -1); k = int(np.nanargmax(np.nan_to_num(e, nan=-1.)))
+        A, B = Q[L, t], Q[1 - L, t]; e = B * (1 - h) * (1 - CO[1 - L]) / (A * (1 + h) * (1 + CO[L])) * (1 - RT[L]) - 1 - FX[L] / W; e = np.where(ok[t], e, -1); k = int(np.nanargmax(np.nan_to_num(e, nan=-1.)))
         if e[k] > thr:
             q = W / (A[k] * (1 + h) * (1 + CO[L])); u = t + 1 + Tm
             while u < min(end, T) - 1 and not np.isfinite(Q[1 - L, u, k]): u += 1
             p = Q[1 - L, u, k]
             if not np.isfinite(p): p = B[k] * .97
-            W2 = q * p * (1 - h) * (1 - CO[1 - L]) - feek[k]; wins += W2 > W; W = W2; use[k] = use.get(k, 0) + 1; n += 1; L = 1 - L; t = u + 1; continue
+            W2 = q * (1 - RT[L][k]) * p * (1 - h) * (1 - CO[1 - L]) - FX[L][k]; wins += W2 > W; W = W2; use[k] = use.get(k, 0) + 1; n += 1; L = 1 - L; t = u + 1; continue
         # 이쪽에서 살 것이 없고 반대쪽에 큰 것이 있으면 격차가 없는 코인(XRP)으로 돈만 옮긴다: 약 0.5%
-        e2 = A * (1 - h) * (1 - CO[L]) / (B * (1 + h) * (1 + CO[1 - L])) - 1 - feek / W; e2 = np.where(ok[t], e2, -1)
+        e2 = A * (1 - h) * (1 - CO[L]) / (B * (1 + h) * (1 + CO[1 - L])) * (1 - RT[1 - L]) - 1 - FX[1 - L] / W; e2 = np.where(ok[t], e2, -1)
         if np.nanmax(np.nan_to_num(e2, nan=-1.)) > thr + .006: W = W * (1 - .0045 - h) - 500; L = 1 - L; t += Tm + 1; continue
         t += 1
     return W / 5e6, n, wins / max(n, 1), use

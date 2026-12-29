@@ -3,7 +3,7 @@
 import glob, gzip, json, sys
 from collections import Counter, defaultdict
 import numpy as np
-D = sys.argv[1]; CO = dict(u=.001, b=.003)
+D = sys.argv[1]; FEE = json.load(open(sys.argv[2])); CO = dict(u=.001, b=.003)
 def lines(p):
     for f in sorted(glob.glob(f"{D}/{p}_*.jsonl.gz")):
         try:
@@ -24,6 +24,8 @@ def bid(c, v, t):
         if q: return (q[0] if v == "u" else q[2]), MT[i]
         i += 1
     return None, None
+def rt(c, L): return FEE.get(c, [.01, 0])[0] if L == "b" else 0.      # 빗썸에서 나갈 때 비율 수수료
+def net(e, L): return (1 + e["net"]) * (1 - rt(e["m"], L)) - 1
 def run(s, end, Tm, h, L, only=None, maxgap=.03, thr=.003, fee=3000.):
     W, t, n, win, use, idle = 5e6, s, 0, 0, Counter(), 0
     while t < end:
@@ -31,24 +33,24 @@ def run(s, end, Tm, h, L, only=None, maxgap=.03, thr=.003, fee=3000.):
         while i < len(ev) and E[i] < end:                             # 12초 안에 보이는 것 가운데 가장 나은 코인을 고른다
             e = ev[i]
             if best and E[i] > last: break
-            if e["d"] == d and e["m"] not in closed and thr < e["net"] < maxgap and (only is None or e["m"] in only):
+            if e["d"] == d and e["m"] not in closed and thr < net(e, L) < maxgap and (only is None or e["m"] in only):
                 if best is None: last = E[i] + 12_000
-                if best is None or e["net"] > best["net"]: best = e
+                if best is None or net(e, L) > net(best, L): best = e
             i += 1
         if best is None: break
         c, cash, q, t0 = best["m"], W, 0., best["t"]; j = np.searchsorted(E, t0); seen = {}; tt = t0
         while j < len(ev) and E[j] < t0 + 60_000 and cash > 5000:       # 1분 동안 갱신되는 호가에서 10%씩
             e = ev[j]; j += 1
-            if e["m"] != c or e["d"] != d or e["net"] < thr: continue
+            if e["m"] != c or e["d"] != d or net(e, L) < thr: continue
             for p, z in e["a"]:
-                if e["b"][0][0] * (1 - CO["b" if L == "u" else "u"]) / (p * (1 + CO[L])) - 1 < thr: break
+                if e["b"][0][0] * (1 - CO["b" if L == "u" else "u"]) / (p * (1 + CO[L])) * (1 - rt(c, L)) - 1 < thr: break
                 x = 0. if seen.get(p, (None, 0))[0] != z else seen[p][1]; k = min(.1 * z - x, cash / (p * (1 + CO[L])))
                 if k > 0: cash -= k * p * (1 + CO[L]); q += k; seen[p] = (z, x + k)
             tt = e["t"]
         if q <= 0: t = t0 + 60_000; continue
         dst = "b" if L == "u" else "u"; p, ta = bid(c, dst, tt + Tm * 60_000)
         if p is None: p, ta = bid(c, dst, MT[-2])[0] or 0, MT[-1]
-        got = q * p * (1 - h) * (1 - CO[dst]) - fee; W2 = got + cash; win += got > W - cash; n += 1; use[c] += 1; W = W2; t = ta + 30_000; L = dst      # 다 못 쓴 돈은 편하게 같이 옮겨진 것으로 본다(유리한 쪽)
+        got = q * (1 - rt(c, L)) * p * (1 - h) * (1 - CO[dst]) - (fee if L == "u" else FEE.get(c, [0, 0])[1] * p); W2 = got + cash; win += got > W - cash; n += 1; use[c] += 1; W = W2; t = ta + 30_000; L = dst      # 다 못 쓴 돈은 편하게 같이 옮겨진 것으로 본다(유리한 쪽)
     return W / 5e6 - 1, n, win, use
 span = MT[-1] - MT[0]; days = span / 8.64e7
 for lab, only in (("모든 코인 (격차 3% 미만)", None),):

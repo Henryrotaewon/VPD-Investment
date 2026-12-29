@@ -16,3 +16,6 @@ for m in M:
 g = np.array([r[1] for r in rows]); f = np.array([r[2] for r in rows]); print("격차 % 10/25/50/75/90:", np.quantile(g, [.1, .25, .5, .75, .9]).round(2), "| 수수료를 아는 코인", np.isfinite(f).sum(), "원화 수수료 10/50/90:", np.nanquantile(f, [.1, .5, .9]).round())
 print("코인 격차% 빗썸 출금수수료(원) 500만원 기준% 업비트 거래대금(억) (입금,출금)")
 for r in sorted(rows, key=lambda r: -r[3])[:60]: print(f"{r[0]} {r[1]:+.2f} {r[2]:.0f} {r[2] / 5e4:.2f} {r[3]:.0f} {r[4]}")
+print("JSON", json.dumps({m: min([[float(n["withdraw_rate"] or 0), float(n["withdraw_fee_quantity"] or 0)] for n in F[m]], key=lambda x: x[0] * 5e6 + x[1] * Q["bithumb", m][0]) for m in M if F.get(m) and ("bithumb", m) in Q}, separators=(",", ":")))
+R = [min(float(n["withdraw_rate"] or 0) for n in F[m]) for m in M if F.get(m)]; print("출금액의 비율로 받는 코인", sum(r > 0 for r in R), "가운데 1%인 코인", sum(abs(r - .01) < 1e-9 for r in R), "고정 수수료 코인", sum(r == 0 for r in R))
+h = {m: r for m, r in zip([m for m in M if F.get(m)], R)}; d = {r[0]: r[1] for r in rows}; print("1% 받는 코인의 격차 중간값 %.2f%%, 고정 수수료 코인의 격차 중간값 %.2f%%" % (np.median([d[m] for m in d if h.get(m, 0) > 0]), np.median([d[m] for m in d if h.get(m, 1) == 0])))
