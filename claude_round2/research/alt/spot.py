@@ -113,4 +113,32 @@ for nm, m in (("비트코인 72h +3% 이상", b72 > .03), ("-3%~+3%", np.abs(b72
     print(f"  {nm} ({m.sum()}번)", " | ".join(f"{k}: 1천만 {(KEEP[k][0][m] >= 2 - 1e-9).mean() * 100:.0f}% 본전 {(KEEP[k][0][m] >= 1).mean() * 100:.0f}% 중간 {(np.median(KEEP[k][0][m]) - 1) * 100:+.1f}% 점수 " + "/".join(f"{KEEP[k][2][o][m].mean():.2f}" for o in OPP) for k in ("지금 봇", f"현물 {best[0]} {best[1]}", "현금 그대로")))
 print("\n[7] 최종 1위 확률 (세 라운드 같은 전략)")
 for k in ("지금 봇", f"현물 {best[0]} {best[1]}", "현금 그대로", "변동 없이 +1.0%", "변동 없이 +3.0%", "현물 50% + 선물 50%"): w, d, _ = KEEP[k]; print(f"  {k}", " ".join(f"{o} {champion(np.c_[w, w, d], OPP[o], ALL):.0f}%" for o in OPP))
+print("\n[8] 순위 차이별 선택 (앞 라운드는 지금 봇으로 치렀다고 보고, 1위 경쟁자와의 점수 차이로 나눔). 칸은 최종 1위 확률")
+RG = np.random.default_rng(8); NS = 200000; cho = ("지금 봇", "현금 50% + 선물 50%", "현금 그대로", "변동 없이 +1.0%", "변동 없이 +3.0%")
+def rk(W, D):                                                        # 5명의 점수(1~5). 1%p 안이면 낙폭이 작은 쪽이 위
+    s = np.ones(W.shape)
+    for i in range(5):
+        for j in range(5):
+            if i != j: d = W[:, i] - W[:, j]; s[:, i] += np.where(np.abs(d) <= .01, D[:, i] < D[:, j], d > 0)
+    return s
+def draw(k, o):
+    w, d, _ = KEEP[k]; t = RG.integers(0, len(w), NS); return np.stack([w[t]] + [z[0][t] for z in OPP[o]], 1), np.stack([d[t]] + [z[1][t] for z in OPP[o]], 1)
+for o in OPP:
+    p1, p2 = rk(*draw("지금 봇", o)), rk(*draw("지금 봇", o)); base = p1 + 2 * p2; lead = base[:, 0] - base[:, 1:].max(1); l1 = p1[:, 0] - p1[:, 1:].max(1)
+    print(f"  경쟁자 {o} | 3라운드 직전")
+    p3 = {k: rk(*draw(k, o)) for k in cho}
+    for lo, hi in ((-13, -9), (-8, -5), (-4, -2), (-1, 1), (2, 4), (5, 9)):
+        m = (lead >= lo) & (lead <= hi)
+        if m.sum() < 300: continue
+        out = []
+        for k in cho: f = base + 3 * p3[k]; f = f + p3[k] * 1e-3; out.append(f"{k} {(f[m, 0] > f[m, 1:].max(1)).mean() * 100:.0f}")
+        print(f"    차이 {lo:+d}~{hi:+d}점 ({m.mean():.0%})", " | ".join(out))
+    print(f"  경쟁자 {o} | 2라운드 직전 (2와 3을 같은 방식으로)")
+    q2 = {k: rk(*draw(k, o)) for k in cho}
+    for x in (-4, -3, -2, -1, 1): 
+        m = l1 == x
+        if m.sum() < 300: continue
+        out = []
+        for k in cho: f = p1 + 2 * q2[k] + 3.001 * p3[k]; out.append(f"{k} {(f[m, 0] > f[m, 1:].max(1)).mean() * 100:.0f}")
+        print(f"    차이 {x:+d}점 ({m.mean():.0%})", " | ".join(out))
 np.savez_compressed("spot_paths.npz", fp=fp, sP=sP, starts=starts); print(f"끝 {time.time() - t00:.0f}s")
