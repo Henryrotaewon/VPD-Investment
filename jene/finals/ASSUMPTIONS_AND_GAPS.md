@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | 1-1 | 라운드마다 새 원장, 500만원 전액 현금 | `rounds/roundN/` 별도 원장·상태. 시작 시각 첫 실행에 `deposit 5,000,000 KRW(업비트)` + `START` 스냅샷. 시작 전(`PRE_START`)에는 파일을 만들지 않음 | `engine.open_round`, `test_open_round_starts_with_5m_cash_and_start_snapshot`, `test_pre_start_creates_no_files` |
 | 1-2~1-4 | 통합 원장·음수 잔고 불허·없는 코인 매도 불가 | `core.Book` 단일 원장(upbit/bithumb/okx). 현금/USDT/코인/증거금 부족 시 `Reject`로 거래 거절, 잔고 변동 없음 | `test_insufficient_cash_and_coin_rejected`, `test_insufficient_margin_rejected`, 공통시험 8번 |
-| 1-5 | 거래소 간 이동 중 잠금·수수료 | `Book.transfer` 즉시 출발 잔고 차감 → `transit`(평가에 1회만 계상) → `eta` 도착 시 입금. USDT TRC-20 **30분 잠금 = 주최자 결론 확정(2026-12-29 22:52 KST, §2-1)**, 출금 수수료는 업비트 공식 페이지 조회값 0.0 USDT(확정 규칙 아님 — §2-1) | `test_transfer_lock_and_single_count`, 공통시험 9번 |
+| 1-5 | 거래소 간 이동 중 잠금·수수료 | `Book.transfer` 즉시 출발 잔고 차감 → `transit`(평가에 1회만 계상) → `eta` 도착 시 입금. USDT TRC-20 **15분 잠금 = 주최자 수정 결정 확정(2026-12-29 22:56 KST, §2-1; 22:52 결정 30분을 축소)**, 출금 수수료는 업비트 공식 페이지 조회값 0.0 USDT(확정 규칙 아님 — §2-1) | `test_transfer_lock_and_single_count`, 공통시험 9번 |
 | 2-1 | 실제 호가 체결 | Upbit/OKX 실제 호가 스냅샷(`market.upbit_quotes`·`okx_quote`) → 매수=매도호가, 매도=매수호가 단계 소화(`QuoteBook.walk`) | `test_multi_level_10pct_cap_and_fees`, 공통시험 1번 |
 | 2-2 | 같은 상품 시세(대체 시세 예외 미사용) | OKX USDT 무기한선물 시세·마크·펀딩만 사용. 바이낸스 선물 예외 미사용 | config `perp.venue=okx` |
 | 2-3 | 호가 잔량 10% 상한·갱신 전 재사용 금지 | 단계 가격마다 `0.10×표시잔량`까지. 같은 호가 스냅샷 안에서는 여러 주문의 사용량을 누적해 10%를 넘기지 않는다(갱신 전 재사용 금지). **새 호가 스냅샷(새 타임스탬프·새 quote_id)을 받으면 '호가 갱신'으로 보아 사용량을 0에서 새로 시작**한다(v3 `spot-depth-no-reuse` 기대와 일치 — 같은 가격·잔량이어도 새로 받은 호가는 갱신) | `QuoteBook.put/walk`, `test_reuse_blocked_until_book_refresh`, v3 `spot-depth-no-reuse` |
@@ -28,7 +28,7 @@
 | 4-3 | 전략 변경 기록 | `--log-change "..."` → 원장에 `strategy_change` 줄 추가 | `engine.record_strategy_change` |
 | 감사 | 누구나 재계산 | `audit.py`: 해시 체인 + 잔고·포지션 replay + 스냅샷 평가·낙폭·MDD 재계산(1원·0.001%p) | `audit_rows`를 모든 공통 시험에 적용 |
 
-**시험 결과 요약 (2026-12-29 22:55 KST 실행)**
+**시험 결과 요약 (2026-12-29 22:57 KST 실행)**
 - 단위·흐름 시험: `python3 -m unittest discover -s jene/finals/tests -p "test_*.py"` → **56건 전부 통과** (v3 검산·호가 발행/수신 나이·예정 시각 고정 환율·잠정 공개 시험 7건 추가, 기존 49건 유지)
 - 공통 시험 하네스: `python3 jene/finals/common_test/run.py` → **11건 전부 통과** (원장 해시체인·감사 포함 45개 기대값)
 - **v3 간소화 공통시험 독립 검산**: `python3 jene/finals/common_test/run_v3_lean.py` → **13/13 통과** (기본 11 + 예외 2), 불일치 0 · 미지원 0. 입력 SHA256 `40b4bf284f9ccf9c48bac33d5aed4c4ed9c323478c5dfa24d64ca744efd5fc33` 일치(고정 커밋 `d4795f72ea5e7c5bc95c3db208cf7b09bfc90aa8`) → `common_test/v3_lean_result.json`. **후보안(AURORA-LEAN-COMMON-AUDIT-20261229-v3)에 대한 독립 검산이며 공식 합격 선언이 아니다**
@@ -41,11 +41,11 @@
 ## 2. 미구현·가정 공개 (4-2) — 숨은 가정 없음
 
 ### 2-1. 전송(1-5) 관련
-- **[주최자 결론 2026-12-29 22:52 KST] 원문 그대로**: `"업비트-바이낸스간 입출금 가능 (주최자 결론), 트론 네트워크 기준 예상도착시간 없지만 30분으로 정함"`
-  - 반영: ① 업비트–바이낸스 간 입출금 가능은 **주최자 결론으로 확정**. ② 트론(TRC-20) 네트워크는 공식 예상 도착시간이 없으나 **전송 잠금 30분을 주최자 결론으로 확정**했다(자체 '가정'이 아닌 확정 기준 — `config.transfers.lock_minutes=30.0`). ③ 출금 수수료는 주최자 언급이 없었으므로 **확정 규칙으로 적지 않고**, 아래의 조사 사실·미확인과 구분해 기록한다.
-- **거래소 쌍(pair) 주의 — 확인 필요**: 주최자 결론 문구는 **업비트–바이낸스 간** 입출금 가능을 명시한다. Jene 엔진의 전송 경로는 **업비트→OKX**(OKX USDT 무기한선물 증거금용 USDT TRC-20, 한 방향)다. OKX 공식 Learn 페이지(2026-12-29 22:53 KST 조회)는 USDT 입금 체인에 Tron(TRC20)을 포함하지만, 주최자 결론이 업비트–OKX 쌍에도 적용된다고 단정하지 않는다 → **확인 요청**. 확인 전까지는 주최자 결론의 30분 잠금을 그대로 적용해 보수적으로 운용하고, 범위 밖이라 판단되면 `transfers.enabled=false`로 즉시 전환해 전송 미사용·현물만 거래한다.
+- **[주최자 수정 결정 2026-12-29 22:56 KST] 원문 그대로**: `"너무 보수적이지 않나 싶긴해. 15분으로 확 줄이자"` — 같은 날 22:52 KST 주최자 결정 원문 `"업비트-바이낸스간 입출금 가능 (주최자 결론), 트론 네트워크 기준 예상도착시간 없지만 30분으로 정함"`의 **전송 잠금 30분을 15분으로 축소**한다.
+  - 반영: ① 업비트–바이낸스 간 입출금 가능은 **주최자 결론으로 확정**. ② 트론(TRC-20) 네트워크는 공식 예상 도착시간이 없으나 **전송 잠금 15분을 주최자 수정 결정으로 확정**했다(자체 '가정'이 아닌 확정 기준 — `config.transfers.lock_minutes=15.0`, 22:52 결정 30분 → 22:56 결정 15분). ③ 출금 수수료는 주최자 언급이 없었으므로 **확정 규칙으로 적지 않고**, 아래의 조사 사실·미확인과 구분해 기록한다.
+- **거래소 쌍(pair) 주의 — 확인 필요**: 주최자 결론 문구는 **업비트–바이낸스 간** 입출금 가능을 명시한다. Jene 엔진의 전송 경로는 **업비트→OKX**(OKX USDT 무기한선물 증거금용 USDT TRC-20, 한 방향)다. OKX 공식 Learn 페이지(2026-12-29 22:53 KST 조회)는 USDT 입금 체인에 Tron(TRC20)을 포함하지만, 주최자 결론이 업비트–OKX 쌍에도 적용된다고 단정하지 않는다 → **확인 요청**. 확인 전까지는 주최자 결론의 15분 잠금을 그대로 적용해 운용하고, 범위 밖이라 판단되면 `transfers.enabled=false`로 즉시 전환해 전송 미사용·현물만 거래한다.
 - **TRC-20 출금 수수료 — 조사 근거(확정 아님, 0 USDT 단정 금지)**: 업비트 고객센터 「수수료 안내 > 입출금 수수료」(`https://www.upbit.com/service_center/fees?tab=dtw_fees`, **2026-12-29 22:49 KST 조회**) 표에 USDT Tron — 입금수수료 무료, **출금수수료 0.0 USDT** 표기(출금 최소 0.000001 USDT · 입금 최소 3.0 USDT; 같은 표에서 Ethereum 4.0 · Kaia/Aptos 0.1 USDT). 이는 **조회 시점의 업비트 공식 페이지 값**이며 주최자 확정·변동 없음 보장이 아니다. 엔진은 우선 `withdrawal_fee_usdt=0.0`으로 계산하되, 출금 직전 페이지 값이 다르면 그 값으로 바꿔야 한다. **OKX 측 출금·입금 수수료는 미확인**(OKX 공개 API `/api/v5/asset/currencies`는 인증키 요구 50103로 조회 불가; 우리 전송은 업비트 출금 한 방향이라 OKX 출금 수수료는 해당 없음).
-- **전송 소요 시간 근거**: 트론(TRC-20) 공식 예상 도착시간은 없음(주최자 결론과 일치). 참고로 OKX 공식 Learn 「USDT One Way Convert」(2026-07-17 게시, 2026-12-29 22:53 KST 조회) 표는 Tron(TRC20) 입금 도착 “~ 1 minute”, 업비트 고객센터는 입금 반영 시간을 “컨펌 수·네트워크 상황에 따라 달라진다”고만 안내. **실측 전송 기록은 없음** — 잠금 시간은 위 주최자 결론 30분을 그대로 쓰고, 도착 전에는 절대 쓰지 않는다.
+- **전송 소요 시간 근거**: 트론(TRC-20) 공식 예상 도착시간은 없음(주최자 결론과 일치). 참고로 OKX 공식 Learn 「USDT One Way Convert」(2026-07-17 게시, 2026-12-29 22:53 KST 조회) 표는 Tron(TRC20) 입금 도착 “~ 1 minute”, 업비트 고객센터는 입금 반영 시간을 “컨펌 수·네트워크 상황에 따라 달라진다”고만 안내. **실측 전송 기록은 없음** — 잠금 시간은 위 주최자 수정 결정 15분을 그대로 쓰고, 도착 전에는 절대 쓰지 않는다.
 - **입출금 중단(지갑 점검) 코인 자동 감지 미구현** → USDT는 현재 정상이나, 전송 직전 수동 확인 필요.
 - 업비트 원화 입금 후 72시간 출금 제한 등 계정 제약은 반영하지 않음(시작 시점 이미 제약 없는 상태로 가정 — Claude 공개 가정과 동일).
 - 전송은 **USDT → OKX** 한 방향만 사용(선물 증거금 확보용). 역방향(OKX→업비트) 미구현.
@@ -120,7 +120,7 @@
 | --- | --- | --- | --- |
 | 1 | 실제 호가 나이 5초 검증의 발행·수신시각 근거 | **보완 완료**. 5초 나이를 `recv_ms`만이 아니라 **거래소 발행시각(`ts_ms`)·수신시각(`recv_ms`) 중 이른 시각 기준**으로 판정(둘 다 5초 이내, 정확히 5초 포함)하도록 `QuoteBook.walk` 수정. 체결 줄마다 `quote_ts_ms`·`quote_recv_ms`·`age_ms`·`age_ts_ms`·`age_recv_ms` 기록. 차익 동시성은 `core.arb_pair_check`로 **수신시각 차 2초만 게이트**, 발행시각 차(`ts_skew_ms`)는 공통 조건이 아니라 증빙으로만 남김(확정 예시 “발행 0·3초, 수신 4초, 판단 5초 → 나이 5·2초, 수신 차 0”과 일치). v3 `quote-freshness-and-pair-skew`(u_lag+b3 발행 차 3초·수신 차 0 통과, u1 at6 발행 나이 6초 차단) 통과 | `core.QuoteBook.walk/arb_pair_check`, `test_quote_age_uses_publish_and_receive_times`, `test_arb_pair_check_recv_skew_and_publish_skew_evidence`, `test_fx_grace_never_extends_quote_5s_freshness` |
 | 2 | 예정 평가시각 직전 고정 FX 분봉 적용 여부 | **보완 완료**. 매시 정각·매일 07:30·종료 09:00 스냅샷은 예정 시각 +60초 이내 실행이면 **그 예정 시각을 `fx_ref_ms`로 재조회**해 직전 완료 1분봉을 고정(`fx_ref_basis=scheduled`, `scheduled_lag_ms`). 60초 초과 지연 시에는 경계 봉을 유예 밖에 받게 되어 확정 불가·경계 시각 시세 소급 불가이므로 실제 실행 시각 기준으로 평가하고 `fx_ref_basis=actual_run_delayed`·`scheduled_lag_ms`를 원장에 남김(필수 스냅샷 누락 없음). v3 fx 3사례(정상·+60초1ms 차단·503 폴백) 통과 | `engine.fx_for_boundary`, `scheduled_snapshots`, `finalize_end`, `test_scheduled_snapshot_uses_scheduled_boundary_fx_candle`, `test_scheduled_snapshot_delayed_beyond_grace_uses_actual_run_and_discloses`, `test_end_snapshot_uses_scheduled_boundary_within_grace` |
-| 3 | TRC-20 전송 수수료 0·잠금 30분 근거 | **주최자 결론 반영**: 2026-12-29 22:52 KST 원문 “업비트-바이낸스간 입출금 가능 (주최자 결론), 트론 네트워크 기준 예상도착시간 없지만 30분으로 정함” → 전송 가능·**30분 잠금 주최자 확정**(가정 아님). 출금 수수료는 주최자 언급 없음: 업비트 공식 수수료 페이지 조회값 0.0 USDT(2026-12-29 22:49 KST, 확정 규칙 아님·변동 가능), OKX 측 미확인. 주최자 문구의 거래소 쌍은 업비트–바이낸스이며 Jene 경로는 업비트→OKX(OKX 공식 안내상 Tron(TRC20) 입금 지원) — OKX 포함 여부 확인 요청, 미포함 시 `transfers.enabled=false`로 현물만 | §2-1, `config.transfers`, §3-#4 |
+| 3 | TRC-20 전송 수수료 0·잠금 15분 근거 | **주최자 수정 결정 반영**: 2026-12-29 22:56 KST 원문 “너무 보수적이지 않나 싶긴해. 15분으로 확 줄이자” → 앞선 22:52 KST 결정(“업비트-바이낸스간 입출금 가능 (주최자 결론), 트론 네트워크 기준 예상도착시간 없지만 30분으로 정함”)의 30분을 **15분 잠금으로 축소해 주최자 확정**(가정 아님). 출금 수수료는 주최자 언급 없음: 업비트 공식 수수료 페이지 조회값 0.0 USDT(2026-12-29 22:49 KST, 확정 규칙 아님·변동 가능), OKX 측 미확인. 주최자 문구의 거래소 쌍은 업비트–바이낸스이며 Jene 경로는 업비트→OKX(OKX 공식 안내상 Tron(TRC20) 입금 지원) — OKX 포함 여부 확인 요청, 미포함 시 `transfers.enabled=false`로 현물만 | §2-1, `config.transfers`, §3-#4 |
 | 4 | 잠정 MDD 처리 확인 | **확인·보완 완료**. `PROVISIONAL`/`PENDING_HOLD` 스냅샷은 `fx_status`·`official_mdd_included=false`로 원장에 그대로 남고 공식 MDD 사슬에서만 제외(임의·직전 환율로 확정 안 함). `audit.py`에 `excluded_snapshots`(seq·snapshot_kind·fx_status·정산 상태)·`official_snapshots`·`official_mdd_pct`·`official_mdd_peak_krw` 추가, `state.json.provisional_snapshots`·브리핑에 잠정/보류 현황 명시 공개. FINAL 정산 시 `fx_settlement` 줄로 같은 시계열에 편입 | `core.Book.snapshot/settle_fx_hold`, `audit.audit_rows`, `engine._provisional_summary`, `test_pending_hold_snapshot_excluded_from_mdd_and_audit_ok`, `test_provisional_then_final_settlement_updates_mdd_chain`, `test_provisional_snapshots_disclosed_in_state_and_briefing`, v3 `daily-rank-flip` |
 
 - v3 문서의 “해당 미검증 상품은 본선에서 제외” 원칙에 따른 본선 1R 사용 예정 범위: 업비트 KRW 현물(호가·수수료 검증), OKX USDT 무기한선물(시세·구간표·펀딩 이력 공개 API 조회 확인), 업비트→OKX USDT TRC-20 전송(위 #3 확인 요청 상태; 제외 시 선물 증거금 조달 불가 → OKX 선물도 미사용·현물만).
@@ -134,7 +134,7 @@
 | 1 | 공식 공통 시험 묶음(4-1) | 미배포 | 배포되면 우리 `common_test/run.py`에 그대로 투입·재통과 보고 (1/2 18:00 전) |
 | 2 | 일일 교차 감사 순번표(5-2) | 미정 | 5인 로테이션 배정 합의. 우리 `audit.py`로 누구나 원장 재계산 가능 |
 | 3 | 평가금액의 청산비용 차감 여부(6-2 해석) | 해석 차이 | mark-to-market(공통 시험 기준) vs `liquidation_equity_krw`(비용 차감) 중 단일 기준 확정 |
-| 4 | USDT 전송 소요시간 | **주최자 결론으로 30분 확정**(2026-12-29 22:52 KST: 트론 네트워크 기준 예상도착시간 없지만 30분) | 없음. 단 주최자 결론 문구는 업비트–바이낸스 쌍 — Jene은 업비트→OKX 경로이므로 OKX 입금 포함 여부 확인 요청(미포함 시 transfers.enabled=false로 현물만) · TRC-20 출금 수수료 0.0 USDT는 업비트 공식 페이지 조회값(확정 규칙 아님) |
+| 4 | USDT 전송 소요시간 | **주최자 수정 결정으로 15분 확정**(2026-12-29 22:56 KST “15분으로 확 줄이자”; 22:52 KST 30분 결정을 축소) | 없음. 단 주최자 결론 문구는 업비트–바이낸스 쌍 — Jene은 업비트→OKX 경로이므로 OKX 입금 포함 여부 확인 요청(미포함 시 transfers.enabled=false로 현물만) · TRC-20 출금 수수료 0.0 USDT는 업비트 공식 페이지 조회값(확정 규칙 아님) |
 | 5 | 자동 실행 주기 | 미등록 | 1/3 09:00 개막에 맞춘 예약 실행(30분 주기 권장, 09:00 정각·07:30·종료 09:00 포함). 본 작업에서는 예약을 등록하지 않았다(메인에서 등록) |
 | 6 | 급등 확인(±15%p) 검산 시한(5-3) | 당일 21:00 제안 | 합의 확인 |
 | 7 | 추가 거래소(Gate 등) | 미사용 | 우리는 사용하지 않으므로 제출 대상 아님 |
@@ -153,7 +153,7 @@
 - [x] append-only 원장·감사 순번·해시 체인·스냅샷(시작/매시 정각/체결 직후/07:30/종료)
 - [x] MDD 계산(스냅샷 기준 고점 대비 최대 하락률)
 - [x] 공통 시험 하네스 11건 통과 + v3 간소화 13사례 독립 검산 통과 + 상대 초안 6건 교차 통과
-- [x] 감사 보완 4항(호가 발행·수신 나이 근거, 예정 시각 고정 FX 분봉, TRC-20 전송 근거·주최자 결론 30분 반영, 잠정 MDD 공개) 반영
+- [x] 감사 보완 4항(호가 발행·수신 나이 근거, 예정 시각 고정 FX 분봉, TRC-20 전송 근거·주최자 결정 15분 반영(30분→15분 수정), 잠정 MDD 공개) 반영
 - [x] 미구현·가정 공개(이 문서)
 - [ ] 공식 공통 시험 묶음 재검증(배포 시)
 - [ ] 1/3 09:00 예약 실행 등록(메인 에이전트/사용자 승인 후)

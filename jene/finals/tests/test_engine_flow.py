@@ -235,8 +235,12 @@ class PerpFlowTest(unittest.TestCase):
         self.assertEqual(book.asset_balance("okx", "USDT"), 0.0)
         self.assertEqual(len(book.state["transit"]), 1)
         self.assertGreater(book.state["transit"][0]["amount"], 100.0)
-        # 30분 뒤 도착
-        rows = book.settle_transfers(T1 + timedelta(minutes=31))
+        # TRC-20 전송 잠금 15분 (config.transfers.lock_minutes=15.0, 주최자 수정 결정 2026-12-29 22:56 KST)
+        self.assertEqual(self.cfg["transfers"]["lock_minutes"], 15.0)
+        self.assertEqual(book.state["transit"][0]["eta_ms"], ts_ms(T1) + 15 * 60_000)
+        self.assertEqual(book.settle_transfers(T1 + timedelta(minutes=14)), [])
+        # 15분 뒤 도착
+        rows = book.settle_transfers(T1 + timedelta(minutes=15))
         self.assertEqual(len(rows), 1)
         self.assertEqual(book.state["transit"], [])
         self.assertGreater(book.asset_balance("okx", "USDT"), 100.0)

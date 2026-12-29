@@ -603,7 +603,7 @@ def _ensure_okx_usdt(cfg: dict, md, book: Book, state: dict, now: datetime, fx_i
     bought = float(row["qty"])
     try:
         book.transfer("upbit", "okx", "USDT", bought, float(tx.get("withdrawal_fee_usdt", 0.0)),
-                      float(tx.get("lock_minutes", 30.0)), now,
+                      float(tx.get("lock_minutes", 15.0)), now,
                       note=f"USDT 전송(가정: {tx.get('network')} · {tx.get('lock_minutes')}분 잠금 · 수수료 {tx.get('withdrawal_fee_usdt')} USDT)")
     except Reject as e:
         _event(book, now, "TRANSFER_REJECTED", f"USDT 전송 거절: {e.code}")

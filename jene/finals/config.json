@@ -37,8 +37,8 @@
     "asset": "USDT",
     "network": "TRON (TRC-20)",
     "withdrawal_fee_usdt": 0.0,
-    "lock_minutes": 30.0,
-    "note": "1-5 전송 중 잠금(업비트→OKX USDT TRC-20 한 방향). [주최자 결론 2026-12-29 22:52 KST 원문] \"업비트-바이낸스간 입출금 가능 (주최자 결론), 트론 네트워크 기준 예상도착시간 없지만 30분으로 정함\" — 트론(TRC-20) 전송 소요는 공식 예상 도착시간이 없어 30분 잠금으로 주최자 확정(가정 아님). 주최자 문구의 거래소 쌍은 업비트–바이낸스이며, Jene의 경로는 업비트→OKX(OKX 공식 안내상 USDT Tron(TRC20) 입금 지원). 출금 수수료는 주최자 언급이 없어 확정 규칙이 아니라 조사 근거로만 둔다: 업비트 고객센터 입출금 수수료 표(https://www.upbit.com/service_center/fees?tab=dtw_fees, 2026-12-29 22:49 KST 조회) USDT Tron 출금수수료 0.0 USDT 표기(변동 가능·주최자 확정 아님), OKX 공개 API /api/v5/asset/currencies 는 인증키 필요(50103)로 조회 불가. 실제 전송시간·OKX 측 수수료는 실측·미확인. OKX 경로가 주최자 결론 범위 밖이라 판단되면 transfers.enabled=false 로 즉시 전환(전송 미사용·현물만 거래)."
+    "lock_minutes": 15.0,
+    "note": "1-5 전송 중 잠금(업비트→OKX USDT TRC-20 한 방향). [주최자 수정 결정 2026-12-29 22:56 KST 원문] \"너무 보수적이지 않나 싶긴해. 15분으로 확 줄이자\" — 트론(TRC-20) 전송 잠금을 같은 날 22:52 KST 주최자 결정(원문: \"업비트-바이낸스간 입출금 가능 (주최자 결론), 트론 네트워크 기준 예상도착시간 없지만 30분으로 정함\")의 30분에서 15분으로 축소해 주최자 확정(가정 아님). 주최자 문구의 거래소 쌍은 업비트–바이낸스이며, Jene의 경로는 업비트→OKX(OKX 공식 안내상 USDT Tron(TRC20) 입금 지원). 출금 수수료는 주최자 언급이 없어 확정 규칙이 아니라 조사 근거로만 둔다: 업비트 고객센터 입출금 수수료 표(https://www.upbit.com/service_center/fees?tab=dtw_fees, 2026-12-29 22:49 KST 조회) USDT Tron 출금수수료 0.0 USDT 표기(변동 가능·주최자 확정 아님), OKX 공개 API /api/v5/asset/currencies 는 인증키 필요(50103)로 조회 불가. 실제 전송시간·OKX 측 수수료는 실측·미확인. OKX 경로가 주최자 결론 범위 밖이라 판단되면 transfers.enabled=false 로 즉시 전환(전송 미사용·현물만 거래)."
   },
   "stablecoins": ["USDT", "USDC", "USDS", "USD1", "USDG", "USDE", "RLUSD", "PYUSD", "DAI", "TUSD", "FDUSD", "BUSD", "GUSD", "FRAX", "LUSD", "USDP", "EURC", "EURS", "JPYC", "STABLE"],
   "universe": {

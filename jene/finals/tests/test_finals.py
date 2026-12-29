@@ -267,7 +267,8 @@ class CorePerpTest(unittest.TestCase):
 class TransferValuationTest(unittest.TestCase):
     def test_transfer_lock_and_single_count(self):
         b = new_book(2000, venue="upbit", asset="USDT")
-        b.transfer("upbit", "okx", "USDT", 1000, 1, 30, T0)
+        b.transfer("upbit", "okx", "USDT", 1000, 1, 15, T0)
+        self.assertEqual(b.state["transit"][0]["eta_ms"], ts_ms(T0) + 15 * 60_000)
         self.assertAlmostEqual(b.asset_balance("upbit", "USDT"), 999.0)
         self.assertAlmostEqual(b.valuation({}, FX)["equity_krw"], 1999 * 1350)
         self.assertEqual(b.settle_transfers(T0 + timedelta(minutes=10)), [])
@@ -275,7 +276,7 @@ class TransferValuationTest(unittest.TestCase):
             b.swap_open("okx", "X-USDT-SWAP", "long", 5, 2, QuoteBook(), T0 + timedelta(minutes=10), FX,
                         spec={"ct_val": 1.0, "lot_sz": 1.0, "mmr": 0.0125, "max_lever": 50,
                               "lever_checked_ms": ts_ms(T0)})
-        rows = b.settle_transfers(T0 + timedelta(minutes=30))
+        rows = b.settle_transfers(T0 + timedelta(minutes=15))
         self.assertEqual(len(rows), 1)
         self.assertAlmostEqual(b.asset_balance("okx", "USDT"), 1000.0)
         self.assertAlmostEqual(b.valuation({}, FX)["equity_krw"], 1999 * 1350)
