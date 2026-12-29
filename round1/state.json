@@ -1009,7 +1009,7 @@
    "opened": 1798545276530,
    "checked": 1798545420000,
    "funding": 1798545600000,
-   "px": 0.013949,
+   "px": 0.013957,
    "line0": 0.01149722
   },
   "hour": 499595,
@@ -1017,26 +1017,26 @@
   "fx": {
    "rate": 1346.0,
    "source": "upbit KRW-USDT 1분봉 종가",
-   "fixed_close_kst": "2026-12-29T20:57:00.000+09:00",
-   "candle_start_kst": "2026-12-29T20:56:00.000+09:00",
-   "candle_close_kst": "2026-12-29T20:57:00.000+09:00",
-   "received_kst": "2026-12-29T20:57:02.843+09:00",
-   "received_ms": 1798545422843,
+   "fixed_close_kst": "2026-12-29T20:58:00.000+09:00",
+   "candle_start_kst": "2026-12-29T20:57:00.000+09:00",
+   "candle_close_kst": "2026-12-29T20:58:00.000+09:00",
+   "received_kst": "2026-12-29T20:58:04.014+09:00",
+   "received_ms": 1798545484014,
    "raw": {
     "market": "KRW-USDT",
-    "candle_date_time_utc": "2026-12-29T11:56:00",
-    "candle_date_time_kst": "2026-12-29T20:56:00",
+    "candle_date_time_utc": "2026-12-29T11:57:00",
+    "candle_date_time_kst": "2026-12-29T20:57:00",
     "opening_price": 1346.0,
     "high_price": 1346.0,
     "low_price": 1345.0,
     "trade_price": 1346.0,
-    "timestamp": 1798545412866,
-    "candle_acc_trade_price": 148916382.8632027,
-    "candle_acc_trade_volume": 110636.26141397,
+    "timestamp": 1798545479975,
+    "candle_acc_trade_price": 29185345.0996259,
+    "candle_acc_trade_volume": 21690.15129104,
     "unit": 1
    },
    "status": "확정",
-   "basis_kst": "2026-12-29T20:57:59.729+09:00"
+   "basis_kst": "2026-12-29T20:58:04.463+09:00"
   },
   "marked": 1798545180050,
   "closed": false,
@@ -1044,7 +1044,7 @@
   "mdd": 0.01782083193134887,
   "live_peak": 5006514.415506425,
   "live_mdd": 0.05348434418314907,
-  "equity": 4883302,
+  "equity": 4908278,
   "base": [
    5000000.0,
    0.01782083193134887
@@ -1056,9 +1056,9 @@
   "over": null,
   "by": {
    "upbit": 0,
-   "binance": 4883302
+   "binance": 4908278
   },
-  "equity_at": 1798545479729,
+  "equity_at": 1798545484463,
   "csv": 1798545188503,
   "scan": {
    "time_kst": "2026-12-29T20:54:19.036+09:00",
