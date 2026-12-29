@@ -1155,9 +1155,9 @@
    "entry": 0.7509140184247204,
    "lev": 18.33,
    "opened": 1798553181317,
-   "checked": 1798553280000,
+   "checked": 1798553340000,
    "funding": 1798560000000,
-   "px": 0.7519,
+   "px": 0.7518,
    "line0": 0.7745283158765395
   },
   "hour": 499598,
@@ -1165,26 +1165,26 @@
   "fx": {
    "rate": 1347.0,
    "source": "upbit KRW-USDT 1분봉 종가",
-   "fixed_close_kst": "2026-12-29T23:08:00.000+09:00",
-   "candle_start_kst": "2026-12-29T23:07:00.000+09:00",
-   "candle_close_kst": "2026-12-29T23:08:00.000+09:00",
-   "received_kst": "2026-12-29T23:08:02.278+09:00",
-   "received_ms": 1798553282278,
+   "fixed_close_kst": "2026-12-29T23:09:00.000+09:00",
+   "candle_start_kst": "2026-12-29T23:08:00.000+09:00",
+   "candle_close_kst": "2026-12-29T23:09:00.000+09:00",
+   "received_kst": "2026-12-29T23:09:03.729+09:00",
+   "received_ms": 1798553343729,
    "raw": {
     "market": "KRW-USDT",
-    "candle_date_time_utc": "2026-12-29T14:07:00",
-    "candle_date_time_kst": "2026-12-29T23:07:00",
+    "candle_date_time_utc": "2026-12-29T14:08:00",
+    "candle_date_time_kst": "2026-12-29T23:08:00",
     "opening_price": 1347.0,
     "high_price": 1347.0,
     "low_price": 1346.0,
     "trade_price": 1347.0,
-    "timestamp": 1798553276097,
-    "candle_acc_trade_price": 17016256.15446883,
-    "candle_acc_trade_volume": 12634.35958031,
+    "timestamp": 1798553336019,
+    "candle_acc_trade_price": 63561831.10385523,
+    "candle_acc_trade_volume": 47187.773648,
     "unit": 1
    },
    "status": "확정",
-   "basis_kst": "2026-12-29T23:08:59.918+09:00"
+   "basis_kst": "2026-12-29T23:09:04.257+09:00"
   },
   "marked": 1798553100050,
   "closed": false,
@@ -1192,7 +1192,7 @@
   "mdd": 0.06404628644017574,
   "live_peak": 5000000.0,
   "live_mdd": 0.08614706621943957,
-  "equity": 4592735,
+  "equity": 4608640,
   "base": [
    5000000.0,
    0.06404628644017574
@@ -1210,9 +1210,9 @@
   "over": null,
   "by": {
    "upbit": 0,
-   "binance": 4592735
+   "binance": 4608640
   },
-  "equity_at": 1798553339918,
+  "equity_at": 1798553344257,
   "csv": 1798553103055,
   "scan": {
    "time_kst": "2026-12-29T23:06:16.797+09:00",
