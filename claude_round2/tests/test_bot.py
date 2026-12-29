@@ -1,9 +1,9 @@
 """가짜 거래소와 가짜 시계로 봇 전체를 돌린다: 시작, 전송 잠금, 진입, 손절, 이익 확정, 청산, 끊김, 이어받기, 확정 전 시작 금지."""
-import json, math, sys, tempfile, unittest
+import contextlib, copy, hashlib, io, json, math, shutil, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
-import audit, bot as B, strategy as S
-from core import Reject, quote
+import audit, bot as B, rounds as R, strategy as S
+from core import Reject, canon, quote
 from market import Gap
 
 CFG = json.loads((Path(__file__).parents[1] / "settings.json").read_text(encoding="utf-8")); H = 3_600_000; M = 60_000
@@ -11,10 +11,15 @@ T0 = 1_800_000_000_000 // H * H; X, BTC = "UNI-USDT-SWAP", "BTC-USDT-SWAP"; KX =
 CFG = dict(CFG, strategy=dict(leverage=5.0, stop_days=1.5, min_stop=.02, max_stop=.18, take_at=1.0, min_score=2.0, reinvest_below=.75))
 
 
+def rounds(*times, **k):
+    """시험용 짧은 라운드들. (시작, 종료) ms를 차례로 받는다."""
+    return dict(CFG, rounds=[dict(CFG["rounds"][i], start_kst=B.iso(a), end_kst=B.iso(z)) for i, (a, z) in enumerate(times)], **k)
+
+
 class Fake:
     """X는 path(분) 가격을 따라가고, 신호가 잡히도록 과거 봉은 꾸준히 오른다."""
     def __init__(self, path=lambda m: 100.0):
-        self.t, self.path, self.seq, self.down, self.rate = T0 + 10_000, path, 0, False, .0001
+        self.krw = lambda t: 1345.5; self.t, self.path, self.seq, self.down, self.rate = T0 + 10_000, path, 0, False, .0001
     def now(self): return self.t
     def sleep(self, s): self.t += int(s * 1000)
     def px(self, t=None): return self.path(((t or self.t) - T0) / M)
@@ -37,7 +42,7 @@ class Fake:
                 v = [self.px(t + i * 10_000) for i in range(6)]; out.append((t, v[0], max(v), min(v), v[-1], 1e6))
         return out
     def usdt_book(self): self.ok(); return quote("upbit", "USDT", [(1345, 1e6)], [(1346, 1e6)], self.t, self.t)
-    def fx(self): self.ok(); return 1345.5, self.t
+    def fx(self, at): self.ok(); return dict(rate=self.krw(at // M * M), source="upbit KRW-USDT 1분봉 종가", candle_close_kst=B.iso(at // M * M))
 
 
 class Whole(unittest.TestCase):
@@ -51,8 +56,9 @@ class Whole(unittest.TestCase):
             except (Gap, Reject): b.flush()
             self.mk.sleep(every if b.m["trade"] else 20)
     def rows(self): return [json.loads(x) for x in Path(self.d.name, "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+    def marks(self): return [json.loads(x) for x in Path(self.d.name, "marks.jsonl").read_text(encoding="utf-8").splitlines()]
     def clean(self):
-        bad, _ = audit.audit(self.rows(), CFG); self.assertEqual(bad, [])
+        bad, _ = audit.audit(self.rows(), CFG); self.assertEqual(bad, []); self.assertEqual(audit.check_marks(self.rows(), self.marks(), CFG)[0], [])
 
     def test_cash_moves_before_any_trade_and_entry_stays_inside_margin(self):
         b = self.make(); self.run_min(b, 25); self.assertIsNone(b.m["trade"]); self.assertEqual(b.b.bal("binance", "USDT"), 0); self.assertTrue(b.b.s["transit"])
@@ -85,8 +91,8 @@ class Whole(unittest.TestCase):
 
     def test_stop_still_works_when_the_krw_rate_is_down(self):
         b = self.make(lambda m: 100 if m < 55 else 90); self.run_min(b, 50); self.assertTrue(b.m["trade"])
-        def down(): raise Gap("업비트 끊김")
-        self.mk.fx = down; b.fx_at = 0; self.run_min(b, 7); self.assertFalse(b.b.s["pos"]); self.clean()
+        def down(at): raise Gap("업비트 끊김")
+        self.mk.fx = down; b.fx_min = None; self.run_min(b, 7); self.assertFalse(b.b.s["pos"]); self.clean()
 
     def test_closing_continues_after_an_outage_in_the_middle(self):
         b = self.make(lambda m: 100 if not 55 <= m < 55.2 else 94); self.run_min(b, 54); full = abs(b.b.s["pos"][KX]["qty"]); book, n = self.mk.book, [0]
@@ -112,26 +118,133 @@ class Whole(unittest.TestCase):
         self.assertEqual(len(f), 1); self.assertEqual(B.ms(f[0]["funding_time_kst"]), nf); self.assertAlmostEqual(f[0]["paid_usdt"], f[0]["qty"] * 100 * .0001); self.clean()
 
     def test_target_closes_everything_and_stops(self):
-        b = self.make(lambda m: 100 * (1 if m < 60 else 1.003 ** (m - 60)), strategy=dict(CFG["strategy"], take_at=0)); self.run_min(b, 240); self.assertEqual(b.m["status"], "target_reached"); self.assertGreaterEqual(b.m["equity"], 1e7); self.assertFalse(b.b.s["pos"]); self.clean()
+        b = self.make(lambda m: 100 * (1 if m < 60 else 1.003 ** (m - 60)), strategy=dict(CFG["strategy"], take_at=0)); self.run_min(b, 240); self.assertTrue(b.m["goal_at"]); self.assertGreaterEqual(b.m["equity"], 1e7); self.assertFalse(b.b.s["pos"])
+        n = len(self.rows()); self.run_min(b, 130); self.assertEqual(len(self.rows()), n); self.assertEqual(b.m["status"], "running")      # 새 거래 없이 종료 시각까지 평가만 이어 감
+        b.m["end"] = self.mk.t + M; self.run_min(b, 2); self.assertEqual(b.m["status"], "round_finished"); self.assertGreaterEqual(b.m["equity"], 1e7); self.assertTrue(b.briefing(self.mk.t)["goal_reached_kst"]); self.clean()
 
-    def test_end_of_round_closes(self):
-        b = self.make(); self.run_min(b, 45); b.m["end"] = self.mk.t; self.run_min(b, 1); self.assertEqual(b.m["status"], "round_finished"); self.assertFalse(b.b.s["pos"]); self.clean()
+    def test_end_of_round_closes_before_the_end_and_marks_at_the_end(self):
+        b = self.make(); end = b.m["end"] = T0 + 2 * H; self.run_min(b, 125); self.assertEqual(b.m["status"], "round_finished"); self.assertFalse(b.b.s["pos"]); self.clean()
+        r = self.rows()[-1]; self.assertEqual(r["reason"], "라운드 종료"); self.assertLess(r["ms"], end); m = self.marks()[-1]; self.assertEqual((m["basis"], B.ms(m["at_kst"])), ("라운드 종료", end))
+        self.assertEqual(json.loads(Path(self.d.name, "daily.jsonl").read_text().splitlines()[-1])["equity_krw"], m["equity_krw"]); self.assertEqual(b.m["equity"], m["equity_krw"])
+
+    def test_drawdown_uses_only_start_hour_marks_fills_and_the_end(self):
+        b = self.make(lambda m: 100 if not 70 <= m < 75 else 96); self.run_min(b, 100); self.assertTrue(b.m["trade"])      # 정각과 정각 사이에 잠깐 내렸다 돌아옴
+        self.assertGreater(b.m["live_mdd"], b.m["mdd"] + .05); self.assertEqual({x["basis"] for x in self.marks()}, {"시작", "체결 직후", "매시 정각"}); self.assertEqual([B.ms(x["at_kst"]) for x in self.marks() if x["basis"] == "매시 정각"], [T0 + H]); self.clean()
+
+    def test_marks_missed_while_offline_are_filled_from_the_candle_that_ended_then(self):
+        b = self.make(lambda m: 100 if m < 100 else 101); self.run_min(b, 50); b.flush(); self.mk.t = T0 + 3 * H + 20 * M
+        c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 1); x = [m for m in self.marks() if m["basis"] == "매시 정각"]
+        self.assertEqual([B.ms(m["at_kst"]) for m in x], [T0 + H, T0 + 2 * H, T0 + 3 * H]); self.assertTrue(all("끊겨" in m["how"] for m in x)); self.assertEqual([round(m["close_prices"][KX], 6) for m in x], [100, 101, 101]); self.clean()
+
+    def test_krw_rate_is_the_candle_that_ended_just_before(self):
+        b = self.make(); self.mk.krw = lambda t: 1300 + (t - T0) / M; self.run_min(b, 65); h = next(m for m in self.marks() if m["basis"] == "매시 정각"); self.assertEqual(h["usdtkrw"]["rate"], 1360)
+        for r in self.rows():
+            if r["kind"] == "swap": self.assertEqual(r["usdtkrw"]["rate"], 1300 + (r["ms"] // M * M - T0) / M)
+        self.clean()
+
+    def test_daily_mark_is_the_0730_value(self):
+        b = self.make(); self.mk.t = (self.mk.t // (24 * H)) * 24 * H + 22 * H + 29 * M; b.m["marked"] = self.mk.t; self.run_min(b, 3); d = json.loads(Path(self.d.name, "daily.jsonl").read_text().splitlines()[0]); self.assertEqual(d["at_kst"][11:16], "07:30")
+        self.assertEqual([m["basis"] for m in self.marks()].count("07:30"), 1)
+
+    def test_lower_target_from_settings_stops_there(self):
+        b = self.make(lambda m: 100 * (1 if m < 60 else 1.003 ** (m - 60)), goal_krw=6_000_000); self.run_min(b, 120); self.assertTrue(b.m["goal_at"]); self.assertTrue(6e6 <= b.m["equity"] < 6.3e6); self.assertEqual([x for x in self.rows() if x["kind"] == "swap"][-1]["reason"], "목표 600만원"); self.clean()
+
+    def test_values_are_still_marked_after_the_target_is_reached(self):
+        b = self.make(lambda m: 100 * (1 if m < 60 else 1.003 ** (m - 60)), strategy=dict(CFG["strategy"], take_at=0)); self.run_min(b, 240); self.assertTrue(b.m["goal_at"]); n = len(self.rows()); end = b.m["end"] = T0 + 9 * H
+        self.mk.t = end + 17 * M; self.run_min(b, 1); self.assertTrue(b.m["closed"]); self.assertEqual(b.m["status"], "round_finished"); self.assertEqual([m["basis"] for m in self.marks()[-3:]], ["매시 정각", "매시 정각", "라운드 종료"]); self.assertEqual(len(self.rows()), n); self.assertEqual(self.marks()[-1]["basis"], "라운드 종료"); self.clean()
 
     def test_audit_catches_an_edited_line(self):
         b = self.make(); self.run_min(b, 45); r = self.rows(); r[1]["price"] *= .99; self.assertTrue(audit.audit(r, CFG)[0])
 
     def test_contest_does_not_start_before_confirmation_or_start_time(self):
         mk = Fake(); keep, argv = B.Live, sys.argv; self.addCleanup(lambda: (setattr(B, "Live", keep), setattr(sys, "argv", argv))); B.Live = lambda: mk
-        for cfg in (dict(CFG, confirmed=False, start_kst="2020-01-01T00:00:00+09:00"), dict(CFG, confirmed=True, start_kst="2099-01-01T00:00:00+09:00")):
-            f = Path(self.d.name) / "s.json"; f.write_text(json.dumps(cfg)); sys.argv = ["bot.py", "--out", self.d.name + "/real", "--seconds", "1", "--settings", str(f)]; self.assertEqual(B.main(), 0); self.assertFalse((Path(self.d.name) / "real" / "ledger.jsonl").exists())
+        for cfg in (rounds((mk.t - H, mk.t + H), confirmed=False), rounds((mk.t + 9 * H, mk.t + 99 * H))):
+            f = Path(self.d.name) / "s.json"; f.write_text(json.dumps(cfg)); sys.argv = ["bot.py", "--out", self.d.name + "/round1", "--seconds", "1", "--settings", str(f)]; self.assertEqual(B.main(), 0); self.assertFalse((Path(self.d.name) / "round1" / "ledger.jsonl").exists())
 
     def test_job_started_early_waits_and_opens_the_ledger_at_the_exact_time(self):
         mk = Fake(); keep = (B.Live, B.time.sleep, sys.argv); self.addCleanup(lambda: (setattr(B, "Live", keep[0]), setattr(B.time, "sleep", keep[1]), setattr(sys, "argv", keep[2])))
         B.Live = lambda: mk; B.time.sleep = mk.sleep; start = mk.t + 3 * H; keep_loop = B.Bot.loop; self.addCleanup(lambda: setattr(B.Bot, "loop", keep_loop)); B.Bot.loop = lambda s, n, f=None: s.tick()
-        f = Path(self.d.name) / "s.json"; f.write_text(json.dumps(dict(CFG, confirmed=True, start_kst=B.iso(start), end_kst=B.iso(start + 168 * H))))
-        sys.argv = ["bot.py", "--out", self.d.name + "/real", "--seconds", "1", "--settings", str(f), "--wait", "19000"]; self.assertEqual(B.main(), 0)
-        r = [json.loads(x) for x in Path(self.d.name, "real", "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+        f = Path(self.d.name) / "s.json"; f.write_text(json.dumps(rounds((start, start + 168 * H))))
+        sys.argv = ["bot.py", "--out", self.d.name + "/round1", "--seconds", "1", "--settings", str(f), "--wait", "19000"]; self.assertEqual(B.main(), 0)
+        r = [json.loads(x) for x in Path(self.d.name, "round1", "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertGreaterEqual(r[0]["ms"], start); self.assertLess(r[0]["ms"], start + 2000); self.assertEqual(r[0]["amount"], 5e6); self.assertNotIn("dry_run", r[-1]); self.assertEqual(audit.audit(r, CFG)[0], [])
+
+    def test_funding_due_at_the_closing_time_is_paid_before_the_round_ends(self):
+        b = self.make(close_before_end_s=0); self.run_min(b, 60); nf = b.m["trade"]["funding"]; b.m["end"] = nf; self.mk.t = nf - 30_000; late = self.mk.funding_history      # 미리 닫지 못해 종료 시각까지 들고 있던 경우
+        self.mk.funding_history = lambda s, since: late(s, since) if self.mk.t > nf + 2 * M else {}                # 확정 요율은 2분 늦게 나옴
+        self.run_min(b, 1.2); self.assertFalse(b.b.s["pos"]); self.assertEqual(b.m["status"], "running"); self.run_min(b, 5)
+        self.assertEqual(b.m["status"], "round_finished"); r = self.rows(); self.assertEqual(r[-1]["kind"], "funding"); self.assertEqual(B.ms(r[-1]["funding_time_kst"]), nf); self.assertEqual(sum(x["kind"] == "funding" for x in r), 1); self.clean()
+
+
+class Rounds(unittest.TestCase):
+    """본선 세 라운드: 일정, 라운드 고르기, 원장 분리."""
+    def setUp(self): self.d = tempfile.TemporaryDirectory(); self.addCleanup(self.d.cleanup); self.root = Path(self.d.name)
+    def put(self, name, status): (self.root / name).mkdir(exist_ok=True); (self.root / name / "state.json").write_text(json.dumps(dict(bot=dict(status=status))))
+
+    def test_schedule_and_points_match_the_agreement(self):
+        t = [(r["start_kst"], r["end_kst"], r["points"]) for r in CFG["rounds"]]
+        self.assertEqual(t, [("2027-01-03T09:00:00+09:00", "2027-01-10T09:00:00+09:00", [5, 4, 3, 2, 1]), ("2027-01-11T09:00:00+09:00", "2027-01-18T09:00:00+09:00", [10, 8, 6, 4, 2]),
+                             ("2027-01-19T09:00:00+09:00", "2027-01-26T09:00:00+09:00", [15, 12, 9, 6, 3])])
+        self.assertEqual(CFG["start_krw"], 5_000_000); self.assertEqual(len({r["ledger"] for r in CFG["rounds"]}), 3)
+
+    def test_pick_follows_the_calendar(self):
+        at = lambda x: (R.pick(CFG, self.root, B.ms(x + "+09:00")) or dict(ledger=None))["ledger"]
+        self.assertEqual(at("2027-01-02T10:00:00"), "round1"); self.put("round1", "running"); self.assertEqual(at("2027-01-10T09:00:30"), "round1")      # 종료 직후에도 1라운드를 마무리
+        self.put("round1", "round_finished"); self.assertEqual(at("2027-01-10T09:05:00"), "round2"); self.assertEqual(at("2027-01-11T09:00:00"), "round2")
+        self.put("round2", "eliminated"); self.assertEqual(at("2027-01-13T00:00:00"), "round3"); self.put("round3", "round_finished"); self.assertIsNone(at("2027-01-26T09:01:00"))
+
+    def test_a_missed_or_stuck_round_does_not_block_the_next_one(self):
+        at = lambda x: (R.pick(CFG, self.root, B.ms(x + "+09:00")) or dict(ledger=None))["ledger"]
+        self.assertEqual(at("2027-01-10T09:00:00"), "round2"); self.put("round1", "running"); self.assertEqual(at("2027-01-11T08:59:59"), "round1"); self.assertEqual(at("2027-01-11T09:00:00"), "round2")
+        (self.root / "round2").mkdir(); (self.root / "round2" / "ledger.jsonl").write_text("{}\n"); self.assertEqual(R.status(self.root / "round2"), "broken"); self.assertEqual(at("2027-01-19T09:00:00"), "round3")
+
+    def main(self, mk, cfg, name, until):
+        """봇의 main을 그대로 부른다. 가짜 시계가 until에 닿으면 작업이 끝난 것으로 본다."""
+        keep = (B.Live, B.time.sleep, sys.argv, B.Bot.loop); f = self.root / "s.json"; f.write_text(json.dumps(cfg))
+        def loop(s, n, stop=None):
+            s.sleep = mk.sleep
+            while mk.t < until and s.m["status"] == "running":
+                s.tick(); mk.sleep(2 if s.m["trade"] else 20)
+            s.flush()
+        try:
+            B.Live, B.time.sleep, B.Bot.loop = (lambda: mk), mk.sleep, loop; sys.argv = ["bot.py", "--out", str(self.root / name), "--seconds", "9", "--wait", "99999", "--settings", str(f)]
+            with contextlib.redirect_stdout(io.StringIO()): return B.main()
+        finally:
+            B.Live, B.time.sleep, sys.argv, B.Bot.loop = keep
+    def rows(self, name): return [json.loads(x) for x in (self.root / name / "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def test_three_rounds_run_in_order_with_nothing_carried_over(self):
+        mk = Fake(lambda m: 100 * (1 + .0002 * m) if m < 200 else 104 - .02 * (m - 200)); a = T0 + 10 * M; w = [(a, a + 90 * M), (a + 120 * M, a + 210 * M), (a + 240 * M, a + 330 * M)]; cfg = rounds(*w); before = {}
+        for i, (s, e) in enumerate(w, 1):
+            r = R.pick(cfg, self.root, mk.t); self.assertEqual(r["ledger"], f"round{i}"); self.main(mk, cfg, r["ledger"], e - 5 * M)
+            x = json.loads((self.root / r["ledger"] / "state.json").read_text(encoding="utf-8")); self.assertTrue(x["book"]["pos"])          # 종료 직전까지 포지션을 들고 있음
+            self.main(mk, cfg, r["ledger"], e + 5 * M); x = json.loads((self.root / r["ledger"] / "state.json").read_text(encoding="utf-8")); rows = self.rows(r["ledger"])
+            self.assertEqual((x["bot"]["status"], x["bot"]["round"], x["book"]["pos"]), ("round_finished", i, {}))
+            d = rows[0]; self.assertEqual((d["n"], d["prev"], d["kind"], d["amount"], d["balances"], d["positions"], d["in_transit"]), (1, "0" * 64, "deposit", 5e6, {"upbit": {"KRW": 5e6}}, {}, []))
+            self.assertGreaterEqual(d["ms"], s); self.assertLess(d["ms"], s + 2000); self.assertEqual(sum(y["kind"] == "deposit" for y in rows), 1); self.assertIn(f"본선 {i}라운드", d["reason"])
+            last = [y for y in rows if y["kind"] == "swap"][-1]; self.assertEqual(last["reason"], "라운드 종료"); self.assertLess(last["ms"], e)
+            b = json.loads((self.root / r["ledger"] / "equity.csv").read_text(encoding="utf-8").splitlines()[1].split(",")[1]); self.assertAlmostEqual(b, 5_000_000, delta=20_000)      # 첫 평가는 500만원에서 USDT를 산 비용만 뺀 값
+            self.assertLess(x["bot"]["mdd"], .2); self.assertNotEqual(x["bot"]["equity"], 5_000_000); self.assertEqual(audit.audit(rows, cfg, (s, e))[0], [])
+            for n, old in before.items(): self.assertEqual((self.root / n / "ledger.jsonl").read_bytes(), old)                                  # 앞 라운드 원장은 그대로
+            before[r["ledger"]] = (self.root / r["ledger"] / "ledger.jsonl").read_bytes()
+        self.assertIsNone(R.pick(cfg, self.root, mk.t))
+
+    def test_a_ledger_from_another_round_is_refused(self):
+        mk = Fake(); cfg = rounds((mk.t, mk.t + 60 * M), (mk.t + 90 * M, mk.t + 150 * M)); self.main(mk, cfg, "round1", mk.t + 40 * M); shutil.copytree(self.root / "round1", self.root / "round2"); mk.t += 60 * M; n = len(self.rows("round2"))
+        with self.assertRaises(SystemExit): self.main(mk, cfg, "round2", mk.t + 40 * M)
+        self.assertEqual(len(self.rows("round2")), n); (self.root / "round2" / "state.json").unlink()
+        with self.assertRaises(SystemExit): self.main(mk, cfg, "round2", mk.t + 40 * M)
+        with self.assertRaises(SystemExit): self.main(mk, cfg, "other", mk.t + 40 * M)
+
+    def test_audit_finds_money_or_positions_brought_from_an_earlier_round(self):
+        mk = Fake(); cfg = rounds((mk.t, mk.t + 60 * M)); s = mk.t; self.main(mk, cfg, "round1", mk.t + 40 * M); r = self.rows("round1"); self.assertEqual(audit.audit(r, cfg, (s, s + 60 * M))[0], [])
+        def broken(f, win=(s, s + 60 * M)):
+            x = copy.deepcopy(r); f(x); prev = "0" * 64
+            for y in x:                                                    # 해시까지 새로 맞춰도 드러나야 한다
+                y["prev"] = prev; y.pop("hash"); prev = y["hash"] = hashlib.sha256(canon(y).encode()).hexdigest()
+            return " ".join(audit.audit(x, cfg, win)[0])
+        self.assertIn("시작 금액이 다름", broken(lambda x: x[0].update(amount=7e6))); self.assertIn("출처가 없음", broken(lambda x: x[0]["balances"].update(binance={"USDT": 100.0})))
+        self.assertIn("포지션이 다름", broken(lambda x: x[0]["positions"].update({KX: dict(qty=1, entry=100)}))); self.assertIn("시작 전의 줄", broken(lambda x: None, (s + M, s + 60 * M))); self.assertIn("종료 뒤의 새 거래", broken(lambda x: None, (s, s + 20 * M)))
 
 
 if __name__ == "__main__":

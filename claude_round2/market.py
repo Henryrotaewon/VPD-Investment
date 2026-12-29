@@ -3,13 +3,13 @@
 원칙 2-2의 선물 예외: 바이낸스 USDT 무기한 선물 매매로 기록하고, 호가·표시가격·펀딩·배율 한도는 처음부터 끝까지 OKX의 같은 코인 선물에서 받는다.
 바이낸스에는 접속하지 않는다. 어떤 코인이 바이낸스 선물에 있는지는 binance_table.json(2026-11-30 기준 공개 표)으로만 안다.
 """
-import json, time, urllib.request
+import calendar, json, time, urllib.request
 from pathlib import Path
 
-from core import Reject, quote
+from core import Reject, iso, quote
 
 OKX = "https://www.okx.com/api/v5/"
-UPBIT = "https://api.upbit.com/v1/"
+UPBIT, BITHUMB = "https://api.upbit.com/v1/", "https://api.bithumb.com/v1/"
 VENUE, SOURCE = "binance", "okx"
 _T = json.loads(Path(__file__).with_name("binance_table.json").read_text(encoding="utf-8")); TABLE, TABLE_DATE = _T["symbols"], _T["as_of"]
 
@@ -29,6 +29,11 @@ def merge(okx, table, px):
         if x and y:
             out.append([hi, min(x[1], y[1]), max(x[2], y[2]), dict(okx_live=x[1], binance_table=y[1], binance_table_date=TABLE_DATE)])
     return out
+
+
+def before(name, sec):
+    """1분봉 조회의 to 값(그 시각 전에 시작한 봉까지). 업비트는 UTC에 Z를 붙이고, 빗썸은 Z를 받지 않고 한국 시각으로 읽는다."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sec)) if name == "upbit" else time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(sec + 9 * 3600))
 
 
 class Gap(Exception):
@@ -134,6 +139,18 @@ class Live:
         return quote("upbit", "USDT", [(float(x["bid_price"]), float(x["bid_size"])) for x in u], [(float(x["ask_price"]), float(x["ask_size"])) for x in u],
                      int(d["timestamp"]), self.now(), None)
 
-    def fx(self):
-        q = self.usdt_book()
-        return (q["bids"][0][0] + q["asks"][0][0]) / 2, q["ts"]
+    def fx(self, at):
+        """공통 환율: at(ms) 직전에 끝난 업비트 KRW-USDT 1분봉 종가, 업비트가 끊기면 빗썸 (3-4). 거래가 없던 분은 봉이 없으므로 그 앞의 마지막 봉을 쓴다."""
+        late = time.time() * 1000 + self.offset - at > 90_000; m = at // 60_000 * 60; err = []
+        for name, base in (("upbit", UPBIT), ("bithumb", BITHUMB)):
+            to = "&to=" + before(name, m) if late else ""
+            try:
+                rows = [(calendar.timegm(time.strptime(x["candle_date_time_utc"][:19], "%Y-%m-%dT%H:%M:%S")) * 1000 + 60_000, float(x["trade_price"]))
+                        for x in self.raw(f"{base}candles/minutes/1?market=KRW-USDT&count=5{to}")]
+                rows = [x for x in rows if x[0] <= at]
+                if rows:
+                    t, p = max(rows); return dict(rate=p, source=f"{name} KRW-USDT 1분봉 종가", candle_close_kst=iso(t))
+                err.append(f"{name}: 닫힌 봉 없음")
+            except (Gap, KeyError, TypeError, ValueError) as e:
+                err.append(str(e))
+        raise Gap("환율 " + ", ".join(err))

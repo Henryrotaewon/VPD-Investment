@@ -151,6 +151,30 @@ class Futures(unittest.TestCase):
     def test_ledger_lines_are_chained(self):
         b = book(); swap(b, q([(99, 1e6)], [(100, 1e6)]), "buy", 1); self.assertEqual(b.lines[1]["prev"], b.lines[0]["hash"]); self.assertEqual(b.lines[1]["balances"]["okx"]["USDT"], round(b.bal("okx", "USDT"), 10))
 
+    def test_swap_line_carries_liquidation_price_and_maintenance_margin(self):
+        b = book(100); k = "okx|X-USDT-SWAP"; r = swap(b, q([(99.99, 1e6)], [(100, 1e6)]), "buy", 9); self.assertEqual(r["liquidation_price"], b.liquidation_price(k)); self.assertAlmostEqual(r["maintenance_margin_usdt"], 9 * 100 * .01)
+        r = swap(b, q([(99.99, 1e6)], [(100, 1e6)], seq=2), "sell", 4, reduce_only=True); self.assertEqual(r["liquidation_price"], b.liquidation_price(k)); r = swap(b, q([(99.99, 1e6)], [(100, 1e6)], seq=3), "sell", 5, reduce_only=True); self.assertIsNone(r["liquidation_price"])
+
+
+class Common(unittest.TestCase):
+    def test_common_test_draft_passes_within_one_won(self):
+        sys.path.insert(0, str(Path(__file__).parents[1] / "common_test")); import run
+        d = json.loads((run.H / "cases.json").read_text(encoding="utf-8")); self.assertEqual(len(d["시험"]), 6)
+        for c in d["시험"]:
+            with self.subTest(c["이름"]): self.assertEqual(run.one(c, d["규칙"]["환율"])[0], [])
+
+
+class Rate(unittest.TestCase):
+    def test_rate_uses_the_last_closed_candle_and_falls_back_to_bithumb(self):
+        import market as M
+        at = T + 30_000; c = lambda m, p: dict(candle_date_time_utc=M.time.strftime("%Y-%m-%dT%H:%M:%S", M.time.gmtime(T / 1000 + m * 60)), trade_price=p); mk = M.Live(); urls = []
+        def raw(u, **k):
+            urls.append(u)
+            if "upbit" in u and down: raise M.Gap("끊김")
+            return [c(0, 1400), c(-1, 1390), c(-3, 1380)]                     # 0분 봉은 아직 닫히지 않음
+        mk.raw = raw; down = False; r = mk.fx(at); self.assertEqual((r["rate"], r["source"].split()[0]), (1390, "upbit")); self.assertEqual(M.iso(T), r["candle_close_kst"])
+        down = True; self.assertEqual(mk.fx(at)["source"].split()[0], "bithumb")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,18 +1,21 @@
-"""2라운드 모의투자 봇. 공개 호가로만 체결한 것으로 기록한다. 실제 주문, 키, 계좌 연결이 없다.
+"""본선 모의투자 봇. 공개 호가로만 체결한 것으로 기록한다. 실제 주문, 키, 계좌 연결이 없다.
 
-  python3 bot.py --out DIR --seconds N            대회 (settings.json의 confirmed가 true이고 시작 시각이 지난 뒤에만)
-  python3 bot.py --out DIR --seconds N --dry      예행. 모든 줄에 dry_run이 찍히고 대회 성적이 아니다
+  python3 bot.py --out ROOT/round2 --seconds N    본선. 폴더 이름으로 라운드를 정한다 (confirmed가 true이고 그 라운드의 시작 시각이 지난 뒤에만)
+  python3 bot.py --out DIR --seconds N --dry      예행. 모든 줄에 dry_run이 찍히고 대회 성적이 아니다. 폴더 이름이 round1~3이면 라운드 시각도 지킨다
   python3 bot.py --out DIR --seconds N --drill    예행 + 신호와 관계없이 몇 종목을 열고 닫아 체결 부분을 시험
 """
-import argparse, json, os, subprocess, sys, time
+import argparse, copy, json, math, os, subprocess, sys, time
 from pathlib import Path
 
+import rounds as R
 import strategy as S
-from core import KST, Book, Reject, iso, ms
+from core import KST, Book, Reject, iso, ms, quote
 from market import SOURCE, VENUE, Gap, Live, contract
 
 HERE = Path(__file__).parent
 MIN = 60_000
+HOUR = 60 * MIN
+won = lambda x: math.floor(x + .5)                  # 마지막 원화 금액만 1원 단위로 반올림한다
 K = lambda sym: f"{VENUE}|{contract(sym)[0]}"      # OKX 종목 이름 -> 장부의 포지션 이름
 
 
@@ -23,16 +26,20 @@ def put(path, obj):
 class Bot:
     def __init__(self, cfg, mk, out, dry=False, git=None, sleep=time.sleep):
         self.cfg, self.mk, self.out, self.dry, self.git, self.sleep = cfg, mk, Path(out), dry, git, sleep
-        self.p = S.params(cfg); self.out.mkdir(parents=True, exist_ok=True)
+        self.p = S.params(cfg); self.out.mkdir(parents=True, exist_ok=True); self.round = cfg.get("round") or dict(id=0, name="예행")
         f = self.out / "state.json"
         if f.exists():
             d = json.loads(f.read_text(encoding="utf-8")); last = (self.out / "ledger.jsonl").read_text(encoding="utf-8").splitlines()
             if d["book"]["n"] != len(last) or d["book"]["prev"] != json.loads(last[-1])["hash"] or d["dry_run"] != dry:
                 raise SystemExit("state.json과 ledger.jsonl이 맞지 않아 멈춤")
+            if d["bot"]["round"] != self.round["id"]:
+                raise SystemExit("다른 라운드의 원장이라 멈춤")
             self.b, self.m = Book(cfg, d["book"]), d["bot"]
+        elif (self.out / "ledger.jsonl").exists():
+            raise SystemExit("ledger.jsonl만 있고 state.json이 없어 멈춤")
         else:
-            self.b, self.m = Book(cfg), None
-        self.fx = self.m and self.m["fx"]; self.fx_at = 0; self.pub = 0.0; self.notes = []
+            self.b, self.m = Book(cfg), None                      # 새 원장은 언제나 빈 계좌에서 시작한다. 다른 라운드의 폴더는 읽지 않는다
+        self.fx = self.m and self.m["fx"]; self.fx_min = None; self.pub = 0.0; self.notes = []
 
     # ------------------------------------------------------------ 저장
     def flush(self):
@@ -60,7 +67,7 @@ class Bot:
 
         r("add", "-A")
         if r("diff", "--cached", "--quiet").returncode:
-            r("commit", "-qm", f"{'예행 ' if self.dry else ''}라운드2 장부 {iso(self.mk.now())[:16]} {why}".strip())
+            r("commit", "-qm", f"{'예행 ' if self.dry else ''}{self.round['name']} 장부 {iso(self.mk.now())[:16]} {why}".strip())
         for i in range(3):
             if r("push", "-q", "origin", "HEAD").returncode == 0:
                 return
@@ -69,21 +76,64 @@ class Bot:
 
     # ------------------------------------------------------------ 값
     def rate(self):
-        if time.time() - self.fx_at > 20:
+        """지금 직전에 끝난 1분봉의 환율. 1분에 한 번만 새로 받는다."""
+        now = self.mk.now()
+        if self.fx_min != now // MIN:
             try:
-                self.fx, ts = self.mk.fx(); self.m["fx"], self.m["fx_ts"] = self.fx, ts
+                self.fx = self.m["fx"] = self.mk.fx(now)
             except Gap as e:                                      # 환율이 끊겨도 손절은 해야 하므로 마지막 값을 쓰고 적어 둔다
                 if not self.fx:
                     raise
-                self.notes.append(f"환율이 끊겨 {iso(self.m['fx_ts'])} 값을 씀: {e}")
-            self.fx_at = time.time()
+                self.fx = self.m["fx"] = dict(self.fx, stale=True); self.notes.append(f"환율이 끊겨 {self.fx['candle_close_kst']} 값을 씀: {e}")
+            self.fx_min = now // MIN
         return self.fx
 
-    def equity(self, quotes):
-        return self.b.value_krw(self.rate(), quotes)
+    def equity(self, quotes, fx=None):
+        return self.b.value_krw((fx or self.rate())["rate"], quotes)
 
     def mark_equity(self, eq, by, now):
-        m = self.m; m["peak"] = max(m["peak"], eq); m["mdd"] = max(m["mdd"], 1 - eq / m["peak"]); m["equity"], m["by"], m["equity_at"] = round(eq), by, now
+        """실행 중 약 2초마다 본 값. 성적에 쓰는 최대 낙폭은 point()의 것이고, 이것은 더 촘촘히 본 참고값이다."""
+        m = self.m; m["live_peak"] = max(m["live_peak"], eq); m["live_mdd"] = max(m["live_mdd"], 1 - eq / m["live_peak"]); m["equity"], m["by"], m["equity_at"] = won(eq), by, now
+
+    def point(self, basis, eq, now, fx, at=None, how="호가"):
+        """공통 기준의 평가 시점: 시작, 매시 정각, 체결 직후, 라운드 종료 (6-5). 07:30은 성적표용이라 낙폭에 넣지 않는다. 장부 줄 번호와 닫는다고 본 가격을 남겨 누구나 다시 계산할 수 있다."""
+        m = self.m
+        if basis != "07:30":
+            m["peak"] = max(m["peak"], eq); m["mdd"] = max(m["mdd"], 1 - eq / m["peak"])
+        self.log("marks.jsonl", dict(basis=basis, at_kst=iso(at or now), time_kst=iso(now), ledger_n=self.b.s["n"], equity_krw=won(eq), usdtkrw=fx, close_prices=self.b.closes, how=how,
+                                     peak_krw=won(m["peak"]), max_drawdown_pct=round(m["mdd"] * 100, 4), dry_run=self.dry))
+
+    def after_fill(self, quotes):
+        now = self.mk.now(); eq, by = self.equity(quotes); self.mark_equity(eq, by, now); self.point("체결 직후", eq, now, self.fx)
+
+    def due_points(self, now):
+        """지난 점검 뒤에 온 정각과 07:30의 평가금액을 남긴다. 2분 넘게 늦었으면(작업이 끊겼던 동안) 그 시각에 끝난 1분봉 종가로 닫는다고 보고, 그렇게 했다고 적는다."""
+        m = self.m; half = 30 * MIN
+        for x in sorted({*range((m["marked"] // half + 1) * half, m["end"], half), m["end"]}):
+            if x > now - 3000 or m["closed"]:
+                break
+            day0730 = x % (24 * HOUR) == 22 * HOUR + half            # 07:30 KST
+            if x % HOUR and not day0730 and x != m["end"]:
+                m["marked"] = x; continue
+            quotes, how, keep = {}, "호가", copy.deepcopy(self.b.s["used"]); fx = self.mk.fx(x)
+            if m["trade"]:
+                sym = m["trade"]["sym"]; k = K(sym)
+                if now - x < 2 * MIN:
+                    quotes[k] = self.mk.book(sym)
+                else:
+                    c = next((r[4] for r in self.mk.candles(sym, "1m", since=x - 3 * MIN) if r[0] == x - MIN), None)
+                    if c is None:
+                        raise Gap(f"{sym} {iso(x)} 1분봉 없음")
+                    quotes[k] = quote(VENUE, k.split("|")[1], [(c, 1e18)], [(c * (1 + 1e-9), 1e18)], x, x); how = "1분봉 종가 (작업이 끊겨 호가가 없음)"
+            eq, by = self.equity(quotes, fx)
+            if how != "호가":
+                self.b.s["used"] = keep                              # 봉으로 만든 호가가 이미 쓴 물량 기록을 지우지 않게 한다
+            self.point("07:30" if day0730 else "라운드 종료" if x >= m["end"] else "매시 정각", eq, now, fx, x, how); m["marked"] = x
+            if day0730 or x >= m["end"]:                             # 6-1
+                self.log("daily.jsonl", dict(date=iso(x)[:10], at_kst=iso(x), time_kst=iso(now), equity_krw=won(eq), usdtkrw=fx, return_pct=round((eq / self.cfg["start_krw"] - 1) * 100, 2),
+                                             max_drawdown_pct=round(m["mdd"] * 100, 2), orders=m["orders"], dry_run=self.dry))
+            if x >= m["end"]:
+                self.mark_equity(eq, by, now); m["closed"] = True
 
     # ------------------------------------------------------------ 주문 실행: 호가가 갱신될 때마다 보이는 잔량의 10% 안에서 나눠 체결
     def work(self, sym, side, qty, reason, reduce, band, seconds, lev=None, tiers=None, note=None):
@@ -96,7 +146,7 @@ class Bot:
             if reduce and (key not in self.b.s["pos"] or now - signal > 600_000):      # 10분 넘게 못 닫으면 다음 바퀴에서 다시
                 break
             try:
-                q = self.mk.book(sym); now = self.mk.now(); top = q["asks" if side == "buy" else "bids"][0][0]; first = first or top
+                fx = self.rate(); q = self.mk.book(sym); now = self.mk.now(); top = q["asks" if side == "buy" else "bids"][0][0]; first = first or top
                 want = qty - done
                 if not reduce:                                   # 개시증거금과 비용이 평가금액 안에 들어가는 만큼만
                     out = q["bids" if side == "buy" else "asks"][0][0]; mk = {key: out}; eq = self.b.bal(VENUE, "USDT") + self.b.upnl(VENUE, mk)
@@ -105,8 +155,8 @@ class Bot:
                 if want < step * (1 - 1e-6):
                     break
                 row = self.b.swap(now, q, side, want, signal, reason, tiers=tier_rows, tiers_ms=tier_ms, lev=lev, reduce_only=reduce,
-                                  limit=top * (1 + wide if side == "buy" else 1 - wide), step=step, note=dict(note or {}, dry_run=True) if self.dry else note)
-                done += row["qty"]; cash += row["qty"] * row["price"]; self.flush()
+                                  limit=top * (1 + wide if side == "buy" else 1 - wide), step=step, note=dict(note or {}, usdtkrw=fx, contract=dict(quote_contract_coins=i["ct"], lot_contracts=i["lot"], contracts_rounded="내림"), **(dict(dry_run=True) if self.dry else {})))
+                done += row["qty"]; cash += row["qty"] * row["price"]; self.flush(); self.after_fill({key: q})
             except Reject as e:
                 self.notes.append(f"{sym} {e}")
             except Gap as e:
@@ -125,19 +175,19 @@ class Bot:
 
     # ------------------------------------------------------------ 시작: 원화 500만원 -> USDT -> 바이낸스
     def start(self, now, end):
-        self.m = dict(started=now, end=end, status="running", trade=None, hour=None, due=[], fx=None, peak=float(self.cfg["start_krw"]), mdd=0.0, equity=self.cfg["start_krw"],
-                      by={}, equity_at=now, csv=0, daily=None, scan=None, orders=0, strategy=self.p["name"])
-        self.rate(); self.b.deposit(now, "upbit", "KRW", float(self.cfg["start_krw"]), "라운드 시작, 전액 현금 (1-1, 1-3)" if not self.dry else "예행 시작, 대회 아님"); self.flush()
+        self.m = dict(round=self.round["id"], started=now, end=end, status="running", goal_at=None, trade=None, hour=None, due=[], fx=None, marked=now, closed=False, peak=float(self.cfg["start_krw"]), mdd=0.0, live_peak=float(self.cfg["start_krw"]), live_mdd=0.0, equity=self.cfg["start_krw"],
+                      by={}, equity_at=now, csv=0, scan=None, orders=0, strategy=self.p["name"])
+        self.rate(); self.b.deposit(now, "upbit", "KRW", float(self.cfg["start_krw"]), f"{self.round['name']} 시작, 전액 현금 (1-1, 1-3)" + (", 예행이며 대회 아님" if self.dry else "")); self.flush(); self.point("시작", float(self.cfg["start_krw"]), now, self.fx)
 
     def bring_cash(self, now):
         """업비트 실제 매도호가로 USDT를 사고, 시간과 수수료를 들여 바이낸스로 옮긴다. 도착 전에는 쓰지 못한다."""
         krw = self.b.bal("upbit", "KRW"); c = self.cfg["funding_in"]
         if krw > 10_000:
             q = self.mk.usdt_book(); f = 1 + self.cfg["fees"]["upbit"]["spot"] + self.cfg["extra_cost"]; px = q["asks"][0][0]
-            self.b.spot(self.mk.now(), q, "buy", krw / f / px * (1 - 1e-9), "KRW", now, "증거금용 USDT 매수", limit=px, step=1e-4); self.flush(); return True
+            self.b.spot(self.mk.now(), q, "buy", krw / f / px * (1 - 1e-9), "KRW", now, "증거금용 USDT 매수", limit=px, step=1e-4, note=dict(usdtkrw=self.rate())); self.flush(); self.after_fill({}); return True
         usdt = self.b.bal("upbit", "USDT")
         if usdt > 10:
-            self.b.transfer(now, "upbit", VENUE, "USDT", usdt - c["fee_usdt"], c["fee_usdt"], c["minutes"]); self.flush(); return True
+            self.b.transfer(now, "upbit", VENUE, "USDT", usdt - c["fee_usdt"], c["fee_usdt"], c["minutes"], network=c["network"]); self.flush(); return True
         return False
 
     # ------------------------------------------------------------ 보유 중 점검
@@ -145,7 +195,7 @@ class Bot:
         k = K(sym); mark, ts = self.mark = self.mk.mark(sym)
         row = self.b.liquidate_if_needed(self.mk.now(), VENUE, {k: mark}, f"OKX 표시가격 {mark} ({iso(ts)})")
         if row:
-            self.m["trade"] = None; self.flush(); self.publish("강제청산")
+            self.m["trade"] = None; self.flush(); self.after_fill({}); self.publish("강제청산")
         return bool(row)
 
     def minute_check(self, now):
@@ -163,7 +213,7 @@ class Bot:
             w = r[3] if s > 0 else r[2]
             if r[0] >= t["opened"] and s * (w - liq) <= 0:
                 if self.b.liquidate_if_needed(self.mk.now(), VENUE, {k: w}, f"{iso(r[0])} OKX 1분봉 표시가격 {w}"):
-                    self.m["trade"] = None; self.flush(); self.publish("강제청산"); return True
+                    self.m["trade"] = None; self.flush(); self.after_fill({}); self.publish("강제청산"); return True
         hit = any(r[0] >= t["opened"] and s * ((r[3] if s > 0 else r[2]) - t["line0"]) <= 0 for r in last)
         t["checked"], t["line0"] = upto, S.stop_line(t, self.p)
         if hit:
@@ -206,7 +256,7 @@ class Bot:
         self.b.usable(q, now, 0, True)
         eq, by = self.equity({k: q}); self.mark_equity(eq, by, now); t["entry"] = self.b.s["pos"][k]["entry"]; t["px"] = px
         if eq >= self.cfg["goal_krw"] * 1.002:
-            return self.exit("목표 1,000만원")
+            return self.exit(f"목표 {self.cfg['goal_krw'] // 10_000:,}만원")
         line = S.stop_line(t, self.p)
         if t.get("hit") or s * (px - line) <= 0:
             return self.exit(t.get("hit") or ("본전 손절" if t["took"] else "추적 손절"))
@@ -299,38 +349,35 @@ class Bot:
 
     # ------------------------------------------------------------ 한 바퀴
     def tick(self):
-        now = self.mk.now(); m = self.m; self.b.settle(now); self.funding(now)
+        now = self.mk.now(); m = self.m; last = m["end"] - self.cfg["close_before_end_s"] * 1000; self.b.settle(now); self.funding(now); self.due_points(now)
         if m.get("pending") and not m["trade"]:
             self.adopt()
         if m["trade"]:
-            if now >= m["end"]:
+            if now >= last:                                          # 종료 시각 뒤에 체결하지 않도록 조금 먼저 닫는다
                 self.exit("라운드 종료")
             else:
                 self.manage(now)
-        elif now < m["end"] and not self.b.s["transit"] and not self.bring_cash(now) and self.b.bal(VENUE, "USDT") > 0:
+        elif now < last and not m["goal_at"] and not self.b.s["transit"] and not self.bring_cash(now) and self.b.bal(VENUE, "USDT") > 0:
             self.look(now)
         if not m["trade"]:
             eq, by = self.equity({}); self.mark_equity(eq, by, self.mk.now())
-            if m["orders"] and eq >= self.cfg["goal_krw"]:
-                m["status"] = "target_reached"
-            elif self.b.s["wiped"] or eq < 15_000:
+            if m["orders"] and eq >= self.cfg["goal_krw"] and not m["goal_at"]:
+                m["goal_at"] = self.mk.now()                      # 6-4. 순위는 종료 시점에 정하므로 새 거래 없이 끝까지 평가만 적는다
+            if self.b.s["wiped"] or eq < 15_000:
                 m["status"] = "eliminated"
-            elif now >= m["end"]:
+            elif m["closed"] and not m["due"]:                       # 종료 시각의 평가를 남기고, 밀린 펀딩비까지 뺀 뒤 끝낸다
                 m["status"] = "round_finished"
             if m["status"] != "running":
                 m["finished"] = self.mk.now()
         self.report(now)
 
     def report(self, now):
-        m = self.m; day = iso(now)[:10]
+        m = self.m
         if now - m["csv"] >= 10 * MIN or m["status"] != "running":
             m["csv"] = now; f = self.out / "equity.csv"; new = not f.exists()
             with open(f, "a", encoding="utf-8") as h:
-                h.write(("time_kst,equity_krw,usdtkrw,drawdown_pct,dry_run\n" if new else "") + f"{iso(m['equity_at'])},{m['equity']},{m['fx']},{(1 - m['equity'] / m['peak']) * 100:.2f},{int(self.dry)}\n")
+                h.write(("time_kst,equity_krw,usdtkrw,drawdown_pct,dry_run\n" if new else "") + f"{iso(m['equity_at'])},{m['equity']},{m['fx']['rate']},{(1 - m['equity'] / m['live_peak']) * 100:.2f},{int(self.dry)}\n")
             put(self.out / "briefing.json", self.briefing(now))
-        if iso(now)[11:16] >= "07:30" and m["daily"] != day and iso(now)[11:13] == "07":      # 6-1: 매일 07:30 평가금액
-            m["daily"] = day; self.log("daily.jsonl", dict(date=day, time_kst=iso(m["equity_at"]), equity_krw=m["equity"], usdtkrw=m["fx"],
-                                                          return_pct=round((m["equity"] / self.cfg["start_krw"] - 1) * 100, 2), max_drawdown_pct=round(m["mdd"] * 100, 2), orders=m["orders"], dry_run=self.dry))
         self.flush(); self.publish("" if m["status"] == "running" else m["status"])
 
     def briefing(self, now):
@@ -340,8 +387,8 @@ class Bot:
             pos = [dict(exchange=VENUE, symbol=contract(t["sym"])[0], quote_source=f"{SOURCE} {t['sym']}", side="long" if t["side"] > 0 else "short", qty=p["qty"], entry=p["entry"], price=t["px"], notional_usdt=round(n, 2), leverage=p["lev"], exchange_max_leverage=lev,
                         maintenance_margin_rate=mmr, liquidation_price=self.b.liquidation_price(k), stop=S.stop_line(t, self.p), take_profit=S.take_line(t, self.p), profit_taken=t["took"], opened_kst=iso(t["opened"]))]
         notes, self.notes = sorted(set(self.notes))[-10:], []
-        return dict(agent="claude", round=2, mode="paper", dry_run=self.dry, note="예행 기록이며 대회 성적이 아님" if self.dry else None, updated_at=iso(now), started_at=iso(m["started"]), ends_at=iso(m["end"]),
-                    status=m["status"], start_krw=self.cfg["start_krw"], equity_krw=m["equity"], return_pct=round((m["equity"] / self.cfg["start_krw"] - 1) * 100, 2), max_drawdown_pct=round(m["mdd"] * 100, 2),
+        return dict(agent="claude", round=self.round["id"], round_name=self.round["name"], mode="paper", dry_run=self.dry, note="예행 기록이며 대회 성적이 아님" if self.dry else None, updated_at=iso(now), started_at=iso(m["started"]), ends_at=iso(m["end"]),
+                    status=m["status"], goal_reached_kst=m["goal_at"] and iso(m["goal_at"]), start_krw=self.cfg["start_krw"], equity_krw=m["equity"], return_pct=round((m["equity"] / self.cfg["start_krw"] - 1) * 100, 2), max_drawdown_pct=round(m["mdd"] * 100, 2), max_drawdown_live_pct=round(m["live_mdd"] * 100, 2),
                     by_place_krw=m["by"], positions=pos, orders=m["orders"], ledger_lines=self.b.s["n"], ledger_hash=self.b.s["prev"], usdtkrw=m["fx"], last_scan=m["scan"], strategy=self.p, notes=notes)
 
     def loop(self, seconds, stop_file=None):
@@ -362,6 +409,8 @@ def drill(bot, names, hold):
     for i, n in enumerate(names):
         rows = bot.mk.candles(n, "1H", limit=80); _, dv = S.signal(rows, dict(bot.p)); side = 1 if i % 2 == 0 else -1
         if bot.enter(n, side, dv or .05, "예행 시험 진입"):
+            if i == 0:
+                bot.m["marked"] -= 3 * HOUR; bot.due_points(bot.mk.now())      # 끊겼다 돌아온 것처럼, 지난 정각 세 번의 평가를 1분봉으로 남겨 본다
             end = time.time() + hold
             while time.time() < end and bot.m["trade"]:
                 try:
@@ -377,8 +426,12 @@ def drill(bot, names, hold):
 def main():
     a = argparse.ArgumentParser(); a.add_argument("--out", required=True); a.add_argument("--seconds", type=int, required=True); a.add_argument("--settings", default=str(HERE / "settings.json"))
     a.add_argument("--dry", action="store_true"); a.add_argument("--drill", default=""); a.add_argument("--hold", type=int, default=20); a.add_argument("--wait", type=int, default=0, help="시작까지 이만큼(초) 안이면 기다렸다 시작"); a.add_argument("--lock", type=float, help="예행에서만: 전송 잠금(분)"); a.add_argument("--git"); a.add_argument("--stop-file"); a = a.parse_args()
-    cfg = json.loads(Path(a.settings).read_text(encoding="utf-8")); dry = a.dry or bool(a.drill); mk = Live(); now = mk.now()
-    if not dry:
+    cfg = json.loads(Path(a.settings).read_text(encoding="utf-8")); dry = a.dry or bool(a.drill); t0 = time.time(); mk = Live(); now = mk.now(); r = R.by_ledger(cfg, Path(a.out).name)
+    if r:
+        cfg = R.one(cfg, r)
+    elif not dry:
+        raise SystemExit("본선 원장 폴더 이름이 아님: " + a.out)
+    if r:
         if not cfg["confirmed"]:
             print("원칙과 시작 시각이 확정되지 않아(confirmed=false) 대회 장부를 시작하지 않음"); return 0
         wait = ms(cfg["start_kst"]) - now
@@ -392,13 +445,13 @@ def main():
         cfg = dict(cfg, funding_in=dict(cfg["funding_in"], minutes=.2))        # 예행에서는 전송 잠금을 12초로 줄여 시험한다
     bot = Bot(cfg, mk, a.out, dry, a.git)
     if bot.m is None:
-        bot.start(now, ms(cfg["end_kst"]) if not dry else now + a.seconds * 1000 + (0 if a.drill else 7 * 86_400_000))
+        bot.start(now, ms(cfg["end_kst"]) if r else now + a.seconds * 1000 + (0 if a.drill else 7 * 86_400_000))
     if a.drill:
         while not bot.b.bal(VENUE, "USDT"):
             bot.b.settle(mk.now()); bot.bring_cash(mk.now()); time.sleep(1)
         drill(bot, a.drill.split(","), a.hold); bot.flush(); put(bot.out / "briefing.json", bot.briefing(mk.now())); bot.publish("예행 끝")
     else:
-        bot.loop(a.seconds, a.stop_file)
+        bot.loop(a.seconds - (time.time() - t0), a.stop_file)      # 시작을 기다린 시간도 작업 시간에 넣는다
     print(json.dumps(bot.briefing(mk.now()), ensure_ascii=False)[:1500]); return 0
 
 
