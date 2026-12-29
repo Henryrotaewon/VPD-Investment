@@ -51,8 +51,9 @@ class Live:
                 with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "paper-arena/2.0", "Accept": "application/json"}), timeout=timeout) as r:
                     return json.load(r)
             except Exception as e:
-                err = f"{url.split('/')[2]}: {type(e).__name__} {getattr(e, 'code', '')}".strip(); time.sleep(.3 * (i + 1))
-        raise Gap(err)
+                err = f"{url.split('/')[2]}: {type(e).__name__} {getattr(e, 'code', '')}".strip(); time.sleep(.3 * (i + 1)); down = getattr(e, "code", 599) >= 500
+        g = Gap(err); g.outage = down                                # 연결 실패나 5xx만 거래소 장애로 본다. 4xx는 요청 쪽 문제
+        raise g
 
     def okx(self, path, **k):
         d = self.raw(OKX + path, **k)
@@ -138,6 +139,12 @@ class Live:
         d = self.raw(UPBIT + "orderbook?markets=KRW-USDT")[0]; u = d["orderbook_units"]
         return quote("upbit", "USDT", [(float(x["bid_price"]), float(x["bid_size"])) for x in u], [(float(x["ask_price"]), float(x["ask_size"])) for x in u],
                      int(d["timestamp"]), self.now(), None)
+
+    def krw_candles(self, name, close, late):
+        """KRW-USDT 1분봉 원본과 받은 시각(ms). late면 close(끝난 시각) 앞뒤의 지난 봉을 받는다. 어느 봉을 쓸지는 fxdesk가 정한다."""
+        q = "&count=10&to=" + before(name, close // 1000 + 180) if late else "&count=5"
+        d = self.raw(f"{UPBIT if name == 'upbit' else BITHUMB}candles/minutes/1?market=KRW-USDT{q}", tries=1, timeout=5)
+        return d, int(time.time() * 1000 + self.offset)
 
     def fx(self, at):
         """공통 환율: at(ms) 직전에 끝난 업비트 KRW-USDT 1분봉 종가, 업비트가 끊기면 빗썸 (3-4). 거래가 없던 분은 봉이 없으므로 그 앞의 마지막 봉을 쓴다."""

@@ -2,7 +2,7 @@
 import json, sys, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from core import Book, Reject, quote
+from core import Book, Reject, iso, quote
 
 CFG = dict(json.loads((Path(__file__).parents[1] / "settings.json").read_text(encoding="utf-8")), common_leverage_cap=None)
 CFG["fees"] = dict(CFG["fees"], okx=dict(swap=.0005))      # 계산기 시험은 거래소 이름과 관계없다
@@ -18,7 +18,7 @@ def book(usdt=1000.0, venue="okx"):
     b = Book(CFG); b.deposit(T, venue, "USDT", usdt, "시험"); return b
 
 
-def swap(b, qq, side, qty, now=T, signal=T, lev=10, **k):
+def swap(b, qq, side, qty, now=T, signal=T - 1, lev=10, **k):
     return b.swap(now, qq, side, qty, signal, "시험", tiers=TIERS, tiers_ms=T, lev=lev, **k)
 
 
@@ -43,6 +43,7 @@ class Fill(unittest.TestCase):
         b = book(); x = q([(99, 100)], [(100, 100)])
         with self.assertRaises(Reject): swap(b, x, "buy", 1, now=T + 5001)
         with self.assertRaises(Reject): swap(b, x, "buy", 1, now=T + 100, signal=T + 50)
+        with self.assertRaises(Reject): swap(book(), x, "buy", 1, now=T + 100, signal=x["recv"])                 # 신호와 같은 순간에 받은 것도 안 됨
         self.assertEqual(swap(b, x, "buy", 1, now=T + 5000)["qty"], 1)
 
     def test_stale_exchange_time_counts_even_if_received_just_now(self):
@@ -56,10 +57,10 @@ class Money(unittest.TestCase):
     def test_not_enough_balance_leaves_everything_unchanged(self):
         b = Book(CFG); b.deposit(T, "upbit", "KRW", 1000.0, "시험"); before = json.dumps(b.s, sort_keys=True); n = len(b.lines)
         x = q([(99, 1e6)], [(100, 1e6)], venue="upbit", sym="USDT")
-        with self.assertRaises(Reject): b.spot(T, x, "buy", 10, "KRW", T, "비용까지 1001원 필요")
-        with self.assertRaises(Reject): b.spot(T, x, "sell", 1, "KRW", T, "없는 코인 매도")          # 1-4
+        with self.assertRaises(Reject): b.spot(T, x, "buy", 10, "KRW", T - 1, "비용까지 1001원 필요")
+        with self.assertRaises(Reject): b.spot(T, x, "sell", 1, "KRW", T - 1, "없는 코인 매도")          # 1-4
         self.assertEqual(json.dumps(b.s, sort_keys=True), before); self.assertEqual(len(b.lines), n)
-        b.spot(T, x, "buy", 9.98, "KRW", T, "가능"); self.assertAlmostEqual(b.bal("upbit", "KRW"), 1000 - 998 * 1.001)
+        b.spot(T, x, "buy", 9.98, "KRW", T - 1, "가능"); self.assertAlmostEqual(b.bal("upbit", "KRW"), 1000 - 998 * 1.001)
 
     def test_margin_must_cover_position_and_fees(self):
         b = book(100); x = q([(100, 1e6)], [(100.0001, 1e6)])
@@ -105,12 +106,20 @@ class Money(unittest.TestCase):
 class Arbitrage(unittest.TestCase):
     def setUp(self):
         self.b = book(1000); self.b.deposit(T, "upbit", "KRW", 1e6, "시험")
-        self.buy = lambda x, n: (lambda: self.b.spot(T + 10, x, "buy", n, "KRW", T, "현물 매수"))
+        self.buy = lambda x, n: (lambda: self.b.spot(T + 10, x, "buy", n, "KRW", T - 1, "현물 매수"))
         self.short = lambda x, n: (lambda: swap(self.b, x, "sell", n, now=T + 10, lev=5))
 
     def test_quotes_more_than_two_seconds_apart_are_refused(self):
         a, c = q([(99, 1e4)], [(100, 1e4)], venue="upbit", sym="X"), q([(99, 1e4)], [(100, 1e4)], recv=T + 2001)
         with self.assertRaises(Reject): self.b.pair(T + 10, a, c, self.buy(a, 1), self.short(c, 1))
+
+    def test_circular_example_quotes_received_together_pass_at_the_edges(self):
+        """추가 회람 ①의 예: 발행 0초와 3초, 둘 다 4초에 받음, 신호 -1초, 판단 5초. 나이 5초와 2초, 수신 차이 0초라 통과."""
+        t = T + 5000; a = q([(990, 1e4)], [(1000, 1e4)], venue="upbit", sym="X", t=T, recv=T + 4000); c = q([(1010, 1e4)], [(1011, 1e4)], t=T + 3000, recv=T + 4000); go = lambda t, a, c: self.b.pair(t, a, c, lambda: self.b.spot(t, a, "buy", 1, "KRW", T - 1000, "현물 매수"), lambda: swap(self.b, c, "sell", 1, now=t, signal=T - 1000, lev=5))
+        self.assertEqual(go(t, a, c), 0); r = [x for x in self.b.lines if x["kind"] in ("spot", "swap")]; self.assertEqual([(x["quote"]["exchange_time_kst"], x["quote"]["received_kst"]) for x in r], [(iso(T), iso(T + 4000)), (iso(T + 3000), iso(T + 4000))])
+        go(t + 1, dict(a, seq=2), dict(c, seq=2)); self.assertIn("5초보다 오래된", [x["reason"] for x in self.b.lines if x["kind"] == "leg_failed"][-1])      # 5.001초는 안 됨
+        self.b.pair(t, a, dict(c, recv=a["recv"] - 2000), lambda: dict(qty=0), lambda: dict(qty=0))                                                              # 수신 차이 정확히 2초는 됨
+        with self.assertRaises(Reject): self.b.pair(t, a, dict(c, recv=a["recv"] - 2001), lambda: dict(qty=0), lambda: dict(qty=0))
 
     def test_one_side_filled_is_unwound_at_the_next_real_quote(self):
         a, c = q([(990, 1e4)], [(1000, 1e4)], venue="upbit", sym="X"), q([(99, 10)], [(100, 10)])      # 선물 쪽은 1개만 쓸 수 있음
