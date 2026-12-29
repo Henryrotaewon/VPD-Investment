@@ -211,6 +211,59 @@ def get_fx(md: FinalsMarket, state: dict, now: datetime, ref_ms: int | None = No
     return fx
 
 
+def fx_for_boundary(md, fx_info: dict | None, boundary: datetime, now: datetime) -> tuple[dict | None, str, int]:
+    """예정 평가시각(boundary) 직전 고정 1분봉을 우선 적용한다 (회람 ③ · 감사 보완 2항).
+
+    - lag = now - boundary 가 FX_GRACE_MS(60초) 이내면: 경계 시각을 기준시각(ref_ms)으로
+      업비트 KRW-USDT 1분봉을 조회해 그 직전 완료 봉(예: 10:00 → 09:59~10:00)을 고정한다.
+      수신시각이 경계 + 60초 이내이므로 FINAL. basis="scheduled".
+    - 60초를 넘긴 실행이면: 경계 봉은 유예 밖에 받은 것이라 규칙상 확정(FINAL)할 수 없고, 그 시각의
+      시세(마크)도 소급 재현할 수 없다. 따라서 실제 실행 시각 기준 fx_info 로 평가하되
+      basis="actual_run_delayed" 와 scheduled_lag_ms 를 원장에 남긴다(잠정 누락 없이 FINAL 포함).
+    """
+    b_ms = int(ts_ms(boundary))
+    lag = int(ts_ms(now)) - b_ms
+    if 0 <= lag <= FX_GRACE_MS and md is not None and hasattr(md, "fx_previous_close"):
+        try:
+            fx = md.fx_previous_close(ref_ms=b_ms)
+        except Exception:  # noqa: BLE001
+            fx = None
+        if fx is not None and fx.get("fx_status") == FX_FINAL:
+            recv = fx.get("fx_recv_ms")
+            if recv is None or int(recv) <= b_ms + FX_GRACE_MS:
+                return fx, "scheduled", lag
+    basis = "actual_run_delayed" if lag > FX_GRACE_MS else "actual_run"
+    return fx_info, basis, lag
+
+
+def _provisional_summary(ledger: Ledger, book: Book | None = None) -> list[dict]:
+    """공식 순위 MDD 에서 제외된 잠정(PROVISIONAL)·보류(PENDING_HOLD) 스냅샷 현황 (감사 보완 4항).
+
+    조용히 사라지지 않도록 상태·브리핑·원장에 그대로 공개한다. FINAL 정산이 붙은 잠정 스냅샷은
+    정산 줄 seq 와 편입 여부를 함께 적는다.
+    """
+    settles: dict[int, dict] = {}
+    for r in ledger.rows:
+        if r.get("type") == "fx_settlement":
+            settles[int(r.get("target_seq", -1))] = r
+    out: list[dict] = []
+    for r in ledger.rows:
+        if r.get("type") != "snapshot":
+            continue
+        st = r.get("fx_status") or FX_FINAL
+        if st == FX_FINAL:
+            continue
+        s = settles.get(int(r.get("seq")))
+        out.append({"seq": int(r.get("seq")), "snapshot_kind": r.get("snapshot_kind"),
+                    "scheduled_kst": r.get("scheduled_kst"), "ts_kst": r.get("ts_kst"),
+                    "fx_status": st, "fx_ref_ms": r.get("fx_ref_ms"),
+                    "official_mdd_included": False,
+                    "settlement_seq": (int(s["seq"]) if s else None),
+                    "settlement_status": (s.get("fx_status") if s else None),
+                    "official_mdd_included_after_settlement": (bool(s.get("official_mdd_included")) if s else False)})
+    return out
+
+
 def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
     """이전 회차에서 잠정(PROVISIONAL) 스냅샷으로 남긴 환율 보류를 append-only 정산 줄로 마무리한다.
 
@@ -817,7 +870,11 @@ def _round_lock_check(cfg: dict, md, book: Book, state: dict, now: datetime, fx_
 # --------------------------------------------------------------------------
 # 스케줄 스냅샷 (매시 정각 · 매일 07:30 · 종료 09:00)
 # --------------------------------------------------------------------------
-def scheduled_snapshots(cfg: dict, book: Book, state: dict, now: datetime, marks: dict, fx_info: dict) -> list[dict]:
+def scheduled_snapshots(cfg: dict, book: Book, state: dict, now: datetime, marks: dict, fx_info: dict,
+                        md=None) -> list[dict]:
+    """매시 정각·매일 07:30 스냅샷. 예정 시각 +60초 이내 실행이면 그 예정 시각을 기준시각(ref_ms)으로
+    직전 완료 1분봉을 고정한다(fx_for_boundary). 60초를 넘긴 실행은 실제 시각 기준으로 평가하고
+    지연 사실(fx_ref_basis=actual_run_delayed, scheduled_lag_ms)을 원장에 남긴다."""
     meta = state["meta"]
     start = to_kst(meta["start_kst"])
     end = to_kst(meta["end_kst"])
@@ -830,8 +887,10 @@ def scheduled_snapshots(cfg: dict, book: Book, state: dict, now: datetime, marks
     while b <= hour:
         if start < b < end:
             if (now - b) <= timedelta(minutes=35):
-                out.append(book.snapshot("HOURLY", now, marks, fx_info, scheduled_kst=iso_kst(b),
-                                         note="매시 정각 스냅샷 (기록 시각은 이 실행 회차)"))
+                fx_b, basis, lag = fx_for_boundary(md, fx_info, b, now)
+                out.append(book.snapshot("HOURLY", now, marks, fx_b, scheduled_kst=iso_kst(b),
+                                         note="매시 정각 스냅샷 (예정 시각 기준 고정 환율 — fx_ref_basis 참조)",
+                                         extra={"fx_ref_basis": basis, "scheduled_lag_ms": int(lag)}))
             else:
                 if book.ledger is not None:
                     book.ledger.append({"type": "event", "ts_kst": iso_kst(now), "event": "SNAPSHOT_MISSED",
@@ -843,19 +902,23 @@ def scheduled_snapshots(cfg: dict, book: Book, state: dict, now: datetime, marks
     d0730 = now.replace(hour=7, minute=30, second=0, microsecond=0)
     if now >= d0730 and start <= d0730 < end and meta.get("last_0730_date") != now.date().isoformat():
         if (now - d0730) <= timedelta(hours=3):
-            out.append(book.snapshot("DAILY_0730", now, marks, fx_info, scheduled_kst=iso_kst(d0730),
-                                     note="매일 07:30 스냅샷"))
+            fx_d, basis, lag = fx_for_boundary(md, fx_info, d0730, now)
+            out.append(book.snapshot("DAILY_0730", now, marks, fx_d, scheduled_kst=iso_kst(d0730),
+                                     note="매일 07:30 스냅샷 (예정 시각 기준 고정 환율 — fx_ref_basis 참조)",
+                                     extra={"fx_ref_basis": basis, "scheduled_lag_ms": int(lag)}))
         meta["last_0730_date"] = now.date().isoformat()
     return out
 
 
-def finalize_end(book: Book, state: dict, now: datetime, marks: dict, fx_info: dict) -> dict | None:
+def finalize_end(book: Book, state: dict, now: datetime, marks: dict, fx_info: dict, md=None) -> dict | None:
     meta = state["meta"]
     end = to_kst(meta["end_kst"])
     if now < end or meta.get("status") == "ENDED":
         return None
-    row = book.snapshot("END", now, marks, fx_info, scheduled_kst=iso_kst(end),
-                        note="라운드 종료 스냅샷 (종료 시각 09:00 이후 첫 실행)")
+    fx_e, basis, lag = fx_for_boundary(md, fx_info, end, now)
+    row = book.snapshot("END", now, marks, fx_e, scheduled_kst=iso_kst(end),
+                        note="라운드 종료 스냅샷 (종료 시각 09:00 이후 첫 실행 — 예정 시각 기준 고정 환율)",
+                        extra={"fx_ref_basis": basis, "scheduled_lag_ms": int(lag)})
     meta["status"] = "ENDED"
     meta["ended_kst"] = iso_kst(now)
     return row
@@ -957,7 +1020,7 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
         for key, pos in book.state["positions"].items():
             mk = md.okx_mark_price(pos["inst_id"]) or pos.get("mark_px_usdt") or pos["entry_px_usdt"]
             marks[key] = float(mk)
-        row = finalize_end(book, state, now, marks, fx_info)
+        row = finalize_end(book, state, now, marks, fx_info, md=md)
         _write_outputs(cfg, paths, state, book, ledger, now, regime, marks, fx_info, dry, "종료 스냅샷")
         print(f"[END] 라운드 {round_no} 종료 스냅샷 equity {row['equity_krw']:.2f}원 mdd {row['mdd_pct']:.2f}%")
         return 0
@@ -1012,7 +1075,7 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
         done += _enter_perps(cfg, md, book, state, now, fx_info, marks, qs, regime, scan_rows)
 
     # ---- 5. 스케줄 스냅샷 ----
-    scheduled_snapshots(cfg, book, state, now, marks, fx_info)
+    scheduled_snapshots(cfg, book, state, now, marks, fx_info, md=md)
 
     # ---- 6. 상태·기록 ----
     state["meta"]["last_run_kst"] = iso_kst(now)
@@ -1056,6 +1119,7 @@ def _write_outputs(cfg: dict, paths: dict, state: dict, book: Book, ledger: Ledg
     cum = (eq / initial - 1.0) * 100.0 if initial > 0 else 0.0
     peak = float(book.state.get("peak_equity_krw") or eq)
     dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
+    state["provisional_snapshots"] = _provisional_summary(ledger, book)
     state["last_valuation"] = {"ts_kst": iso_kst(now), "equity_krw": round(eq, 2), "cum_return_pct": round(cum, 3),
                                "drawdown_pct": round(dd, 4), "mdd_pct": round(float(book.state.get("mdd_pct", 0.0)), 4),
                                "fx_krw": float(fx_info["fx_krw"]), "fx_status": fx_info.get("fx_status"),
@@ -1101,6 +1165,11 @@ def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: di
         f"**누적수익률 {cum:+.2f}% · 평가금액 {eq:,.0f}원 (시작 {meta['initial_krw']:,.0f}원)**",
         "",
         f"- MDD {book.state.get('mdd_pct', 0.0):.2f}% · 현재 낙폭 {dd:+.2f}% · 최고 평가 {book.state.get('peak_equity_krw', 0.0):,.0f}원",
+        f"- MDD 기준: 공식(FINAL) 스냅샷·FINAL 정산만 포함 · 잠정(PROVISIONAL)·보류(PENDING_HOLD) 스냅샷 "
+        f"{len(state.get('provisional_snapshots') or [])}건은 아래에 명시 공개(공식 MDD 제외)",
+        *[f"  - 잠정/보류 seq {p['seq']} [{p['snapshot_kind']}] {p['ts_kst']} fx_status {p['fx_status']} "
+          f"(scheduled {p.get('scheduled_kst')}) → 정산 {p.get('settlement_status') or '미정산'}"
+          for p in (state.get('provisional_snapshots') or [])],
         f"- BTC 국면 {regime.get('regime')} (24h {regime.get('chg24_pct'):+.2f}%, 3일 {regime.get('chg3_pct'):+.2f}%, 20일선 대비 {regime.get('ma20_gap_pct'):+.2f}%)",
         f"- USDT/KRW {fx_info.get('fx_krw')} ({fx_info.get('fx_source') or fx_info.get('source')}, 봉 {fx_info.get('candle_kst')}, 상태 {fx_info.get('fx_status')}, 수신 {fx_info.get('fx_recv_ms')})",
         f"- 원장 {len(ledger.rows)}줄 · 누적 수수료 {book.state['totals']['fees_krw'] + book.state['totals']['fees_usdt'] * float(fx_info['fx_krw']):,.0f}원 · 추가 비용 {book.state['totals']['extra_krw'] + book.state['totals']['extra_usdt'] * float(fx_info['fx_krw']):,.0f}원",

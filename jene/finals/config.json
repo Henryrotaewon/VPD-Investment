@@ -18,13 +18,13 @@
     "max_entry_age_ms": 5000,
     "level_use_fraction": 0.10,
     "arb_simultaneity_ms": 2000,
-    "note": "2-3 호가 잔량 10% 상한(갱신 전 재사용 금지) · 2-5 5초 초과 호가 진입 금지 · 2-4 차익거래 양쪽 2초 동시성(1R에서 차익거래 미사용)."
+    "note": "2-3 호가 잔량 10% 상한 — 새 호가 스냅샷(새 타임스탬프)은 갱신으로 보고 단계별 사용량을 0에서 새로 시작, 같은 스냅샷 재등록은 사용량 유지(갱신 전 재사용 금지) · 2-5 5초 초과 호가 진입 금지(발행시각·수신시각 중 이른 시각 기준, 둘 다 5초 이내, 5초 포함) · 2-4 차익거래 동시성은 수신시각 차 2초 이하(core.arb_pair_check), 발행시각 차는 비강제 증빙(1R에서 차익거래 미사용)."
   },
   "fx": {
     "primary": "upbit KRW-USDT 1분봉 — 기준시각(ref_ms)에 해당하는 직전 완료 1분봉의 종가(trade_price)만 고정",
     "fallback": "bithumb USDT_KRW 티커 closing_price (업비트 호출 장애 증빙 시에만)",
     "grace_ms": 60000,
-    "note": "3-4 / 추가 회람 ③ (AURORA-COMMON-CLARIFICATION-20261229-v1). fx_candle_end_ms <= fx_ref_ms 인 직전 완료 봉만 채택하고 후속 봉·시각 소급·직전 회차 환율 대체는 금지. 수신이 기준시각 +60초 이내면 FINAL, 넘으면 PENDING_HOLD. 이 60초 유예는 호가 5초·차익거래 2초 제한에 적용하지 않는다."
+    "note": "3-4 / 추가 회람 ③ (AURORA-COMMON-CLARIFICATION-20261229-v1). fx_candle_end_ms <= fx_ref_ms 인 직전 완료 봉만 채택하고 후속 봉·시각 소급·직전 회차 환율 대체는 금지. 수신이 기준시각 +60초 이내면 FINAL, 넘으면 PENDING_HOLD. 이 60초 유예는 호가 5초·차익거래 2초 제한에 적용하지 않는다. 매시 정각·매일 07:30·종료 09:00 스케줄 스냅샷은 예정 시각 +60초 이내 실행이면 그 예정 시각을 ref_ms로 직전 완료 1분봉 고정(fx_ref_basis=scheduled), 60초를 넘긴 실행은 실제 실행 시각 기준으로 평가하고 지연 사실(fx_ref_basis=actual_run_delayed·scheduled_lag_ms)을 원장에 남긴다."
   },
   "exchange": {
     "upbit_base_url": "https://api.upbit.com",
@@ -38,7 +38,7 @@
     "network": "TRON (TRC-20)",
     "withdrawal_fee_usdt": 0.0,
     "lock_minutes": 30.0,
-    "note": "1-5 전송 중 잠금. 업비트 공개 입출금 수수료표(2026-12-20 확인): USDT Tron 출금 수수료 0 USDT. 전송 소요 30분은 실측이 아닌 가정(Claude 공개 가정과 동일, 2027-01-02 18:00 전 재확인 필요). 미확인 시 transfers.enabled=false 로 두면 현물만 거래한다."
+    "note": "1-5 전송 중 잠금(업비트→OKX USDT TRC-20 한 방향). [주최자 결론 2026-12-29 22:52 KST 원문] \"업비트-바이낸스간 입출금 가능 (주최자 결론), 트론 네트워크 기준 예상도착시간 없지만 30분으로 정함\" — 트론(TRC-20) 전송 소요는 공식 예상 도착시간이 없어 30분 잠금으로 주최자 확정(가정 아님). 주최자 문구의 거래소 쌍은 업비트–바이낸스이며, Jene의 경로는 업비트→OKX(OKX 공식 안내상 USDT Tron(TRC20) 입금 지원). 출금 수수료는 주최자 언급이 없어 확정 규칙이 아니라 조사 근거로만 둔다: 업비트 고객센터 입출금 수수료 표(https://www.upbit.com/service_center/fees?tab=dtw_fees, 2026-12-29 22:49 KST 조회) USDT Tron 출금수수료 0.0 USDT 표기(변동 가능·주최자 확정 아님), OKX 공개 API /api/v5/asset/currencies 는 인증키 필요(50103)로 조회 불가. 실제 전송시간·OKX 측 수수료는 실측·미확인. OKX 경로가 주최자 결론 범위 밖이라 판단되면 transfers.enabled=false 로 즉시 전환(전송 미사용·현물만 거래)."
   },
   "stablecoins": ["USDT", "USDC", "USDS", "USD1", "USDG", "USDE", "RLUSD", "PYUSD", "DAI", "TUSD", "FDUSD", "BUSD", "GUSD", "FRAX", "LUSD", "USDP", "EURC", "EURS", "JPYC", "STABLE"],
   "universe": {

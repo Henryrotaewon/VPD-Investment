@@ -72,14 +72,70 @@ class CoreSpotTest(unittest.TestCase):
         with self.assertRaises(Reject) as cm:
             b.spot_buy("upbit", "KRW-X", 1, qs, T0, FX)
         self.assertEqual(cm.exception.code, "NO_LIQUIDITY_AT_10PCT")
-        # 같은 가격·같은 잔량의 새 스냅샷 → 사용량 유지 (재사용 금지)
-        qs.put(q("upbit", "KRW-X", "spot", [[100, 100]], [[99, 100]], t_ms=ts_ms(T0) + 1000, seq=2))
+        # 같은 스냅샷을 다시 넣으면(quote_id 동일) 사용량 유지 — 갱신 전 재사용 금지
+        qs.put(q("upbit", "KRW-X", "spot", [[100, 100]], [[99, 100]], t_ms=ts_ms(T0), seq=None))
         with self.assertRaises(Reject):
             b.spot_buy("upbit", "KRW-X", 1, qs, T0 + timedelta(seconds=1), FX)
+        # 새 스냅샷(새 타임스탬프) = 호가 갱신 → 사용량 0에서 새로 시작 (같은 가격·잔량이어도 갱신)
+        qs.put(q("upbit", "KRW-X", "spot", [[100, 100]], [[99, 100]], t_ms=ts_ms(T0) + 1000, seq=2))
+        row3 = b.spot_buy("upbit", "KRW-X", 8, qs, T0 + timedelta(seconds=1), FX)
+        self.assertAlmostEqual(row3["qty"], 8.0)
         # 표시 잔량이 커진 새 스냅샷 → 한도 새로 시작 (20)
         qs.put(q("upbit", "KRW-X", "spot", [[100, 200]], [[99, 100]], t_ms=ts_ms(T0) + 2000, seq=3))
-        row3 = b.spot_buy("upbit", "KRW-X", 15, qs, T0 + timedelta(seconds=2), FX)
-        self.assertAlmostEqual(row3["qty"], 15.0)
+        row4 = b.spot_buy("upbit", "KRW-X", 15, qs, T0 + timedelta(seconds=2), FX)
+        self.assertAlmostEqual(row4["qty"], 15.0)
+
+    def test_quote_age_uses_publish_and_receive_times(self):
+        """감사 보완 1항 — 5초 나이는 거래소 발행시각·수신시각 중 이른 시각 기준. 둘 다 기록한다."""
+        b = new_book(1_000_000)
+        qs = QuoteBook()
+        t0 = ts_ms(T0)
+        qs.put(q("upbit", "KRW-X", "spot", [[100, 100]], [[99, 100]], t_ms=t0, recv_ms=t0 + 2000))
+        # 발행 t0, 수신 t0+2초. 판단 t0+6초: 수신 기준 4초(≤5)지만 발행 기준 6초(>5) → 진입 금지
+        with self.assertRaises(Reject) as cm:
+            b.spot_buy("upbit", "KRW-X", 5, qs, T0 + timedelta(seconds=6), FX, now_ms=t0 + 6000)
+        self.assertEqual(cm.exception.code, "STALE_QUOTE")
+        # 거절은 사용량을 소모하지 않는다. 발행 기준 정확히 5초(t0+5000)는 허용 경계
+        row = b.spot_buy("upbit", "KRW-X", 5, qs, T0 + timedelta(seconds=5), FX, now_ms=t0 + 5000)
+        self.assertEqual(row["quote_ts_ms"], t0)
+        self.assertEqual(row["quote_recv_ms"], t0 + 2000)
+        self.assertEqual(row["age_ms"], 5000)
+        self.assertEqual(row["age_ts_ms"], 5000)
+        self.assertEqual(row["age_recv_ms"], 3000)
+        # 거래소 시계가 앞서 발행시각 > 수신시각이면 수신 기준(더 보수적)으로 막는다
+        qs2 = QuoteBook()
+        qs2.put(q("upbit", "KRW-X", "spot", [[100, 100]], [[99, 100]], t_ms=t0 + 3000, recv_ms=t0))
+        with self.assertRaises(Reject) as cm2:
+            b.spot_buy("upbit", "KRW-X", 5, qs2, T0 + timedelta(seconds=5), FX, now_ms=t0 + 5001)
+        self.assertEqual(cm2.exception.code, "STALE_QUOTE")
+        row2 = b.spot_buy("upbit", "KRW-X", 5, qs2, T0 + timedelta(seconds=5), FX, now_ms=t0 + 5000)
+        self.assertEqual(row2["age_ms"], 5000)
+
+    def test_arb_pair_check_recv_skew_and_publish_skew_evidence(self):
+        """원칙 2-4·2-5 확정: 동시성은 수신시각 차 2초, 신선도는 각 호가 5초, 발행시각 차는 비강제 증빙."""
+        t0 = ts_ms(T0)
+        mk = lambda venue, ts_s, recv_s: make_quote(venue, "KRW-X", "spot", [[100, 100]], [[99, 100]],
+                                                    t0 + ts_s * 1000, t0 + recv_s * 1000)
+        # (a) 발행 t=0,3초 / 수신 둘 다 t=4초 / 판단 t=5초 / 신호 t=-1초 → 두 나이 5초·2초, 수신 차 0 → 통과
+        res = core.arb_pair_check(mk("upbit", 0, 4), mk("bithumb", 3, 4), t0 + 5000, signal_ms=t0 - 1000)
+        self.assertTrue(res["ok"], res["reasons"])
+        self.assertEqual(res["recv_skew_ms"], 0)
+        self.assertEqual(res["ts_skew_ms"], 3000)
+        self.assertEqual(res["ages"]["left"]["age_ms"], 5000)
+        self.assertEqual(res["ages"]["right"]["age_ms"], 2000)
+        self.assertFalse(res["ts_skew_gate"])   # 발행시각 차 3초는 공통 조건이 아니다
+        # (b) 수신 차 3초 > 2초 → 차단
+        res2 = core.arb_pair_check(mk("upbit", 0, 1), mk("bithumb", 3, 4), t0 + 5000, signal_ms=t0 - 1000)
+        self.assertFalse(res2["ok"])
+        self.assertIn("RECV_SKEW", " ".join(res2["reasons"]))
+        # (c) 신호와 동시에 수신(recv == signal) → 신호 후 수신 아님 → 차단
+        res3 = core.arb_pair_check(mk("upbit", 0, 1), mk("bithumb", 0, 1), t0 + 2000, signal_ms=t0 + 1000)
+        self.assertFalse(res3["ok"])
+        self.assertIn("NOT_AFTER_SIGNAL", " ".join(res3["reasons"]))
+        # (d) 발행 기준 6초(>5) → 차단 (수신 기준은 1초)
+        res4 = core.arb_pair_check(mk("upbit", 0, 5), mk("bithumb", 1, 5), t0 + 6000)
+        self.assertFalse(res4["ok"])
+        self.assertIn("STALE_QUOTE", " ".join(res4["reasons"]))
 
     def test_stale_quote_entry_blocked_but_exit_allowed(self):
         b = new_book(1_000_000)
@@ -290,6 +346,16 @@ class CommonTestHarnessTest(unittest.TestCase):
         for c in data["시험"]:
             bad, eq = draft_adapter.run_case(c)
             self.assertEqual(bad, [], f"{c['이름']}: {bad}")
+
+    def test_v3_lean_common_test_13_cases(self):
+        """회람 v3 간소화 13사례 — 고정 입력 SHA256 검증 후 Jene 계산기로 독립 실행."""
+        import run_v3_lean
+        res = run_v3_lean.run_all(run_v3_lean.DEFAULT_FIXTURE, write=False)
+        self.assertTrue(res["source"]["sha256_match"])
+        self.assertEqual(res["source"]["sha256"], run_v3_lean.EXPECTED_SHA256)
+        self.assertEqual(res["summary"]["total"], 13)
+        bad = [(c["id"], c["differences"]) for c in res["cases"] if c["status"] != "pass"]
+        self.assertEqual(bad, [], f"v3 13사례 불일치: {bad}")
 
 
 class StrategyFilterTest(unittest.TestCase):
@@ -583,7 +649,132 @@ class FxGraceTest(unittest.TestCase):
         self.assertTrue(aud["ok"], aud["errors"])
         self.assertEqual(aud["pending_hold"], [snap["seq"]])
         self.assertEqual(aud["provisional_unsettled"], [])
+        # 보류·잠정 스냅샷은 조용히 빠지지 않고 제외 목록에 그대로 공개된다
+        self.assertEqual(aud["official_snapshots"], 0)
+        self.assertEqual(aud["official_mdd_pct"], 0.0)
+        self.assertEqual(len(aud["excluded_snapshots"]), 1)
+        ex = aud["excluded_snapshots"][0]
+        self.assertEqual(ex["seq"], snap["seq"])
+        self.assertEqual(ex["fx_status"], "PROVISIONAL")
+        self.assertFalse(ex["official_mdd_included"])
+        self.assertEqual(ex["settlement"]["fx_status"], "PENDING_HOLD")
         self.assertTrue(Ledger.verify_rows(b.ledger.rows)["ok"])
+
+    def test_scheduled_snapshot_uses_scheduled_boundary_fx_candle(self):
+        """감사 보완 2항 — 매시 정각 스냅샷은 정각을 기준시각으로 직전 완료 1분봉을 고정한다."""
+        from market import build_upbit_fx
+        cfg = finals_engine.load_config()
+        start = to_kst("2027-01-03T09:00:00+09:00")
+        state = finals_engine.new_state(cfg, 1, start)
+        book = new_book(5_000_000)
+        book.snapshot("START", start, {}, {"fx_krw": 1347.0, "source": "test", "fx_status": "FINAL"})
+        now = to_kst("2027-01-03T10:00:20+09:00")          # 정각 +20초 (유예 60초 안)
+        b_ms = ts_ms("2027-01-03T10:00:00+09:00")
+        boundary_rows = self._rows(("2027-01-03T09:59:00+09:00", 1344.0))
+        fx_now = build_upbit_fx(boundary_rows, ts_ms(now), ts_ms(now))   # 실행 시각 기준도 같은 09:59~10:00 봉
+        calls = []
+
+        class _MD:
+            def fx_previous_close(self, ref_ms=None):
+                calls.append(ref_ms)
+                return build_upbit_fx(boundary_rows, ref_ms, ts_ms(now))
+
+        rows = finals_engine.scheduled_snapshots(cfg, book, state, now, {}, fx_now, md=_MD())
+        self.assertEqual(len(rows), 1)
+        snap = rows[0]
+        self.assertEqual(calls, [b_ms])                    # 경계 시각을 기준시각으로 재조회
+        self.assertEqual(snap["snapshot_kind"], "HOURLY")
+        self.assertEqual(snap["scheduled_kst"], "2027-01-03T10:00:00+09:00")
+        self.assertEqual(snap["fx_ref_basis"], "scheduled")
+        self.assertEqual(snap["scheduled_lag_ms"], 20_000)
+        self.assertEqual(snap["fx_ref_ms"], b_ms)           # 기준시각 = 10:00:00.000 정각
+        self.assertEqual(snap["fx_candle_end_ms"], b_ms)    # 09:59~10:00 봉
+        self.assertEqual(snap["fx_status"], "FINAL")
+        self.assertTrue(snap["official_mdd_included"])
+        self.assertAlmostEqual(snap["fx_krw"], 1344.0)
+
+    def test_scheduled_snapshot_delayed_beyond_grace_uses_actual_run_and_discloses(self):
+        """정각 +60초를 넘긴 실행: 경계 봉은 유예 밖 → 실제 실행 시각 기준( FINAL ) + 지연 사실 명시."""
+        from market import build_upbit_fx
+        cfg = finals_engine.load_config()
+        start = to_kst("2027-01-03T09:00:00+09:00")
+        state = finals_engine.new_state(cfg, 1, start)
+        book = new_book(5_000_000)
+        book.snapshot("START", start, {}, {"fx_krw": 1347.0, "source": "test", "fx_status": "FINAL"})
+        now = to_kst("2027-01-03T10:03:00+09:00")          # 정각 +3분
+        cur_rows = self._rows(("2027-01-03T10:02:00+09:00", 1350.0))
+        fx_now = build_upbit_fx(cur_rows, ts_ms(now), ts_ms(now))
+
+        class _MD:
+            def fx_previous_close(self, ref_ms=None):
+                raise AssertionError("60초 넘게 지연된 경계 봉은 확정에 쓰지 않는다")
+
+        rows = finals_engine.scheduled_snapshots(cfg, book, state, now, {}, fx_now, md=_MD())
+        self.assertEqual(len(rows), 1)
+        snap = rows[0]
+        self.assertEqual(snap["fx_ref_basis"], "actual_run_delayed")
+        self.assertEqual(snap["scheduled_lag_ms"], 180_000)
+        self.assertEqual(snap["fx_ref_ms"], ts_ms(now))
+        self.assertAlmostEqual(snap["fx_krw"], 1350.0)
+        self.assertEqual(snap["fx_status"], "FINAL")
+        self.assertTrue(snap["official_mdd_included"])   # 필수 스냅샷이 조용히 빠지지 않는다
+
+    def test_end_snapshot_uses_scheduled_boundary_within_grace(self):
+        from market import build_upbit_fx
+        cfg = finals_engine.load_config()
+        start = to_kst("2027-01-03T09:00:00+09:00")
+        state = finals_engine.new_state(cfg, 1, start)
+        book = new_book(5_000_000)
+        end = to_kst(state["meta"]["end_kst"])
+        now = end + timedelta(seconds=25)
+        boundary_rows = self._rows(("2027-01-10T08:59:00+09:00", 1341.0))
+        fx_now = build_upbit_fx(boundary_rows, ts_ms(now), ts_ms(now))
+        calls = []
+
+        class _MD:
+            def fx_previous_close(self, ref_ms=None):
+                calls.append(ref_ms)
+                return build_upbit_fx(boundary_rows, ref_ms, ts_ms(now))
+
+        row = finals_engine.finalize_end(book, state, now, {}, fx_now, md=_MD())
+        self.assertEqual(row["snapshot_kind"], "END")
+        self.assertEqual(calls, [ts_ms(end)])
+        self.assertEqual(row["fx_ref_basis"], "scheduled")
+        self.assertEqual(row["fx_ref_ms"], ts_ms(end))
+        self.assertEqual(row["fx_candle_end_ms"], ts_ms(end))
+        self.assertEqual(row["fx_status"], "FINAL")
+
+    def test_provisional_snapshots_disclosed_in_state_and_briefing(self):
+        """감사 보완 4항 — 잠정·보류 스냅샷은 상태·브리핑·감사 결과에 명시 공개된다."""
+        cfg = finals_engine.load_config()
+        now1 = to_kst("2027-01-03T09:00:30+09:00")
+        with tempfile.TemporaryDirectory() as d:
+            paths = finals_engine.round_paths(cfg, 1, d)
+            state, book, ledger = finals_engine.open_round(cfg, 1, paths, now1, None)  # START PROVISIONAL
+            start_seq = ledger.rows[1]["seq"]
+            state["provisional_snapshots"] = finals_engine._provisional_summary(ledger, book)
+            self.assertEqual(state["provisional_snapshots"][0]["seq"], start_seq)
+            self.assertEqual(state["provisional_snapshots"][0]["fx_status"], "PROVISIONAL")
+            self.assertIsNone(state["provisional_snapshots"][0]["settlement_status"])
+            late_now = now1 + timedelta(seconds=61)
+            finals_engine.settle_fx_holds(None, book, state, late_now)   # 유예 초과 → PENDING_HOLD
+            fx = {"fx_krw": 1340.0, "fx_source": "test", "fx_status": "PENDING_HOLD", "fx_ref_ms": ts_ms(late_now)}
+            regime = {"regime": "UNKNOWN", "chg24_pct": 0.0, "chg3_pct": 0.0, "ma20_gap_pct": 0.0}
+            finals_engine._write_outputs(cfg, paths, state, book, ledger, late_now, regime, {}, fx,
+                                         dry=False, note="test")
+            prov = state["provisional_snapshots"]
+            self.assertEqual(len(prov), 1)
+            self.assertEqual(prov[0]["fx_status"], "PROVISIONAL")
+            self.assertEqual(prov[0]["settlement_status"], "PENDING_HOLD")
+            self.assertFalse(prov[0]["official_mdd_included_after_settlement"])
+            brief = paths["briefing"].read_text(encoding="utf-8")
+            self.assertIn("잠정", brief)
+            self.assertIn(f"seq {start_seq}", brief)
+            self.assertIn("PENDING_HOLD", brief)
+            aud = finals_audit.audit_rows(ledger.rows)
+            self.assertTrue(aud["ok"], aud["errors"])
+            self.assertEqual(aud["pending_hold"], [start_seq])
+            self.assertEqual(aud["excluded_snapshots"][0]["settlement"]["fx_status"], "PENDING_HOLD")
 
     def test_provisional_then_final_settlement_updates_mdd_chain(self):
         from market import build_upbit_fx

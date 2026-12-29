@@ -65,9 +65,11 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
     n_snaps = 0
     peak = 0.0
     mdd = 0.0
+    official_snaps = 0
     provisional: dict[int, dict] = {}
     pending_hold: list[int] = []
     fx_settled: list[int] = []
+    excluded: dict[int, dict] = {}   # 공식 순위 MDD 에서 제외된 잠정·보류 스냅샷 (명시 공개용)
 
     for r in rows:
         t = r.get("type")
@@ -137,10 +139,18 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
             st = r.get("fx_status") or FX_FINAL
             if st != FX_FINAL:
                 # 잠정(PROVISIONAL)·보류(PENDING_HOLD)는 공식 순위 MDD 사슬에서 제외 — 정산 줄에서 다시 검증
+                if st not in (FX_PROVISIONAL, FX_PENDING_HOLD):
+                    errors.append(f"seq {r.get('seq')}: 알 수 없는 fx_status {st}")
                 if r.get("official_mdd_included") is not False:
                     errors.append(f"seq {r.get('seq')}: {st} 스냅샷인데 official_mdd_included=false 가 아니다")
                 provisional[int(r.get("seq"))] = r
+                excluded[int(r.get("seq"))] = {
+                    "seq": int(r.get("seq")), "snapshot_kind": r.get("snapshot_kind"),
+                    "scheduled_kst": r.get("scheduled_kst"), "ts_kst": r.get("ts_kst"),
+                    "fx_status": st, "fx_ref_ms": r.get("fx_ref_ms"),
+                    "official_mdd_included": False, "settlement": None}
                 continue
+            official_snaps += 1
             peak = max(peak, eq)
             dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
             mdd = min(mdd, dd)
@@ -181,10 +191,15 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                 if abs(mdd - float(r.get("mdd_pct", 0.0))) > 0.001:
                     errors.append(f"seq {r.get('seq')}: 정산 MDD 재계산 {mdd:.4f}% ≠ 기록 {r.get('mdd_pct')}%")
                 fx_settled.append(tsq)
+                official_snaps += 1
+                excluded.pop(tsq, None)   # FINAL 정산으로 공식 MDD 사슬에 편입
             elif st == FX_PENDING_HOLD:
                 if r.get("official_mdd_included") is not False:
                     errors.append(f"seq {r.get('seq')}: PENDING_HOLD 정산인데 official_mdd_included=false 가 아니다")
                 pending_hold.append(tsq)
+                if tsq in excluded:
+                    excluded[tsq]["settlement"] = {"seq": int(r.get("seq")), "fx_status": st,
+                                                    "official_mdd_included": False}
             else:
                 errors.append(f"seq {r.get('seq')}: 알 수 없는 fx_settlement 상태 {st}")
             continue
@@ -215,6 +230,9 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                     errors.append(f"seq {r.get('seq')}: 재계산 포지션 {key} 가 기록엔 없음")
     return {"ok": not errors, "rows": len(rows), "snapshots": n_snaps, "balance_checks": n_checked_bal,
             "errors": errors[:50], "error_count": len(errors),
+            "official_snapshots": official_snaps, "official_mdd_peak_krw": round(peak, 6),
+            "official_mdd_pct": round(mdd, 6),
+            "excluded_snapshots": [excluded[k] for k in sorted(excluded)],
             "provisional_unsettled": sorted(provisional.keys()), "pending_hold": pending_hold,
             "fx_settled": fx_settled,
             "final_venues": venues, "final_positions": list(positions.keys()),

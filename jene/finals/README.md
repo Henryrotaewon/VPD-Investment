@@ -17,7 +17,8 @@
 | `audit.py` | 원장 감사기: 해시 체인 + 잔고/포지션 replay + 스냅샷 평가·낙폭·MDD 재계산 |
 | `config.json` | 라운드 일정·수수료·호가 규칙·전략 파라미터 (예비 config 와 같은 신호 키 + 본선 전용 키) |
 | `common_test/cases.json` · `run.py` | 본선 공통 시험 자체 초안 11건 + 하네스 (1원 오차) |
-| `tests/test_finals.py` · `tests/test_engine_flow.py` | 단위·흐름 시험 49건 (FX 60초 유예 `FxGraceTest` 8건 포함) |
+| `common_test/v3_lean_fixture.json` · `run_v3_lean.py` · `v3_lean_result.json` | 회람 v3 간소화 공통시험 13사례 입력(고정 커밋 `d4795f7…`, SHA256 `40b4bf28…`) · Jene 독립 검산 어댑터 · 결과(후보안, 공식 아님) |
+| `tests/test_finals.py` · `tests/test_engine_flow.py` | 단위·흐름 시험 56건 (FX 60초 유예·예정 시각 고정 봉·잠정 공개 `FxGraceTest` 등) |
 | `tests/draft_adapter.py` | 상대 공개 초안(`claude_round2/common_test/cases.json`) 교차 검증 어댑터 |
 | `STRATEGY_FINALS.md` | 예비 교훈 기반 우승 전략 개선안(초안) |
 | `ASSUMPTIONS_AND_GAPS.md` | 구현 내역·미구현/가정 공개·외부 확정 필요 항목 (1/2 18:00 제출용) |
@@ -34,9 +35,10 @@ python3 jene/finals/engine.py --log-change "이유"   # 4-3 전략 변경 기록
 python3 jene/finals/engine.py --as-of "2027-01-03T09:00:00+09:00" --state-dir /tmp/x   # 시험
 
 python3 jene/finals/common_test/run.py                     # 공통 시험 11건
+python3 jene/finals/common_test/run_v3_lean.py            # 회람 v3 간소화 13사례 독립 검산 → v3_lean_result.json
 python3 jene/finals/tests/draft_adapter.py                 # 상대 초안 6건 교차
 python3 jene/finals/audit.py jene/finals/rounds/round1/ledger.jsonl   # 원장 감사
-python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·흐름 시험 49건
+python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·흐름 시험 56건
 ```
 
 ## 라운드 생애주기
@@ -56,14 +58,14 @@ python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·�
 | type | 핵심 필드 |
 | --- | --- |
 | `deposit` | venue, asset, amount, reason (`ROUND_INIT`) |
-| `trade` / `spot_buy` | venue, symbol, coin, side, qty, requested, price(VWAP), notional, fee, fee_rate, extra_cost, extra_rate, total_cost, levels `[{level,price,visible,used_before,taken}]`, partial, quote_id, quote_ts_ms, quote_recv_ms, age_ms, fx_krw, reason, balances_after |
+| `trade` / `spot_buy` | venue, symbol, coin, side, qty, requested, price(VWAP), notional, fee, fee_rate, extra_cost, extra_rate, total_cost, levels `[{level,price,visible,used_before,taken}]`, partial, quote_id, quote_ts_ms(거래소 발행), quote_recv_ms(수신), age_ms(둘 중 이른 시각 기준), age_ts_ms, age_recv_ms, fx_krw, reason, balances_after |
 | `trade` / `spot_sell` | 위와 같고 proceeds, realized(별도 `realized` 줄: pnl_krw, pnl_pct, cost_basis_krw) |
-| `trade` / `swap_open` | venue, symbol(instId), position_side, contracts, ct_val, qty(코인수), price, notional, fee_usdt, extra_usdt, margin_usdt, margin_mode, leverage, max_lever, lever_checked_ms, mmr, tier, liquidation_price, levels, quote_* , age_ms, fx_krw, reason, balances_after |
-| `trade` / `swap_close` | contracts, qty, price, notional, fee_usdt, extra_usdt, margin_release_usdt, upnl_usdt, funding_part_usdt, realized_usdt, realized_krw, fraction, closed, leverage, liquidation_price, level_checked_ms, levels, quote_*, fx_krw, reason |
+| `trade` / `swap_open` | venue, symbol(instId), position_side, contracts, ct_val, qty(코인수), price, notional, fee_usdt, extra_usdt, margin_usdt, margin_mode, leverage, max_lever, lever_checked_ms, mmr, tier, liquidation_price, levels, quote_* , age_ms, age_ts_ms, age_recv_ms, fx_krw, reason, balances_after |
+| `trade` / `swap_close` | contracts, qty, price, notional, fee_usdt, extra_usdt, margin_release_usdt, upnl_usdt, funding_part_usdt, realized_usdt, realized_krw, fraction, closed, leverage, liquidation_price, level_checked_ms, levels, quote_*, age_ts_ms, age_recv_ms, fx_krw, reason |
 | `funding` | venue, symbol, funding_time_ms, funding_time_kst, realized_rate, mark_px, notional_usd, amount_usdt, amount_krw, fx_krw |
 | `liquidation` | venue, symbol, position_side, mark_px_usdt, liquidation_price, margin_mode, leverage, mmr, max_lever, lever_checked_ms, lost_usdt, returned_usdt, fx_krw, reason |
 | `transfer_out` / `transfer_in` | id, asset, amount, fee, from_venue, to_venue, created_ms, eta_ms, eta_kst |
-| `snapshot` | snapshot_kind(START/HOURLY/FILL/DAILY_0730/END/MANUAL/PROVISIONAL), scheduled_kst, fx_krw, fx_source, fx_candle_kst, fx_fallback, fx_ref_ms, fx_recv_ms, fx_candle_start_ms, fx_candle_end_ms, fx_grace_ok, fx_status(FINAL/PROVISIONAL/PENDING_HOLD), fx_evidence, official_mdd_included, equity_krw, equity_krw_rounded, exit_cost_est_krw, liquidation_equity_krw, peak_equity_krw, drawdown_pct, mdd_pct, marks, balances, note |
+| `snapshot` | snapshot_kind(START/HOURLY/FILL/DAILY_0730/END/MANUAL/PROVISIONAL), scheduled_kst, fx_ref_basis(scheduled/actual_run/actual_run_delayed), scheduled_lag_ms, fx_krw, fx_source, fx_candle_kst, fx_fallback, fx_ref_ms, fx_recv_ms, fx_candle_start_ms, fx_candle_end_ms, fx_grace_ok, fx_status(FINAL/PROVISIONAL/PENDING_HOLD), fx_evidence, official_mdd_included, equity_krw, equity_krw_rounded, exit_cost_est_krw, liquidation_equity_krw, peak_equity_krw, drawdown_pct, mdd_pct, marks, balances, note |
 | `fx_settlement` | target_seq(잠정 스냅샷 seq), fx_status(FINAL/PENDING_HOLD), official_mdd_included, equity_krw, peak_equity_krw, drawdown_pct, mdd_pct, fx_krw, fx_source, fx_ref_ms, fx_recv_ms, fx_candle_start_ms, fx_candle_end_ms, fx_grace_ok, fx_evidence, note — 잠정 스냅샷을 고치지 않고 정산 완료를 append-only로 추가 |
 | `realized` | ref_seq, market, coin, reason, pnl_krw, pnl_pct, cost_basis_krw, closed |
 | `strategy_change` | round, engine_version, note (4-3) |
@@ -74,12 +76,12 @@ python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·�
 
 - 수수료: 업비트 KRW 0.05% · 빗썸 KRW 0.25% · OKX USDT 무기한 0.05% (VIP0 할인 전 시장가)
 - 추가 비용: 체결 금액의 편도 0.05% (`EXTRA_RATE`)
-- 호가 잔량 10% 상한(`LEVEL_FRACTION=0.10`), 진입 신선도 5초(`ENTRY_MAX_AGE_MS=5000`), 차익 동시성 2초(상수)
-- USDT/KRW 환율: 기준시각 직전 완료 업비트 1분봉만 고정(`fx_candle_end_ms <= fx_ref_ms`), 수신 유예 60초(`FX_GRACE_MS=60000`). 수신이 60초 안이면 `FINAL`, 넘으면 `PENDING_HOLD`. 호가 5초·차익 2초 제한에는 이 유예를 적용하지 않는다. 직전 회차 환율 대체 없음
+- 호가 잔량 10% 상한(`LEVEL_FRACTION=0.10`) — 새 호가 스냅샷(새 타임스탬프)은 갱신으로 보아 사용량을 0에서 새로 시작, 같은 스냅샷 재등록은 사용량 유지 · 진입 신선도 5초(`ENTRY_MAX_AGE_MS=5000`, 거래소 발행시각·수신시각 중 이른 시각 기준으로 둘 다 5초 이내·5초 포함, `age_ts_ms`·`age_recv_ms` 원장 기록) · 차익 동시성 2초(상수, `core.arb_pair_check`: 수신시각 차만 게이트, 발행시각 차는 증빙)
+- 환율: 기준시각 직전 완료 업비트 1분봉만 고정(`fx_candle_end_ms <= fx_ref_ms`), 수신 유예 60초(`FX_GRACE_MS=60000`). 수신이 60초 안이면 `FINAL`, 넘으면 `PENDING_HOLD`. 호가 5초·차익 2초 제한에는 이 유예를 적용하지 않는다. 직전 회차 환율 대체 없음. 매시 정각·07:30·종료 09:00 스냅샷은 예정 시각 +60초 이내 실행이면 그 예정 시각을 `fx_ref_ms`로 고정(`fx_ref_basis=scheduled`), 60초 초과 지연 시 실제 실행 시각 기준(`actual_run_delayed`, `scheduled_lag_ms` 기록). 잠정(`PROVISIONAL`)·보류(`PENDING_HOLD`) 스냅샷은 `official_mdd_included=false`로 원장에 남고 `state.json.provisional_snapshots`·브리핑·`audit.py.excluded_snapshots`에 명시 공개된다
 - 강제청산가(OKX 격리): 롱 `(M − nP)/(n(mmr+fee−1))` · 숏 `(M + nP)/(n(mmr+fee+1))`
 
 ## 예약 실행 제안 (1/3 09:00 개막)
 
 - 30분 간격 실행(09:00 정각 회차 포함), 각 회차는 `git pull --rebase` → `python3 jene/finals/engine.py` → `jene/finals/`만 `git add` → 커밋·푸시.
-- 엔진은 시작 전에는 아무것도 쓰지 않고, 시작 후 첫 실행에 원장을 새로 연다. 매시 정각 스냅샷은 정각에서 35분 이내 회차에 기록된다(그보다 늦으면 `SNAPSHOT_MISSED` 이벤트).
-- 1/3 09:00, 매일 07:30, 1/10 09:00 종료 회차가 반드시 포함되도록 예약한다.
+- 엔진은 시작 전에는 아무것도 쓰지 않고, 시작 후 첫 실행에 원장을 새로 연다. 매시 정각 스냅샷은 정각에서 35분 이내 회차에 기록된다(그보다 늦으면 `SNAPSHOT_MISSED` 이벤트). 정각(·07:30·종료 09:00)에서 60초 이내 실행하면 그 예정 시각 기준 직전 완료 1분봉 환율로 기록(`fx_ref_basis=scheduled`)되고, 60초를 넘긴 회차는 실제 실행 시각 기준 환율 + 지연 사실(`actual_run_delayed`·`scheduled_lag_ms`)로 기록된다.
+- 1/3 09:00, 매일 07:30, 1/10 09:00 종료 회차가 반드시 포함되도록 예약한다. 전송 잠금 30분은 주최자 결론(2026-12-29 22:52 KST, 트론 네트워크)이며 출금 수수료는 업비트 공식 페이지 조회값 0.0 USDT(확정 규칙 아님)를 쓴다 — `ASSUMPTIONS_AND_GAPS.md` §2-1.

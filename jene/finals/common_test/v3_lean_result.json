@@ -1,0 +1,1230 @@
+{
+  "test_id": "AURORA-LEAN-COMMON-AUDIT-20261229-v3",
+  "status": "CANDIDATE_INDEPENDENT_CROSSCHECK_NOT_OFFICIAL",
+  "status_note": "회람 후보안(AURORA-LEAN-COMMON-AUDIT-20261229-v3, 2026-12-29 22:35 KST)에 대한 Jene 독립 검산이다. 주최자 채택·공식 공통시험 합격 선언이 아니다.",
+  "generated_at_kst": "2026-12-29T22:54:44+09:00",
+  "calculator": "jene/finals core.Book·QuoteBook·Ledger + market.select_fx_candle/build_upbit_fx/FinalsMarket.fx_previous_close + core.arb_pair_check + audit.audit_rows (engine f2.0.0-preflight, 독립 어댑터 run_v3_lean.py)",
+  "source": {
+    "commit": "d4795f72ea5e7c5bc95c3db208cf7b09bfc90aa8",
+    "fixture_url": "https://raw.githubusercontent.com/Henryrotaewon/MAGI-Microstructure/d4795f72ea5e7c5bc95c3db208cf7b09bfc90aa8/chatgpt_aurora/main_round/common_fixture_v3_lean_draft.json",
+    "draft_doc_url": "https://raw.githubusercontent.com/Henryrotaewon/MAGI-Microstructure/d4795f72ea5e7c5bc95c3db208cf7b09bfc90aa8/chatgpt_aurora/main_round/COMMON_TEST_LEAN_DRAFT.md",
+    "fixture_file": "v3_lean_fixture.json",
+    "fixture_bytes": 13682,
+    "sha256": "40b4bf284f9ccf9c48bac33d5aed4c4ed9c323478c5dfa24d64ca744efd5fc33",
+    "sha256_expected": "40b4bf284f9ccf9c48bac33d5aed4c4ed9c323478c5dfa24d64ca744efd5fc33",
+    "sha256_match": true,
+    "draft_doc_sha256": "1aedcba806cbb8aea65d07c7e0c839824fcef91517be99d5d557c6e3ad6a7f1c",
+    "base_time": "2027-01-03T09:00:00+09:00",
+    "initial_cash_krw": "5000000",
+    "final_krw_tolerance": "1"
+  },
+  "summary": {
+    "total": 13,
+    "pass": 13,
+    "fail": 0,
+    "unsupported": 0
+  },
+  "sandbox": {
+    "entry_max_age_ms": 5000,
+    "arb_simultaneity_ms": 2000,
+    "level_fraction": 0.1,
+    "fx_grace_ms": 60000,
+    "fees": {
+      "upbit": 0.0005,
+      "bithumb": 0.0025,
+      "okx": 0.0005
+    },
+    "extra_rate": 0.0005
+  },
+  "adapter_notes": [
+    "현물 5사례: 책 이름 하나를 독립된 호가 스냅샷 1장으로 보고 각자 QuoteBook에 넣어 10% 사용량을 추적했다. v3 판정은 요청 전량이 10% 잔량 한도 안에서 소화돼야 체결(아니면 blocked)이므로, 어댑터가 core.QuoteBook 사용량으로 가용 10% 잔량을 먼저 계산해 전량 미달이면 거절로 처리했다(Jene 실엔진 Book 은 부분 체결을 허용하지만, 실엔진은 진입 전 깊이 점검으로 전량 체결 가능한 주문만 낸다).",
+    "신호 후 수신(원칙 2-1): 각 현물·pair 동작의 신호 시각(signal)보다 호가 수신시각(receipt)이 늦어야 통과(receipt > signal, 동시각은 불통과). Jene 실엔진은 스캔(신호) 뒤에 호가를 조회하므로 구조적으로 충족한다.",
+    "5초 신선도(원칙 2-5): 거래소 발행시각(ts)과 수신시각(recv) 중 이른 시각 기준(둘 다 5초 이내, 5초 포함). 수신 차 2초 동시성(원칙 2-4)은 core.arb_pair_check 로 판정하며, 발행시각 차이(ts_skew_ms)는 공통 조건이 아니라 증빙으로만 남긴다 — quote-freshness-and-pair-skew 의 u_lag+b3(발행 차 3초·수신 차 0초)는 통과한다.",
+    "전송: 거래소 규약대로 출금 수수료를 보내는 수량에서 차감(qty 2 − fee 0.01 = 도착 1.99)했다. core.Book.transfer(amount=도착 수령액, fee)로 옮겨 출발 차감 2.00 · 잠금/도착 1.99 · eta 도착 시각 일치를 확인했다. 10% 잔량 갱신 해석: 새 타임스탬프의 호가 스냅샷은 '호가 갱신'으로 보아 사용량을 0에서 새로 시작하고, 같은 스냅샷 재등록은 사용량을 유지한다(spot-depth-no-reuse 의 u2: u1과 같은 가격·잔량이지만 새로 받은 스냅샷 → 10% 한도 새로 시작).",
+    "선물: 계약 수 절사는 core.floor_step·swap_open, 펀딩은 settle_funding(realizedRate 부호), 강제청산은 check_liquidation(OKX 격리 공식, 증거금 전액 손실·반환 0)로 계산했다.",
+    "MDD: 경쟁자별로 core.Book.snapshot 사슬(START·매시 정각·07:30·END)을 만들어 mdd_pct를 계산하고, 수익률 1%p 이내 동점이면 MDD 작은 쪽 우선 규칙으로 순위를 정했다. 매시 기본 NAV는 시작 NAV, hourly_overrides 만 지정값, daily_nav=07:30, end_nav=END 로 해석했다.",
+    "환율: market.select_fx_candle·build_upbit_fx·FinalsMarket.fx_previous_close 를 그대로 사용해 ref=09:00 직전 완료 1분봉 선택과 60초 유예(FINAL/PENDING_HOLD), 업비트 503 장애 증빙 후 빗썸 동일 고정 분봉 폴백을 확인했다."
+  ],
+  "cases": [
+    {
+      "id": "spot-cash-and-inventory",
+      "group": "basic",
+      "theme": "spot(spot_cases)",
+      "status": "pass",
+      "expected": {
+        "balances": {
+          "upbit/KRW": 4998801.0
+        },
+        "final_cash_krw": 4998801.0,
+        "final_pnl_krw": -1199.0
+      },
+      "jene": {
+        "balances": {
+          "upbit/KRW": 4998801.0
+        },
+        "final_cash_krw": 4998801.0,
+        "final_pnl_krw": -1199.0
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [],
+      "actions": [
+        {
+          "n": 1,
+          "op": "spot",
+          "at": 2,
+          "expected": "blocked",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "sell",
+          "qty": 1.0,
+          "jene": "blocked",
+          "reasons": [
+            "REJECT:INSUFFICIENT_COIN"
+          ],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000
+        },
+        {
+          "n": 2,
+          "op": "spot",
+          "at": 2,
+          "expected": "ok",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 1.0,
+          "jene": "filled",
+          "reasons": [],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000,
+          "price": 100000.0,
+          "gross": 100000.0,
+          "fee": 50.0,
+          "extra_cost": 50.0,
+          "cost": 100.0,
+          "quote_ts_ms": 1798934400000,
+          "quote_recv_ms": 1798934401000,
+          "age_ms_recorded": 2000
+        },
+        {
+          "n": 3,
+          "op": "spot",
+          "at": 5,
+          "expected": "ok",
+          "book": "u2",
+          "venue": "upbit",
+          "side": "sell",
+          "qty": 1.0,
+          "jene": "filled",
+          "reasons": [],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000,
+          "price": 99000.0,
+          "gross": 99000.0,
+          "fee": 49.5,
+          "extra_cost": 49.5,
+          "cost": 99.0,
+          "quote_ts_ms": 1798934403000,
+          "quote_recv_ms": 1798934404000,
+          "age_ms_recorded": 2000
+        },
+        {
+          "n": 4,
+          "op": "spot",
+          "at": 8,
+          "expected": "blocked",
+          "book": "expensive",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 1.0,
+          "jene": "blocked",
+          "reasons": [
+            "REJECT:INSUFFICIENT_CASH"
+          ],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000
+        }
+      ],
+      "ledger": {
+        "rows": 3,
+        "head_hash": "d9b670c0dc5a623b37669358271cca30d69f0a57ec681990c8d295725924658d",
+        "chain_ok": true,
+        "audit_ok": true,
+        "audit_errors": [],
+        "balance_checks": 3,
+        "official_snapshots": 0,
+        "excluded_snapshots": []
+      },
+      "theme_group": "capital_cost"
+    },
+    {
+      "id": "spot-depth-no-reuse",
+      "group": "basic",
+      "theme": "spot(spot_cases)",
+      "status": "pass",
+      "expected": {
+        "balances": {
+          "upbit/KRW": 4889890.0,
+          "upbit/BTC": 1.1
+        },
+        "final_cash_krw": 4889890.0,
+        "final_pnl_krw": null
+      },
+      "jene": {
+        "balances": {
+          "upbit/KRW": 4889890.0,
+          "upbit/BTC": 1.1
+        },
+        "final_cash_krw": 4889890.0,
+        "final_pnl_krw": -110110.0
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [],
+      "actions": [
+        {
+          "n": 1,
+          "op": "spot",
+          "at": 2,
+          "expected": "blocked",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 1.1,
+          "jene": "blocked",
+          "reasons": [
+            "INSUFFICIENT_DEPTH_10PCT(cap 1 < 1.1)"
+          ],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000
+        },
+        {
+          "n": 2,
+          "op": "spot",
+          "at": 2,
+          "expected": "ok",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 0.6,
+          "jene": "filled",
+          "reasons": [],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000,
+          "price": 100000.0,
+          "gross": 60000.0,
+          "fee": 30.0,
+          "extra_cost": 30.0,
+          "cost": 60.0,
+          "quote_ts_ms": 1798934400000,
+          "quote_recv_ms": 1798934401000,
+          "age_ms_recorded": 2000
+        },
+        {
+          "n": 3,
+          "op": "spot",
+          "at": 2,
+          "expected": "ok",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 0.4,
+          "jene": "filled",
+          "reasons": [],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000,
+          "price": 100000.0,
+          "gross": 40000.0,
+          "fee": 20.0,
+          "extra_cost": 20.0,
+          "cost": 40.0,
+          "quote_ts_ms": 1798934400000,
+          "quote_recv_ms": 1798934401000,
+          "age_ms_recorded": 2000
+        },
+        {
+          "n": 4,
+          "op": "spot",
+          "at": 2,
+          "expected": "blocked",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 0.1,
+          "jene": "blocked",
+          "reasons": [
+            "INSUFFICIENT_DEPTH_10PCT(cap 0 < 0.1)"
+          ],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000
+        },
+        {
+          "n": 5,
+          "op": "spot",
+          "at": 5,
+          "expected": "ok",
+          "book": "u2",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 0.1,
+          "jene": "filled",
+          "reasons": [],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000,
+          "price": 100000.0,
+          "gross": 10000.0,
+          "fee": 5.0,
+          "extra_cost": 5.0,
+          "cost": 10.0,
+          "quote_ts_ms": 1798934403000,
+          "quote_recv_ms": 1798934404000,
+          "age_ms_recorded": 2000
+        },
+        {
+          "n": 6,
+          "op": "spot",
+          "at": 6,
+          "expected": "blocked",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 0.1,
+          "jene": "blocked",
+          "reasons": [
+            "STALE_QUOTE(age 6000ms > 5000ms)",
+            "INSUFFICIENT_DEPTH_10PCT(cap 0 < 0.1)"
+          ],
+          "age_ts_ms": 6000,
+          "age_recv_ms": 5000,
+          "age_ms": 6000
+        }
+      ],
+      "ledger": {
+        "rows": 4,
+        "head_hash": "2b95ce571fd92c30d3435a1dd530c95bf840ce75cb5b2f2a385cb0cefd36fb8b",
+        "chain_ok": true,
+        "audit_ok": true,
+        "audit_errors": [],
+        "balance_checks": 4,
+        "official_snapshots": 0,
+        "excluded_snapshots": []
+      },
+      "theme_group": "depth"
+    },
+    {
+      "id": "transfer-lock-and-fee",
+      "group": "basic",
+      "theme": "spot(spot_cases)",
+      "status": "pass",
+      "expected": {
+        "balances": {
+          "upbit/KRW": 4799800.0,
+          "bithumb/KRW": 218243.3
+        },
+        "final_cash_krw": 5018043.3,
+        "final_pnl_krw": 18043.3
+      },
+      "jene": {
+        "balances": {
+          "upbit/KRW": 4799800.0,
+          "bithumb/KRW": 218243.3
+        },
+        "final_cash_krw": 5018043.3,
+        "final_pnl_krw": 18043.3
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [],
+      "actions": [
+        {
+          "n": 1,
+          "op": "spot",
+          "at": 2,
+          "expected": "ok",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 2.0,
+          "jene": "filled",
+          "reasons": [],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000,
+          "price": 100000.0,
+          "gross": 200000.0,
+          "fee": 100.0,
+          "extra_cost": 100.0,
+          "cost": 200.0,
+          "quote_ts_ms": 1798934400000,
+          "quote_recv_ms": 1798934401000,
+          "age_ms_recorded": 2000
+        },
+        {
+          "n": 2,
+          "op": "transfer",
+          "at": 3,
+          "expected": "ok",
+          "id": "t1",
+          "ledger_id": "tx-1798934403000-1",
+          "src": "upbit",
+          "dest": "bithumb",
+          "asset": "BTC",
+          "qty": 2.0,
+          "fee": 0.01,
+          "arrival_s": 603,
+          "jene": "transferred",
+          "locked": 1.99,
+          "eta_ms": 1798935003000,
+          "source_debit": 2.0,
+          "jene_ledger_row": 3
+        },
+        {
+          "n": 3,
+          "op": "spot",
+          "at": 5,
+          "expected": "blocked",
+          "book": "b1",
+          "venue": "bithumb",
+          "side": "sell",
+          "qty": 1.99,
+          "jene": "blocked",
+          "reasons": [
+            "REJECT:INSUFFICIENT_COIN"
+          ],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000
+        },
+        {
+          "n": 4,
+          "op": "arrival",
+          "at": 602,
+          "expected": "blocked",
+          "id": "t1",
+          "jene": "blocked",
+          "evidence": "synthetic"
+        },
+        {
+          "n": 5,
+          "op": "arrival",
+          "at": 603,
+          "expected": "ok",
+          "id": "t1",
+          "jene": "arrived",
+          "evidence": "synthetic confirmed arrival",
+          "arrived_amount": 1.99,
+          "settle_seq": 4
+        },
+        {
+          "n": 6,
+          "op": "spot",
+          "at": 605,
+          "expected": "ok",
+          "book": "b2",
+          "venue": "bithumb",
+          "side": "sell",
+          "qty": 1.99,
+          "jene": "filled",
+          "reasons": [],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000,
+          "price": 110000.0,
+          "gross": 218900.0,
+          "fee": 547.25,
+          "extra_cost": 109.45,
+          "cost": 656.7,
+          "quote_ts_ms": 1798935003000,
+          "quote_recv_ms": 1798935004000,
+          "age_ms_recorded": 2000
+        }
+      ],
+      "ledger": {
+        "rows": 5,
+        "head_hash": "3526c5e96bd4f14f0a98f7ed6cb95e231805a48c514b594405aca3d3cf2172ef",
+        "chain_ok": true,
+        "audit_ok": true,
+        "audit_errors": [],
+        "balance_checks": 5,
+        "official_snapshots": 0,
+        "excluded_snapshots": []
+      },
+      "theme_group": "transfer"
+    },
+    {
+      "id": "one-leg-unwind",
+      "group": "basic",
+      "theme": "spot(spot_cases)",
+      "status": "pass",
+      "expected": {
+        "balances": {
+          "upbit/KRW": 4996803.0
+        },
+        "final_cash_krw": 4996803.0,
+        "final_pnl_krw": -3197.0
+      },
+      "jene": {
+        "balances": {
+          "upbit/KRW": 4996803.0
+        },
+        "final_cash_krw": 4996803.0,
+        "final_pnl_krw": -3197.0
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [],
+      "actions": [
+        {
+          "n": 1,
+          "op": "pair",
+          "at": 2,
+          "expected": "ok",
+          "left": "u1",
+          "right": "b1",
+          "jene": "pass",
+          "reasons": [],
+          "recv_skew_ms": 0,
+          "ts_skew_ms": 0,
+          "ts_skew_gate": false,
+          "ages": {
+            "left": {
+              "quote_ts_ms": 1798934400000,
+              "quote_recv_ms": 1798934401000,
+              "age_ts_ms": 2000,
+              "age_recv_ms": 1000,
+              "age_ms": 2000
+            },
+            "right": {
+              "quote_ts_ms": 1798934400000,
+              "quote_recv_ms": 1798934401000,
+              "age_ts_ms": 2000,
+              "age_recv_ms": 1000,
+              "age_ms": 2000
+            }
+          }
+        },
+        {
+          "n": 2,
+          "op": "spot",
+          "at": 2,
+          "expected": "ok",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 1.0,
+          "jene": "filled",
+          "reasons": [],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000,
+          "price": 100000.0,
+          "gross": 100000.0,
+          "fee": 50.0,
+          "extra_cost": 50.0,
+          "cost": 100.0,
+          "quote_ts_ms": 1798934400000,
+          "quote_recv_ms": 1798934401000,
+          "age_ms_recorded": 2000
+        },
+        {
+          "n": 3,
+          "op": "spot",
+          "at": 2,
+          "expected": "blocked",
+          "book": "b1",
+          "venue": "bithumb",
+          "side": "sell",
+          "qty": 1.0,
+          "jene": "blocked",
+          "reasons": [
+            "REJECT:INSUFFICIENT_COIN"
+          ],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000
+        },
+        {
+          "n": 4,
+          "op": "spot",
+          "at": 5,
+          "expected": "ok",
+          "book": "u2",
+          "venue": "upbit",
+          "side": "sell",
+          "qty": 1.0,
+          "jene": "filled",
+          "reasons": [],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000,
+          "price": 97000.0,
+          "gross": 97000.0,
+          "fee": 48.5,
+          "extra_cost": 48.5,
+          "cost": 97.0,
+          "quote_ts_ms": 1798934403000,
+          "quote_recv_ms": 1798934404000,
+          "age_ms_recorded": 2000
+        }
+      ],
+      "ledger": {
+        "rows": 3,
+        "head_hash": "1af04ec67bbbf7ce953c48f897a51ae78063c7b1f15bce132db71d2aa1113d70",
+        "chain_ok": true,
+        "audit_ok": true,
+        "audit_errors": [],
+        "balance_checks": 3,
+        "official_snapshots": 0,
+        "excluded_snapshots": []
+      },
+      "theme_group": "arbitrage"
+    },
+    {
+      "id": "quote-freshness-and-pair-skew",
+      "group": "basic",
+      "theme": "spot(spot_cases)",
+      "status": "pass",
+      "expected": {
+        "balances": {
+          "upbit/KRW": 5000000.0
+        },
+        "final_cash_krw": 5000000.0,
+        "final_pnl_krw": 0.0
+      },
+      "jene": {
+        "balances": {
+          "upbit/KRW": 5000000.0
+        },
+        "final_cash_krw": 5000000.0,
+        "final_pnl_krw": 0.0
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [],
+      "actions": [
+        {
+          "n": 1,
+          "op": "spot",
+          "at": 2,
+          "expected": "blocked",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 1.0,
+          "jene": "blocked",
+          "reasons": [
+            "NOT_AFTER_SIGNAL(recv 1000ms <= signal 1000ms)"
+          ],
+          "age_ts_ms": 2000,
+          "age_recv_ms": 1000,
+          "age_ms": 2000
+        },
+        {
+          "n": 2,
+          "op": "pair",
+          "at": 4,
+          "expected": "ok",
+          "left": "u1",
+          "right": "b2",
+          "jene": "pass",
+          "reasons": [],
+          "recv_skew_ms": 2000,
+          "ts_skew_ms": 2000,
+          "ts_skew_gate": false,
+          "ages": {
+            "left": {
+              "quote_ts_ms": 1798934400000,
+              "quote_recv_ms": 1798934401000,
+              "age_ts_ms": 4000,
+              "age_recv_ms": 3000,
+              "age_ms": 4000
+            },
+            "right": {
+              "quote_ts_ms": 1798934402000,
+              "quote_recv_ms": 1798934403000,
+              "age_ts_ms": 2000,
+              "age_recv_ms": 1000,
+              "age_ms": 2000
+            }
+          }
+        },
+        {
+          "n": 3,
+          "op": "pair",
+          "at": 5,
+          "expected": "blocked",
+          "left": "u1",
+          "right": "b3",
+          "jene": "blocked",
+          "reasons": [
+            "RECV_SKEW 3000ms > 2000ms"
+          ],
+          "recv_skew_ms": 3000,
+          "ts_skew_ms": 3000,
+          "ts_skew_gate": false,
+          "ages": {
+            "left": {
+              "quote_ts_ms": 1798934400000,
+              "quote_recv_ms": 1798934401000,
+              "age_ts_ms": 5000,
+              "age_recv_ms": 4000,
+              "age_ms": 5000
+            },
+            "right": {
+              "quote_ts_ms": 1798934403000,
+              "quote_recv_ms": 1798934404000,
+              "age_ts_ms": 2000,
+              "age_recv_ms": 1000,
+              "age_ms": 2000
+            }
+          }
+        },
+        {
+          "n": 4,
+          "op": "pair",
+          "at": 5,
+          "expected": "ok",
+          "left": "u_lag",
+          "right": "b3",
+          "jene": "pass",
+          "reasons": [],
+          "recv_skew_ms": 0,
+          "ts_skew_ms": 3000,
+          "ts_skew_gate": false,
+          "ages": {
+            "left": {
+              "quote_ts_ms": 1798934400000,
+              "quote_recv_ms": 1798934404000,
+              "age_ts_ms": 5000,
+              "age_recv_ms": 1000,
+              "age_ms": 5000
+            },
+            "right": {
+              "quote_ts_ms": 1798934403000,
+              "quote_recv_ms": 1798934404000,
+              "age_ts_ms": 2000,
+              "age_recv_ms": 1000,
+              "age_ms": 2000
+            }
+          }
+        },
+        {
+          "n": 5,
+          "op": "spot",
+          "at": 6,
+          "expected": "blocked",
+          "book": "u1",
+          "venue": "upbit",
+          "side": "buy",
+          "qty": 1.0,
+          "jene": "blocked",
+          "reasons": [
+            "STALE_QUOTE(age 6000ms > 5000ms)"
+          ],
+          "age_ts_ms": 6000,
+          "age_recv_ms": 5000,
+          "age_ms": 6000
+        }
+      ],
+      "ledger": {
+        "rows": 1,
+        "head_hash": "7523399464f04202a2cdf9c372afe643a2b45a54115c4716ad3d65b07870276a",
+        "chain_ok": true,
+        "audit_ok": true,
+        "audit_errors": [],
+        "balance_checks": 1,
+        "official_snapshots": 0,
+        "excluded_snapshots": []
+      },
+      "theme_group": "arbitrage"
+    },
+    {
+      "id": "contract-floor",
+      "group": "basic",
+      "theme": "derivative(derivative_cases)",
+      "status": "pass",
+      "expected": {
+        "expected_quantity": 0.03,
+        "contracts_req": 3.7,
+        "unit": 0.01,
+        "lot": 1.0,
+        "min": 1.0,
+        "max": 100.0,
+        "leverage": 8.0,
+        "max_leverage": 20.0,
+        "mmr": 0.005
+      },
+      "jene": {
+        "quantity": 0.03,
+        "contracts": 3.0,
+        "liquidation_price": 87.9839115133,
+        "notional_usdt": 3.0,
+        "margin_usdt": 0.375,
+        "within_max": true
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [
+        "요청 0.037(코인 수량) ÷ ctVal 0.01 = 3.7계약 → lotSz 1로 내림(절사) 3계약 → qty = 3 × 0.01 = 0.03. Jene core.floor_step·swap_open 이 같은 결과를 냄"
+      ],
+      "actions": [
+        {
+          "n": 1,
+          "op": "swap_open",
+          "jene": "filled",
+          "contracts": 3.0,
+          "qty": 0.03
+        }
+      ],
+      "ledger": {
+        "rows": 2,
+        "head_hash": "be00007643b5bd207ceb265091ba7007bdc2bd8aa05394aafa544f0aebe864e2",
+        "chain_ok": true,
+        "audit_ok": true,
+        "audit_errors": [],
+        "balance_checks": 2,
+        "official_snapshots": 0,
+        "excluded_snapshots": []
+      },
+      "theme_group": "derivative"
+    },
+    {
+      "id": "long-funding",
+      "group": "basic",
+      "theme": "derivative(derivative_cases)",
+      "status": "pass",
+      "expected": {
+        "side": 1,
+        "qty": 2.0,
+        "mark": 100.0,
+        "realized_rate": 0.001,
+        "fx": 1345.0,
+        "expected_usdt": -0.2,
+        "expected_krw": -269.0
+      },
+      "jene": {
+        "amount_usdt": -0.2,
+        "amount_krw": -269.0,
+        "notional_usd": 200.0,
+        "position_side": "long"
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [
+        "롱은 양의 실현 펀딩률을 지급(부호 −), 숏은 수취(부호 +) · notional = qty 2 × mark 100 = 200 USDT, × 0.001 × fx 1345"
+      ],
+      "actions": [
+        {
+          "n": 1,
+          "op": "swap_open",
+          "jene": "filled",
+          "side": 1,
+          "qty": 2.0
+        },
+        {
+          "n": 2,
+          "op": "settle_funding",
+          "jene": "filled",
+          "amount_usdt": -0.2,
+          "amount_krw": -269.0
+        }
+      ],
+      "ledger": {
+        "rows": 3,
+        "head_hash": "9c5696b37e23174a9657e59085f87f4c31288ad580031b4296dc1174d421f4f0",
+        "chain_ok": true,
+        "audit_ok": true,
+        "audit_errors": [],
+        "balance_checks": 3,
+        "official_snapshots": 0,
+        "excluded_snapshots": []
+      },
+      "theme_group": "derivative"
+    },
+    {
+      "id": "short-funding",
+      "group": "basic",
+      "theme": "derivative(derivative_cases)",
+      "status": "pass",
+      "expected": {
+        "side": -1,
+        "qty": 2.0,
+        "mark": 100.0,
+        "realized_rate": 0.001,
+        "fx": 1345.0,
+        "expected_usdt": 0.2,
+        "expected_krw": 269.0
+      },
+      "jene": {
+        "amount_usdt": 0.2,
+        "amount_krw": 269.0,
+        "notional_usd": 200.0,
+        "position_side": "short"
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [
+        "숏은 양의 실현 펀딩률을 수취(부호 +) · notional = qty 2 × mark 100 = 200 USDT, × 0.001 × fx 1345"
+      ],
+      "actions": [
+        {
+          "n": 1,
+          "op": "swap_open",
+          "jene": "filled",
+          "side": -1,
+          "qty": 2.0
+        },
+        {
+          "n": 2,
+          "op": "settle_funding",
+          "jene": "filled",
+          "amount_usdt": 0.2,
+          "amount_krw": 269.0
+        }
+      ],
+      "ledger": {
+        "rows": 3,
+        "head_hash": "4d9179d898dedd142b73c8ef27b3ae759f690dfe3650c1e93c8faf74a9434b11",
+        "chain_ok": true,
+        "audit_ok": true,
+        "audit_errors": [],
+        "balance_checks": 3,
+        "official_snapshots": 0,
+        "excluded_snapshots": []
+      },
+      "theme_group": "derivative"
+    },
+    {
+      "id": "forced-liquidation-explicit-credit",
+      "group": "basic",
+      "theme": "derivative(derivative_cases)",
+      "status": "pass",
+      "expected": {
+        "trigger": true,
+        "entry_cost_usdt": 1.0,
+        "settlement_credit_usdt": 0.0,
+        "settlement_confirmed": true,
+        "cash_krw": 4873750.0,
+        "pnl_krw": -126250.0
+      },
+      "jene": {
+        "trigger": true,
+        "liquidation_price": 452.4886877828,
+        "entry_cost_usdt": 1.0,
+        "returned_usdt": 0.0,
+        "lost_usdt": 100.0,
+        "final_cash_krw": 4873750.0,
+        "final_equity_krw": 4873750.0,
+        "pnl_krw": -126250.0,
+        "settlement_arith_usdt": -1.9
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [
+        "격리 롱: 진입 500×2=1000 USDT, 증거금 100(배율 10x), mmr 0.005 → Jene 청산가 452.488688 ≥ 표시가 450 → 발동",
+        "청산 직전 격리 잔여 산술 = 증거금 100 + 미실현 -100 + 누적펀딩 -1 − 청산수수료 0.9 = -1.9 USDT ≤ 0 → 거래소 반환 0 USDT (settlement_confirmed=True). Jene 격리 청산 = 증거금 전액 손실·반환 0으로 기대와 일치",
+        "진입 비용(수수료 0.05% + 추가 0.05%) = 1 USDT, 시작 USDT = 증거금+진입비용 = 101, KRW 시작 4,873,750원 → 총 시작 평가 5,000,000원"
+      ],
+      "actions": [
+        {
+          "n": 1,
+          "op": "swap_open",
+          "jene": "filled",
+          "contracts": 2.0,
+          "price": 500.0
+        },
+        {
+          "n": 2,
+          "op": "settle_funding",
+          "jene": "filled",
+          "amount_usdt": -1.0
+        },
+        {
+          "n": 3,
+          "op": "check_liquidation",
+          "jene": "liquidation"
+        }
+      ],
+      "ledger": {
+        "rows": 5,
+        "head_hash": "ce4bc01a59e78babf9f0eabedbce67de46b353a073186cfcd21cb3aa1e00f53e",
+        "chain_ok": true,
+        "audit_ok": true,
+        "audit_errors": [],
+        "balance_checks": 5,
+        "official_snapshots": 0,
+        "excluded_snapshots": []
+      },
+      "theme_group": "derivative"
+    },
+    {
+      "id": "daily-rank-flip",
+      "group": "basic",
+      "theme": "valuation_mdd(mdd_cases)",
+      "status": "pass",
+      "expected": {
+        "expected_order": [
+          "B",
+          "A"
+        ],
+        "mdd": {
+          "A": 2.0,
+          "B": 1.0
+        }
+      },
+      "jene": {
+        "order": [
+          "B",
+          "A"
+        ],
+        "tie_by_mdd_applied": true,
+        "competitors": [
+          {
+            "name": "A",
+            "daily_nav_0730": 4900000.0,
+            "end_nav": 5040000.0,
+            "hourly_overrides": {},
+            "return_pct": 0.8,
+            "mdd_pct": 2.0,
+            "expected_mdd": 2.0,
+            "mdd_pct_without_0730": 0.0,
+            "peak_equity_krw": 5040000.0,
+            "official_snapshots": 26,
+            "audit_ok": true
+          },
+          {
+            "name": "B",
+            "daily_nav_0730": 5000000.0,
+            "end_nav": 5000000.0,
+            "hourly_overrides": {
+              "1": "4950000"
+            },
+            "return_pct": 0.0,
+            "mdd_pct": 1.0,
+            "expected_mdd": 1.0,
+            "mdd_pct_without_0730": 1.0,
+            "peak_equity_krw": 5000000.0,
+            "official_snapshots": 26,
+            "audit_ok": true
+          }
+        ],
+        "mdd_with_0730": {
+          "A": 2.0,
+          "B": 1.0
+        },
+        "mdd_without_0730": {
+          "A": 0.0,
+          "B": 1.0
+        }
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [
+        "A: 시작 5,000,000 → 매시 5,000,000 → 07:30 4,900,000(−2.0%) → 종료 5,040,000(+0.8%). 07:30 제외 시 A MDD 0.0%, 포함 시 2.0% — 회람 ② 예시와 같은 순위 반전",
+        "B: 시작 5,000,000 → 1시간째 4,950,000(−1.0%) → 나머지 5,000,000 → 종료 5,000,000(0%). 수익률 차이 0.8%p ≤ 1%p → MDD 작은 B(1%)가 A(2%) 앞 → 순위 [B, A]",
+        "매시 기본 NAV는 시작 NAV 5,000,000(변동 없음), hourly_overrides만 지정값, daily_nav는 07:30 스냅샷, end_nav는 종료 스냅샷으로 해석"
+      ],
+      "actions": [],
+      "ledger": {
+        "rows": 54,
+        "chain_ok": true,
+        "audit_ok": true,
+        "note": "경쟁자별 core.Book.snapshot 사슬(52줄) + 해시 체인·감사(audit_rows) 통과"
+      },
+      "theme_group": "valuation_mdd"
+    },
+    {
+      "id": "fixed-minute-normal",
+      "group": "basic",
+      "theme": "fx(fx_cases)",
+      "status": "pass",
+      "expected": {
+        "finalized_ms": 2000,
+        "blocked": false,
+        "expected_rate": 1345.0
+      },
+      "jene": {
+        "finalized_ms": 2000,
+        "calls": [
+          {
+            "url": "https://api.upbit.com/v1/candles/minutes/1",
+            "params": {
+              "market": "KRW-USDT",
+              "count": 5
+            }
+          }
+        ],
+        "fx": {
+          "fx_krw": 1345.0,
+          "fx_status": "FINAL",
+          "fx_grace_ok": true,
+          "fallback": false,
+          "fx_source": "upbit_krw_usdt_1m_close",
+          "source": "upbit_krw_usdt_1m_close",
+          "fx_ref_ms": 1798934400000,
+          "fx_recv_ms": 1798934402000,
+          "fx_candle_start_ms": 1798934340000,
+          "fx_candle_end_ms": 1798934400000,
+          "candle_kst": "2027-01-03T08:59:00+09:00",
+          "candle_end_kst": "2027-01-03T09:00:00+09:00"
+        }
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [
+        "ref(09:00) 직전 완료 1분봉(08:59~09:00) 고정, 수신 +2,000ms ≤ +60,000ms → FINAL"
+      ],
+      "actions": [],
+      "ledger": {
+        "select_fx_candle": null,
+        "calls": [
+          {
+            "url": "https://api.upbit.com/v1/candles/minutes/1",
+            "params": {
+              "market": "KRW-USDT",
+              "count": 5
+            }
+          }
+        ]
+      },
+      "theme_group": "fx"
+    },
+    {
+      "id": "fixed-minute-at-60s-plus-1ms",
+      "group": "illustrative_exception",
+      "theme": "fx(fx_cases)",
+      "status": "pass",
+      "expected": {
+        "finalized_ms": 60001,
+        "blocked": true
+      },
+      "jene": {
+        "finalized_ms": 60001,
+        "calls": [
+          {
+            "url": "https://api.upbit.com/v1/candles/minutes/1",
+            "params": {
+              "market": "KRW-USDT",
+              "count": 5
+            }
+          }
+        ],
+        "fx": {
+          "fx_krw": 1345.0,
+          "fx_status": "PENDING_HOLD",
+          "fx_grace_ok": false,
+          "fallback": false,
+          "fx_source": "upbit_krw_usdt_1m_close",
+          "source": "upbit_krw_usdt_1m_close",
+          "fx_ref_ms": 1798934400000,
+          "fx_recv_ms": 1798934460001,
+          "fx_candle_start_ms": 1798934340000,
+          "fx_candle_end_ms": 1798934400000,
+          "candle_kst": "2027-01-03T08:59:00+09:00",
+          "candle_end_kst": "2027-01-03T09:00:00+09:00"
+        }
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [
+        "유예 60초 경계: finalized +60001ms > 60000ms → fx_status=PENDING_HOLD (확정 환율로 쓰지 않음 → blocked)"
+      ],
+      "actions": [],
+      "ledger": {
+        "select_fx_candle": null,
+        "calls": [
+          {
+            "url": "https://api.upbit.com/v1/candles/minutes/1",
+            "params": {
+              "market": "KRW-USDT",
+              "count": 5
+            }
+          }
+        ]
+      },
+      "theme_group": "fx(fx_cases)"
+    },
+    {
+      "id": "fallback-after-documented-server-failure",
+      "group": "illustrative_exception",
+      "theme": "fx(fx_cases)",
+      "status": "pass",
+      "expected": {
+        "finalized_ms": 20000,
+        "blocked": false,
+        "expected_rate": 1345.0
+      },
+      "jene": {
+        "finalized_ms": 20000,
+        "calls": [
+          {
+            "url": "https://api.upbit.com/v1/candles/minutes/1",
+            "params": {
+              "market": "KRW-USDT",
+              "count": 5
+            }
+          },
+          {
+            "url": "https://api.bithumb.com/public/ticker/USDT_KRW",
+            "params": null
+          }
+        ],
+        "fx": {
+          "fx_krw": 1345.0,
+          "fx_status": "FINAL",
+          "fx_grace_ok": true,
+          "fallback": true,
+          "fx_source": "bithumb_usdt_krw_ticker_fallback",
+          "source": "bithumb_usdt_krw_ticker_fallback",
+          "fx_ref_ms": 1798934400000,
+          "fx_recv_ms": 1798934420000,
+          "fx_candle_start_ms": null,
+          "fx_candle_end_ms": null,
+          "candle_kst": "2027-01-03T09:00:20+09:00",
+          "candle_end_kst": null
+        }
+      },
+      "differences": [],
+      "unsupported_reasons": [],
+      "notes": [
+        "업비트 호출 예외(HTTP 503) 증빙 후 빗썸 USDT_KRW 동일 고정 분봉(종가) 폴백 — fx_evidence.upbit_error='RuntimeError: HTTP 503 (documented server failure)'"
+      ],
+      "actions": [],
+      "ledger": {
+        "select_fx_candle": null,
+        "calls": [
+          {
+            "url": "https://api.upbit.com/v1/candles/minutes/1",
+            "params": {
+              "market": "KRW-USDT",
+              "count": 5
+            }
+          },
+          {
+            "url": "https://api.bithumb.com/public/ticker/USDT_KRW",
+            "params": null
+          }
+        ]
+      },
+      "theme_group": "fx(fx_cases)"
+    }
+  ],
+  "self_checks_not_covered": [
+    "missing-valuation and MDD provisional handling",
+    "restart and idempotency",
+    "real venue/product rule evidence and live data",
+    "detailed FX variants",
+    "actual fee and transfer proof",
+    "exact execution eligibility for intended products"
+  ]
+}

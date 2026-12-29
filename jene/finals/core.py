@@ -146,8 +146,9 @@ class QuoteBook:
     """한 회차(또는 시험 시나리오)의 호가 스냅샷과 단계별 사용량.
 
     사용량 규칙(2-3): 단계 가격마다 min(보이는 잔량의 10%, 남은 필요량)만 쓴다.
-    새 호가가 들어올 때, 같은 가격의 표시 잔량이 이전과 정확히 같으면 사용량을 그대로 이어 붙인다
-    ("갱신 전 재사용 금지"). 잔량이 바뀌었거나 새 가격이면 사용량을 0에서 새로 시작한다.
+    새 호가 스냅샷(새 타임스탬프·새 quote_id)을 받으면 "호가가 새로 갱신"된 것이므로 사용량을
+    0에서 새로 시작한다. 같은 스냅샷을 다시 넣는 경우(quote_id 동일)에는 이미 쓴 물량을 그대로
+    이어 붙여 "갱신 전 재사용 금지"를 지킨다.
     """
 
     def __init__(self, level_fraction: float = LEVEL_FRACTION):
@@ -157,17 +158,16 @@ class QuoteBook:
 
     def put(self, quote: dict) -> None:
         key = (quote["venue"], quote["symbol"])
-        prev = self.usage.get(key, {"ask": {}, "bid": {}})
+        prev_q = self.quotes.get(key)
+        if prev_q is not None and prev_q.get("quote_id") == quote.get("quote_id"):
+            # 같은 스냅샷 재등록 → 사용량 유지 (갱신 전 재사용 금지)
+            self.quotes[key] = quote
+            return
+        # 새 스냅샷(갱신) → 단계별 사용량을 0에서 새로 시작
         nu: dict[str, dict] = {"ask": {}, "bid": {}}
         for side_name, levels in (("ask", quote["asks"]), ("bid", quote["bids"])):
             for px, sz in levels:
-                pk = fmt_px(px)
-                old = prev.get(side_name, {}).get(pk)
-                if old is not None and abs(old["size"] - sz) <= 1e-12 * max(1.0, abs(sz)):
-                    used = old["used"]
-                else:
-                    used = 0.0
-                nu[side_name][pk] = {"size": sz, "used": used}
+                nu[side_name][fmt_px(px)] = {"size": sz, "used": 0.0}
         self.usage[key] = nu
         self.quotes[key] = quote
 
@@ -191,9 +191,12 @@ class QuoteBook:
         if q is None:
             return {"ok": False, "reject": "NO_QUOTE", "filled": 0.0, "notional": 0.0, "vwap": 0.0,
                     "levels": [], "partial": True, "requested": float(qty)}
-        age = int(now_ms) - int(q["recv_ms"])
+        # 나이: 거래소 발행시각(ts)과 수신시각(recv) 중 이른 시각 기준 → 둘 다 5초 이내여야 통과.
+        age_ts = int(now_ms) - int(q["ts_ms"])
+        age_recv = int(now_ms) - int(q["recv_ms"])
+        age = max(age_ts, age_recv)
         base = {"quote_id": q["quote_id"], "quote_ts_ms": q["ts_ms"], "quote_recv_ms": q["recv_ms"],
-                "age_ms": age, "requested": float(qty)}
+                "age_ms": age, "age_ts_ms": age_ts, "age_recv_ms": age_recv, "requested": float(qty)}
         if is_entry and age > int(max_age_ms):
             return {"ok": False, "reject": "STALE_QUOTE", "filled": 0.0, "notional": 0.0, "vwap": 0.0,
                     "levels": [], "partial": True, **base}
@@ -238,6 +241,39 @@ class QuoteBook:
     # 사용량 되돌리기: Book 은 주문 전 `copy.deepcopy(qs.usage[key])` 를 떠 두고, 거절되면
     # 그 값으로 usage[key] 를 되돌린다(거절 = 호가 미소모). 정상 체결이면 walk 가 갱신한
     # 사용량이 그대로 남는다.
+
+
+def arb_pair_check(q_left: dict | None, q_right: dict | None, decision_ms: int,
+                   signal_ms: int | None = None, max_age_ms: int = ENTRY_MAX_AGE_MS,
+                   simultaneity_ms: int = ARB_SIMULTANEITY_MS) -> dict:
+    """차익거래 양쪽 호가의 동시성·신선도 판정 (원칙 2-1·2-4·2-5, 2026-12-29 확정).
+
+    - 동시성: 두 호가의 **수신시각 차이** ≤ 2초. 거래소 발행시각 차이는 공통 합격 조건이 아니며
+      판정에 쓰지 않고 증빙(ts_skew_ms)으로만 남긴다.
+    - 신선도: 각 호가 독립적으로 판단시각 기준 5초 이하(5초 포함). 나이는 발행·수신 중 이른 시각 기준.
+    - 신호 후 수신: signal_ms 가 주어지면 각 호가 recv_ms > signal_ms 여야 한다(원칙 2-1).
+    """
+    if q_left is None or q_right is None:
+        return {"ok": False, "reasons": ["NO_QUOTE"], "recv_skew_ms": None, "ts_skew_ms": None}
+    reasons: list[str] = []
+    ages: dict[str, dict] = {}
+    for tag, q in (("left", q_left), ("right", q_right)):
+        age_ts = int(decision_ms) - int(q["ts_ms"])
+        age_recv = int(decision_ms) - int(q["recv_ms"])
+        age = max(age_ts, age_recv)
+        ages[tag] = {"quote_ts_ms": int(q["ts_ms"]), "quote_recv_ms": int(q["recv_ms"]),
+                     "age_ts_ms": age_ts, "age_recv_ms": age_recv, "age_ms": age}
+        if age > int(max_age_ms):
+            reasons.append(f"{tag}_STALE_QUOTE age {age}ms > {int(max_age_ms)}ms")
+        if signal_ms is not None and int(q["recv_ms"]) <= int(signal_ms):
+            reasons.append(f"{tag}_NOT_AFTER_SIGNAL recv {int(q['recv_ms'])}ms <= signal {int(signal_ms)}ms")
+    recv_skew = abs(int(q_left["recv_ms"]) - int(q_right["recv_ms"]))
+    ts_skew = abs(int(q_left["ts_ms"]) - int(q_right["ts_ms"]))
+    if recv_skew > int(simultaneity_ms):
+        reasons.append(f"RECV_SKEW {recv_skew}ms > {int(simultaneity_ms)}ms")
+    return {"ok": not reasons, "reasons": reasons, "recv_skew_ms": recv_skew, "ts_skew_ms": ts_skew,
+            "ts_skew_gate": False, "ages": ages,
+            "note": "발행시각 차이(ts_skew_ms)는 공통 합격 조건이 아니며 증빙용으로만 기록"}
 
 
 # --------------------------------------------------------------------------
@@ -512,7 +548,8 @@ class Book:
             fee=round(fee, 8), fee_rate=fee_rate, extra_cost=round(extra_cost, 8), extra_rate=self.extra_rate,
             total_cost=total, levels=res["levels"], partial=bool(res["partial"]),
             quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
-            age_ms=res["age_ms"], fx_krw=fx, reason=reason, note=note,
+            age_ms=res["age_ms"], age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
+            fx_krw=fx, reason=reason, note=note,
             balances_after=self.balances_view(), **(extra or {}))
         return row
 
@@ -551,7 +588,8 @@ class Book:
             fee=round(fee, 8), fee_rate=fee_rate, extra_cost=round(extra_cost, 8), extra_rate=self.extra_rate,
             proceeds=proceeds, levels=res["levels"], partial=bool(res["partial"]),
             quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
-            age_ms=res["age_ms"], fx_krw=fx, reason=reason, note=note,
+            age_ms=res["age_ms"], age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
+            fx_krw=fx, reason=reason, note=note,
             balances_after=self.balances_view(), **(extra or {}))
         return row
 
@@ -655,7 +693,8 @@ class Book:
             leverage=lev, max_lever=max_lever, lever_checked_ms=checked_ms, mmr=mmr, tier=spec.get("tier"),
             liquidation_price=liq, levels=res["levels"], partial=bool(res["partial"]),
             quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
-            age_ms=res["age_ms"], fx_krw=fx, reason=reason, note=note,
+            age_ms=res["age_ms"], age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
+            fx_krw=fx, reason=reason, note=note,
             balances_after=self.balances_view(), **(extra or {}))
         return row
 
@@ -749,6 +788,7 @@ class Book:
             leverage=pos["leverage"], liquidation_price=pos["liq_px_usdt"], level_checked_ms=pos["lever_checked_ms"],
             levels=res["levels"], partial=bool(res["partial"]), quote_id=res["quote_id"],
             quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"], age_ms=res["age_ms"],
+            age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
             fx_krw=fx, reason=reason, note=note, balances_after=self.balances_view(), **(extra or {}))
         return row
 
@@ -1033,7 +1073,7 @@ class Book:
 # --------------------------------------------------------------------------
 __all__ = [
     "KST", "FEE_RATES", "EXTRA_RATE", "LEVEL_FRACTION", "ENTRY_MAX_AGE_MS", "ARB_SIMULTANEITY_MS",
-    "FX_GRACE_MS", "FX_FINAL", "FX_PROVISIONAL", "FX_PENDING_HOLD", "snapshot_equity",
+    "FX_GRACE_MS", "FX_FINAL", "FX_PROVISIONAL", "FX_PENDING_HOLD", "snapshot_equity", "arb_pair_check",
     "Reject", "to_kst", "iso_kst", "ts_ms", "floor_step", "fmt_px", "atomic_write_text",
     "atomic_write_json", "make_quote", "QuoteBook", "Ledger", "canonical", "row_hash",
     "Book", "new_book_state", "perp_liquidation_price",
