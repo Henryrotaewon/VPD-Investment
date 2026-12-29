@@ -5,47 +5,28 @@
  "mode": "paper",
  "dry_run": true,
  "note": "예행 기록이며 대회 성적이 아님",
- "updated_at": "2026-12-29T09:11:55.571+09:00",
+ "updated_at": "2026-12-29T09:14:04.638+09:00",
  "started_at": "2026-12-29T09:07:00.050+09:00",
  "ends_at": "2026-12-29T09:14:00.000+09:00",
- "status": "running",
+ "status": "round_finished",
  "goal_reached_kst": null,
  "start_krw": 5000000,
- "equity_krw": 4898802,
- "return_pct": -2.02,
+ "equity_krw": 4974998,
+ "return_pct": -0.5,
  "max_drawdown_pct": 2.44,
  "max_drawdown_live_pct": 2.93,
  "by_place_krw": {
   "upbit": 0,
-  "binance": 4898802
+  "binance": 4974998
  },
- "positions": [
-  {
-   "exchange": "binance",
-   "symbol": "HOMEUSDT",
-   "quote_source": "okx HOME-USDT-SWAP",
-   "side": "long",
-   "qty": 911300.0,
-   "entry": 0.014261791221332164,
-   "price": 0.014265,
-   "notional_usdt": 12999.69,
-   "leverage": 3.53,
-   "exchange_max_leverage": 10.0,
-   "maintenance_margin_rate": 0.05,
-   "liquidation_price": 0.010752913276319376,
-   "stop": 0.01175142,
-   "take_profit": null,
-   "profit_taken": false,
-   "opened_kst": "2026-12-29T09:08:30.507+09:00"
-  }
- ],
+ "positions": [],
  "orders": 1,
- "ledger_lines": 24,
- "ledger_hash": "bc52a7a9e873b18c8ced0c800e1526473962f407c20fcfbbd0dff23c2b68fb24",
+ "ledger_lines": 32,
+ "ledger_hash": "09448ab5834e43ddda51be49a36c6937666402c7ceafa6b6b80bef297c11116c",
  "usdtkrw": {
-  "rate": 1347.0,
+  "rate": 1348.0,
   "source": "upbit KRW-USDT 1분봉 종가",
-  "candle_close_kst": "2026-12-29T09:11:00.000+09:00"
+  "candle_close_kst": "2026-12-29T09:14:00.000+09:00"
  },
  "last_scan": {
   "time_kst": "2026-12-29T09:08:13.087+09:00",
