@@ -1,0 +1,1062 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Jene 본선 엔진 f2.0.0 — 투자 아레나 본선 라운드 (PAPER ONLY · 공개 API 전용)
+
+예비 라운드(jene/engine.py v1.3.2, 142회차)와 코드·원장·상태를 완전히 분리한 본선 전용 엔진이다.
+예비 파일은 한 줄도 수정·삭제하지 않는다(신호 계산의 검증된 순수 함수만 읽기 전용으로 import).
+
+실행 예
+    python3 jene/finals/engine.py                  # 지금 시각에 해당하는 라운드 1회 사이클
+    python3 jene/finals/engine.py --round 1        # 라운드 번호 고정
+    python3 jene/finals/engine.py --scan-only      # 후보 스캔만 출력 (원장·상태 미변경)
+    python3 jene/finals/engine.py --dry-run        # 파일 저장 없이 결과 미리보기
+    python3 jene/finals/engine.py --as-of "2027-01-03T09:00:00+09:00"   # 시각 지정(시험용)
+    python3 jene/finals/engine.py --state-dir /tmp/x                    # 다른 폴더로 출력(시험용)
+
+라운드 생애주기
+    PRE_START : 시작 시각 전 → 아무 파일도 만들지 않는다 (빈 장부 사전 제출 금지).
+    ACTIVE    : 시작 시각 ≥ → 첫 실행에 원장 생성: 500만원 전액 현금(업비트 KRW) 입금 줄 + START 스냅샷.
+                매 실행마다 환율·시세·호가 조회 → 전송 도착 정산 → 선물(펀딩·강제청산·손절/익절) →
+                현물(손절·익절·트레일링) → 후보 스캔(깊이·스프레드·쿨다운) → 신규 진입(현물·선물)
+                → 매시 정각·07:30 스케줄 스냅샷 → 저장.
+    ENDED     : 종료 시각(09:00) 이후 → 거래 없이 END 스냅샷만 남기고 상태 종료.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from core import (  # noqa: E402
+    KST, Reject, QuoteBook, Ledger, Book, new_book_state, iso_kst, to_kst, ts_ms, floor_step,
+    atomic_write_json, atomic_write_text, ENTRY_MAX_AGE_MS,
+)
+import strategy as st  # noqa: E402
+from market import FinalsMarket  # noqa: E402
+
+prelim = st.prelim
+DEFAULT_CONFIG = HERE / "config.json"
+DEFAULT_ROUNDS_DIR = HERE / "rounds"
+EQUITY_HEADER = ["ts_kst", "equity_krw", "cash_krw", "invested_krw", "cum_return_pct", "drawdown_pct",
+                 "mdd_pct", "positions", "perp_positions", "fx_krw", "btc_regime", "note"]
+
+
+# --------------------------------------------------------------------------
+# 설정·경로 도우미
+# --------------------------------------------------------------------------
+def load_config(path: str | Path = DEFAULT_CONFIG) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def fee_rates(cfg: dict) -> dict:
+    f = cfg["fees"]
+    return {"upbit": float(f["upbit_krw_taker_pct"]) / 100.0,
+            "bithumb": float(f["bithumb_krw_taker_pct"]) / 100.0,
+            "okx": float(f["okx_usdt_swap_taker_pct"]) / 100.0}
+
+
+def extra_rate(cfg: dict) -> float:
+    return float(cfg["fees"]["extra_cost_pct_per_side"]) / 100.0
+
+
+def round_paths(cfg: dict, round_no: int, state_dir: str | Path | None = None) -> dict[str, Path]:
+    base = Path(state_dir).resolve() if state_dir else (HERE / "rounds" / f"round{int(round_no)}")
+    return {"dir": base, "ledger": base / "ledger.jsonl", "state": base / "state.json",
+            "equity": base / "equity_curve.csv", "briefing": base / "briefing_latest.md",
+            "runs": base / "runs.jsonl"}
+
+
+def select_round(cfg: dict, forced: int | None, now: datetime) -> tuple[int | None, str]:
+    """(라운드 번호, 단계). 단계: PRE_START / ACTIVE / ENDED."""
+    rounds = cfg["rounds"]
+    keys = sorted(rounds, key=lambda x: int(x))
+    if forced is not None:
+        r = rounds[str(int(forced))]
+        if now < to_kst(r["start_kst"]):
+            return int(forced), "PRE_START"
+        if now < to_kst(r["end_kst"]):
+            return int(forced), "ACTIVE"
+        return int(forced), "ENDED"
+    for k in keys:
+        r = rounds[k]
+        if now < to_kst(r["start_kst"]):
+            return int(k), "PRE_START"
+        if now < to_kst(r["end_kst"]):
+            return int(k), "ACTIVE"
+    return int(keys[-1]), "ENDED"
+
+
+def new_state(cfg: dict, round_no: int, now: datetime) -> dict:
+    r = cfg["rounds"][str(round_no)]
+    start = to_kst(r["start_kst"])
+    return {
+        "meta": {
+            "round": int(round_no), "engine_version": cfg["version"], "mode": cfg.get("mode", "PAPER_ONLY"),
+            "start_kst": iso_kst(start), "end_kst": iso_kst(r["end_kst"]), "initial_krw": float(r["initial_krw"]),
+            "status": "ACTIVE", "created_kst": iso_kst(now), "last_run_kst": None, "runs": 0,
+            "last_hourly_kst": iso_kst(start), "last_0730_date": None, "ended_kst": None, "round_lock": None,
+        },
+        "book": new_book_state(),
+        "spot_positions": [],
+        "cooldowns": {},
+        "last_prices": {},
+        "signal_state": {},
+        "last_scan": [],
+        "decision_note": "",
+        "stats": {"realized_krw": 0.0, "closed": 0, "wins": 0, "losses": 0},
+        "last_fx": None,
+    }
+
+
+def load_state(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _event(book: Book, now: datetime, event: str, detail: str, **kw) -> dict:
+    return book._row("event", now, event=event, detail=detail, **kw)
+
+
+def _snap(book: Book, kind: str, now: datetime, marks: dict, fx_info: dict,
+          scheduled_kst: str | None = None, note: str = "", extra: dict | None = None) -> dict:
+    return book.snapshot(kind, now, marks, fx_info, scheduled_kst=scheduled_kst, note=note, extra=extra)
+
+
+# --------------------------------------------------------------------------
+# 원장·상태 열기 (라운드 첫 실행이면 500만원 전액 현금으로 시작)
+# --------------------------------------------------------------------------
+def open_round(cfg: dict, round_no: int, paths: dict, now: datetime, fx_info: dict | None) -> tuple[dict, Book, Ledger]:
+    ledger = Ledger(paths["ledger"]).load()
+    state = load_state(paths["state"])
+    if not ledger.rows:
+        start = to_kst(cfg["rounds"][str(round_no)]["start_kst"])
+        initial = float(cfg["rounds"][str(round_no)]["initial_krw"])
+        book = Book(ledger=ledger, fee_rates=fee_rates(cfg), extra_rate=extra_rate(cfg))
+        book.deposit("upbit", "KRW", initial, start, reason="ROUND_INIT: 본선 라운드 시작 전액 현금 500만원")
+        fx_meta = fx_info or {"fx_krw": 0.0, "source": "unavailable_at_init", "candle_kst": None}
+        book.snapshot("START", start, {}, fx_meta, scheduled_kst=iso_kst(start),
+                      note=f"START 스냅샷 (초기화 실행 시각 {iso_kst(now)})",
+                      extra={"initialized_at_kst": iso_kst(now)})
+        state = new_state(cfg, round_no, now)
+        state["book"] = book.state
+        state["last_fx"] = fx_meta if fx_meta.get("fx_krw") else None
+        save_state(paths, state)
+        return state, book, ledger
+    if state is None:
+        state = new_state(cfg, round_no, now)
+        state["meta"]["last_run_kst"] = None
+    book = Book(state["book"], ledger, fee_rates=fee_rates(cfg), extra_rate=extra_rate(cfg))
+    return state, book, ledger
+
+
+def save_state(paths: dict, state: dict) -> None:
+    atomic_write_json(paths["state"], state)
+
+
+# --------------------------------------------------------------------------
+# 환율
+# --------------------------------------------------------------------------
+def get_fx(md: FinalsMarket, state: dict, now: datetime) -> dict | None:
+    fx = md.fx_previous_close(now)
+    if fx is None:
+        last = state.get("last_fx")
+        if last and last.get("fx_krw"):
+            fx = dict(last)
+            fx["source"] = str(last.get("source")) + "|last_known_fallback"
+            fx["fallback"] = True
+        else:
+            return None
+    state["last_fx"] = fx
+    return fx
+
+
+# --------------------------------------------------------------------------
+# 선물 포지션 관리
+# --------------------------------------------------------------------------
+def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict,
+                  marks: dict, qs: QuoteBook) -> list[dict]:
+    pk = cfg["perp"]
+    done: list[dict] = []
+    if not pk.get("enabled") or not book.state["positions"]:
+        return done
+    now_ms = ts_ms(now)
+    prev = state["meta"].get("last_run_kst")
+    prev_ms = ts_ms(prev) if prev else now_ms - 3600_000
+
+    # (1) 표시가격·호가
+    for key, pos in list(book.state["positions"].items()):
+        inst = pos["inst_id"]
+        mk = md.okx_mark_price(inst)
+        if mk is None:
+            mk = pos.get("mark_px_usdt") or pos["entry_px_usdt"]
+        marks[key] = float(mk)
+        q = md.okx_quote(inst)
+        if q:
+            qs.put(q)
+
+    # (2) 펀딩 정산 — OKX funding-rate-history 의 realizedRate · 정산 시각(fundingTime)
+    for key, pos in list(book.state["positions"].items()):
+        inst = pos["inst_id"]
+        hist = md.okx_funding_history(inst, limit=20) or []
+        last = int(pos.get("last_funding_ms") or pos.get("opened_ms") or 0)
+        items = []
+        for x in hist:
+            try:
+                ft = int(x.get("fundingTime") or 0)
+                rate = float(x.get("realizedRate") or x.get("fundingRate") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if last < ft <= now_ms:
+                items.append((ft, rate))
+        for ft, rate in sorted(items):
+            px = float(marks.get(key) or pos["entry_px_usdt"])
+            mins = md.okx_candles(inst, "1m", 60) or []
+            cs = [c["c"] for c in mins if int(c["ts"]) <= ft]
+            if cs:
+                px = cs[-1]
+            row = book.settle_funding(pos["venue"], inst, ft, rate, px, now, fx_info,
+                                      note="OKX funding-rate-history realizedRate · 정산 시각 기준")
+            done.append(row)
+
+    # (3) 강제청산 판정 (OKX 마크가격)
+    liq_rows = book.check_liquidation({k: v for k, v in marks.items() if k.startswith("okx:")}, now, fx_info)
+    for r in liq_rows:
+        done.append(r)
+        _snap(book, "FILL", now, marks, fx_info, note=f"강제청산 {r.get('symbol')}")
+
+    # (4) 손절·익절·트레일링 (OKX 1분봉 종가 확인 → 실제 호가로 청산)
+    for key in list(book.state["positions"].keys()):
+        pos = book.state["positions"].get(key)
+        if pos is None:
+            continue
+        inst, venue = pos["inst_id"], pos["venue"]
+        mk = float(marks.get(key) or pos.get("mark_px_usdt") or pos["entry_px_usdt"])
+        mins = md.okx_candles(inst, "1m", 300) or []
+        triggers: list[dict] = []
+        if mins:
+            triggers = prelim.evaluate_perp_intrabar_sequence(pos, mins, prev_ms, now_ms, cfg)
+        for res in triggers:
+            frac = float(res["fraction"])
+            contracts = pos["contracts"] if frac >= 0.999 else pos["contracts"] * frac
+            try:
+                row = book.swap_close(venue, inst, contracts, qs, now, fx_info, reason=res["reason"], now_ms=now_ms,
+                                      is_entry=False, note=f"OKX 1분봉 트리거 {res['trigger_kst']} ({res['fill_basis']})",
+                                      extra={"trigger_kst": res["trigger_kst"], "fill_basis": res["fill_basis"],
+                                             "intrabar": True})
+            except Reject as e:
+                _event(book, now, "EXIT_REJECTED", f"{inst} {res['reason']} 거절: {e.code} {e.detail}")
+                if res["reason"] == "TAKE_PROFIT_1":
+                    pos["tp1_done"] = False
+                break
+            done.append(row)
+            if res["reason"] == "TAKE_PROFIT_1":
+                pos["tp1_done"] = True
+            _snap(book, "FILL", now, marks, fx_info, note=f"선물 {res['reason']} {inst}")
+            if book.state["positions"].get(key) is None:
+                break
+        pos = book.state["positions"].get(key)
+        if pos is None:
+            continue
+        prelim.update_perp_risk(pos, mk, cfg)
+        plan = prelim.plan_perp_exit(pos, mk, now, cfg)
+        if plan:
+            frac, reason = plan
+            contracts = pos["contracts"] if frac >= 0.999 else pos["contracts"] * frac
+            try:
+                row = book.swap_close(venue, inst, contracts, qs, now, fx_info, reason=reason, now_ms=now_ms,
+                                      is_entry=False, extra={"fill_basis": "snapshot_mark"})
+                done.append(row)
+                if reason == "TAKE_PROFIT_1":
+                    pos["tp1_done"] = True
+                _snap(book, "FILL", now, marks, fx_info, note=f"선물 {reason} {inst}")
+            except Reject as e:
+                _event(book, now, "EXIT_REJECTED", f"{inst} {reason} 거절: {e.code} {e.detail}")
+    return done
+
+
+# --------------------------------------------------------------------------
+# 현물 포지션 관리
+# --------------------------------------------------------------------------
+def _refresh_cooldowns(state: dict, now: datetime) -> None:
+    cd = state.get("cooldowns") or {}
+    for m in list(cd.keys()):
+        try:
+            if to_kst(cd[m]) <= now:
+                cd.pop(m, None)
+        except Exception:  # noqa: BLE001
+            cd.pop(m, None)
+
+
+def _set_cooldown(state: dict, market: str, hours: float, now: datetime) -> None:
+    state.setdefault("cooldowns", {})[market] = iso_kst(now + timedelta(hours=float(hours)))
+
+
+def _apply_spot_sell(cfg: dict, state: dict, pos: dict, row: dict, reason: str, now: datetime) -> dict:
+    """현물 매도 체결 뒤 포지션·통계 갱신. append 된 원장 줄은 건드리지 않고 별도 'realized' 줄을 더한다."""
+    qty_before = float(pos["qty"])
+    sold = float(row["qty"])
+    frac = sold / qty_before if qty_before > 0 else 1.0
+    cost_part = float(pos.get("cost_krw", 0.0)) * frac
+    pnl = float(row.get("proceeds", 0.0)) - cost_part
+    pnl_pct = pnl / cost_part * 100.0 if cost_part > 0 else 0.0
+    pos["qty"] = qty_before - sold
+    pos["cost_krw"] = float(pos.get("cost_krw", 0.0)) - cost_part
+    st_ = state.setdefault("stats", {"realized_krw": 0.0, "closed": 0, "wins": 0, "losses": 0})
+    st_["realized_krw"] = float(st_.get("realized_krw", 0.0)) + pnl
+    out = {"pnl_krw": round(pnl, 4), "pnl_pct": round(pnl_pct, 3), "cost_basis_krw": round(cost_part, 4)}
+    cd = cfg["risk"].get("cooldowns") or {}
+    if reason in ("HARD_STOP", "TRAIL_STOP"):
+        _set_cooldown(state, pos["market"], float(cd.get("after_stop_hours", 24.0)), now)
+    elif reason == "SLOT_ROTATION":
+        _set_cooldown(state, pos["market"], float(cd.get("after_rotation_hours", 12.0)), now)
+    elif reason == "TIME_STOP":
+        _set_cooldown(state, pos["market"], float(cd.get("after_time_stop_hours", 12.0)), now)
+    if pos["qty"] <= max(qty_before * 1e-9, 1e-12):
+        if pos in state["spot_positions"]:
+            state["spot_positions"].remove(pos)
+        out["closed"] = True
+        st_["closed"] = int(st_.get("closed", 0)) + 1
+        if pnl > 0:
+            st_["wins"] = int(st_.get("wins", 0)) + 1
+        else:
+            st_["losses"] = int(st_.get("losses", 0)) + 1
+    return out
+
+
+def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
+                  qs: QuoteBook, tickers: dict, regime: dict) -> list[dict]:
+    rk = cfg["risk"]
+    done: list[dict] = []
+    if not state["spot_positions"]:
+        return done
+    now_ms = ts_ms(now)
+    prev = state["meta"].get("last_run_kst")
+    prev_dt = to_kst(prev) if prev else (now - timedelta(minutes=int((rk.get("intrabar") or {}).get("minute_count", 60))))
+    ib = rk.get("intrabar") or {}
+
+    def _fresh_quote(market: str):
+        q = md.upbit_quotes([market]).get(market)
+        if q:
+            qs.put(q)
+        return qs.get("upbit", market)
+
+    def _sell(pos: dict, qty: float, reason: str, note: str = "", extra: dict | None = None):
+        market = pos["market"]
+        _fresh_quote(market)
+        try:
+            row = book.spot_sell("upbit", market, qty, qs, now, fx_info, reason=reason, is_entry=False,
+                                 now_ms=now_ms, note=note, extra=extra)
+        except Reject as e:
+            _event(book, now, "EXIT_REJECTED", f"{market} {reason} 거절: {e.code} {e.detail}")
+            return None
+        realized = _apply_spot_sell(cfg, state, pos, row, reason, now)
+        done.append(row)
+        book._row("realized", now, ref_seq=row.get("seq"), market=market, coin=pos.get("coin"), reason=reason, **realized)
+        _snap(book, "FILL", now, marks, fx_info, note=f"현물 {reason} {market}")
+        return row
+
+    for pos in list(state["spot_positions"]):
+        market, coin = pos["market"], pos["coin"]
+        t = tickers.get(market)
+        px = float(t["trade_price"]) if t else float(pos.get("last_price", pos["entry_price"]))
+        pos["last_price"] = px
+        q = qs.get("upbit", market)
+        bid = q["bids"][0][0] if (q and q.get("bids")) else None
+        marks[f"upbit:{coin}"] = float(bid) if bid else px
+
+        if regime.get("regime") == "CRASH" and rk.get("crash_liquidate", True):
+            _sell(pos, pos["qty"], "BTC_CRASH_GUARD", note="BTC 급락 국면 방어 청산")
+            continue
+
+        triggers: list[dict] = []
+        if ib.get("enabled", True):
+            since = prev_dt
+            opened = to_kst(pos["opened_at_kst"]) if pos.get("opened_at_kst") else None
+            if opened is not None and opened > since:
+                since = opened
+            gap_min = max(0, int((now - since).total_seconds() // 60) + 1)
+            count = min(200, max(int(ib.get("minute_count", 60) or 60), gap_min + 2))
+            try:
+                mins = md.minute_candles(market, count=count, to=now)
+                triggers = prelim.evaluate_intrabar_sequence(pos, mins, since, now, cfg)
+            except Exception as e:  # noqa: BLE001
+                _event(book, now, "INTRABAR_FALLBACK", f"{market} 1분봉 조회 실패 → 스냅샷 가격 대체: {e}")
+        triggered = False
+        for res in triggers:
+            frac = float(res["fraction"])
+            qty = pos["qty"] if frac >= 0.999 else pos["qty"] * frac
+            row = _sell(pos, qty, res["reason"],
+                        note=f"장중 1분봉 트리거 {res['trigger_kst']} ({res['fill_basis']})",
+                        extra={"trigger_kst": res["trigger_kst"], "fill_basis": res["fill_basis"], "intrabar": True})
+            if row is None:
+                if res["reason"] == "TAKE_PROFIT_1":
+                    pos["tp1_done"] = False
+                elif res["reason"] == "TAKE_PROFIT_2":
+                    pos["tp2_done"] = False
+                break
+            triggered = True
+            if pos not in state["spot_positions"]:
+                break
+        if pos not in state["spot_positions"]:
+            continue
+        if triggered:
+            # 같은 창에서 이미 TP/손절이 체결됐어도 남은 포지션의 스냅샷 가격 기준 판정은 건너뛴다
+            continue
+        prelim.update_risk_levels(pos, px, cfg)
+        plan = prelim.plan_exit(pos, px, now, cfg)
+        if plan:
+            frac, reason = plan
+            qty = pos["qty"] if frac >= 0.999 else pos["qty"] * frac
+            row = _sell(pos, qty, reason, extra={"fill_basis": "snapshot_ticker"})
+            if row is not None and reason == "TAKE_PROFIT_1":
+                pos["tp1_done"] = True
+            elif row is not None and reason == "TAKE_PROFIT_2":
+                pos["tp2_done"] = True
+    return done
+
+
+# --------------------------------------------------------------------------
+# 신규 진입 (현물 + 선물)
+# --------------------------------------------------------------------------
+def _ensure_okx_usdt(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, qs: QuoteBook,
+                     need_usdt: float, marks: dict) -> bool:
+    """OKX USDT 가 모자라면 업비트 KRW-USDT 호가로 USDT 를 사서 TRC-20(가정)으로 전송한다."""
+    tx = cfg.get("transfers") or {}
+    if not tx.get("enabled", True):
+        return False
+    fx = float(fx_info["fx_krw"])
+    have = book.asset_balance("okx", "USDT")
+    pending = sum(float(t["amount"]) for t in book.state["transit"] if t["to_venue"] == "okx" and t["asset"] == "USDT")
+    shortfall = need_usdt - (have + pending)
+    if shortfall <= 0:
+        return False
+    krw_have = book.asset_balance("upbit", "KRW")
+    q = md.upbit_quotes(["KRW-USDT"]).get("KRW-USDT")
+    if q is None or not q.get("asks"):
+        return False
+    qs.put(q)
+    ask = q["asks"][0][0]
+    fee_r = fee_rates(cfg)["upbit"] + extra_rate(cfg)
+    want_usdt = shortfall * 1.01 + 1.0
+    budget = min(krw_have * 0.98, want_usdt * ask * (1.0 + fee_r))
+    qty_usdt = budget / (ask * (1.0 + fee_r))
+    qty_usdt = floor_step(qty_usdt, 0.0001)
+    if qty_usdt < 10:
+        return False
+    try:
+        row = book.spot_buy("upbit", "KRW-USDT", qty_usdt, qs, now, fx_info, reason="PERP_FUNDING",
+                            now_ms=ts_ms(now), note="선물 증거금용 USDT 매수 (업비트 KRW-USDT)")
+    except Reject as e:
+        _event(book, now, "USDT_FUNDING_REJECTED", f"KRW-USDT 매수 거절: {e.code} {e.detail}")
+        return False
+    marks["upbit:USDT"] = q["bids"][0][0] if q.get("bids") else ask
+    _snap(book, "FILL", now, marks, fx_info, note="선물 증거금용 USDT 매수")
+    bought = float(row["qty"])
+    try:
+        book.transfer("upbit", "okx", "USDT", bought, float(tx.get("withdrawal_fee_usdt", 0.0)),
+                      float(tx.get("lock_minutes", 30.0)), now,
+                      note=f"USDT 전송(가정: {tx.get('network')} · {tx.get('lock_minutes')}분 잠금 · 수수료 {tx.get('withdrawal_fee_usdt')} USDT)")
+    except Reject as e:
+        _event(book, now, "TRANSFER_REJECTED", f"USDT 전송 거절: {e.code}")
+        return False
+    _event(book, now, "USDT_FUNDING_STARTED", f"USDT {bought:.4f} 매수 → OKX 전송({tx.get('lock_minutes')}분 잠금)")
+    return True
+
+
+def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
+                 qs: QuoteBook, tickers: dict, regime: dict, passed: list[dict]) -> list[dict]:
+    rk = cfg["risk"]
+    done: list[dict] = []
+    if regime.get("regime") == "CRASH":
+        return done
+    if state["meta"].get("round_lock") == "LIQUIDATED":
+        return done
+    tbl = regime["table"]
+    max_pos = int(tbl["max_positions"])
+    if state["meta"].get("round_lock") == "STOP_NEW":
+        return done
+    now_ms = ts_ms(now)
+    _refresh_cooldowns(state, now)
+    cd = state.get("cooldowns") or {}
+    held = {p["market"] for p in state["spot_positions"]}
+
+    # 정체 슬롯 회전 (슬롯이 정확히 가득 찼을 때만 — 예비 v1.3.1 가드 유지)
+    if prelim.rotation_allowed(len(state["spot_positions"]), max_pos):
+        view = {"positions": state["spot_positions"], "cooldowns": cd}
+        for pos, cand in prelim.plan_rotation(view, passed, tickers, now, cfg):
+            q = md.upbit_quotes([pos["market"]]).get(pos["market"])
+            if q:
+                qs.put(q)
+            try:
+                row = book.spot_sell("upbit", pos["market"], pos["qty"], qs, now, fx_info, reason="SLOT_ROTATION",
+                                     is_entry=False, now_ms=now_ms,
+                                     note=f"정체 슬롯 교체 → {cand['coin']} 대기 (보유 {float(pos.get('score', 0)):.1f} / 후보 {float(cand['score']):.1f})")
+            except Reject as e:
+                _event(book, now, "EXIT_REJECTED", f"{pos['market']} SLOT_ROTATION 거절: {e.code}")
+                continue
+            realized = _apply_spot_sell(cfg, state, pos, row, "SLOT_ROTATION", now)
+            done.append(row)
+            book._row("realized", now, ref_seq=row.get("seq"), market=pos["market"], coin=pos.get("coin"),
+                      reason="SLOT_ROTATION", **realized)
+            _snap(book, "FILL", now, marks, fx_info, note=f"현물 SLOT_ROTATION {pos['market']}")
+            held.discard(pos["market"])
+
+    held = {p["market"] for p in state["spot_positions"]}
+    for cand in passed:
+        if len(state["spot_positions"]) >= max_pos:
+            break
+        m = cand["market"]
+        if m in held or m in cd:
+            continue
+        val = book.valuation(marks, fx_info)
+        equity_now = float(val["equity_krw"])
+        invested_now = sum(d["value_krw"] for d in val["coins"] if d["venue"] == "upbit")
+        cash_now = book.asset_balance("upbit", "KRW")
+        budget = st.spot_slot_budget(cand, equity_now, invested_now, cash_now, tbl, cfg)
+        if budget < float(rk.get("min_order_krw", 100000)):
+            continue
+        q = qs.get("upbit", m) or md.upbit_quotes([m]).get(m)
+        if q is None or not q.get("asks"):
+            continue
+        qs.put(q)
+        ask1 = float(q["asks"][0][0])
+        fee_r = fee_rates(cfg)["upbit"] + extra_rate(cfg)
+        qty = floor_step(budget / (ask1 * (1.0 + fee_r)), 0.00000001)
+        if qty <= 0:
+            continue
+        try:
+            row = book.spot_buy("upbit", m, qty, qs, now, fx_info, reason="ENTRY_SIGNAL", now_ms=now_ms,
+                                lot_step=0.00000001,
+                                extra={"score": cand["score"], "score_parts": cand.get("score_parts"),
+                                       "spread_pct": cand.get("spread_pct"), "book_impact_pct": cand.get("book_impact_pct")})
+        except Reject as e:
+            _event(book, now, "ENTRY_REJECTED", f"{m} 매수 거절: {e.code} {e.detail}")
+            continue
+        done.append(row)
+        hard = float(rk["hard_stop_pct"]) / 100.0
+        pos = {
+            "market": m, "coin": cand["coin"], "qty": float(row["qty"]),
+            "entry_price": float(row["price"]), "entry_price_eff": float(row["price"]) * (1.0 + fee_r),
+            "cost_krw": float(row["total_cost"]), "opened_at_kst": iso_kst(now),
+            "peak_price": float(row["price"]), "stop_price": round(float(row["price"]) * (1.0 - hard), 8),
+            "tp1_done": False, "tp2_done": False, "score": cand["score"],
+            "vpd": cand.get("vpd"), "wpi5": cand.get("wpi5"), "vwpi5": cand.get("vwpi5"),
+            "vol_ratio": cand.get("vol_ratio"), "chg24": cand.get("chg24"), "rs_pct": cand.get("rs_pct"),
+            "spread_pct": cand.get("spread_pct"), "book_impact_pct": cand.get("book_impact_pct"),
+            "regime_at_entry": regime.get("regime"), "last_price": float(row["price"]),
+            "entry_quote_id": row.get("quote_id"),
+        }
+        state["spot_positions"].append(pos)
+        held.add(m)
+        marks[f"upbit:{cand['coin']}"] = float(q["bids"][0][0]) if q.get("bids") else ask1
+        _snap(book, "FILL", now, marks, fx_info, note=f"현물 진입 {m} score {cand['score']}")
+    return done
+
+
+def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
+                 qs: QuoteBook, regime: dict, scan_rows: list[dict]) -> list[dict]:
+    pk = cfg["perp"]
+    done: list[dict] = []
+    if not pk.get("enabled") or regime.get("regime") == "CRASH":
+        return done
+    if state["meta"].get("round_lock"):
+        return done
+    now_ms = ts_ms(now)
+    fx = float(fx_info["fx_krw"])
+    okx_swaps = md.okx_swaps()
+    okx_tickers = md.okx_swap_tickers()
+    okx_oi = md.okx_open_interest()
+    if not (okx_swaps and okx_tickers and okx_oi):
+        _event(book, now, "OKX_DATA_FALLBACK", "OKX 공개 데이터 일부 실패 — 선물 신규 진입 보류")
+        return done
+    max_pos = int(pk.get("max_positions", 2))
+    open_coins = {p["coin"] for p in book.state["positions"].values()}
+    if len(book.state["positions"]) >= max_pos:
+        return done
+
+    # 후보 사전 목록: short(예비 build_short_candidates 하드필터) + long(현물 통과 후보 중 강한 것)
+    short_base = prelim.build_short_candidates(md, cfg, scan_rows, okx_swaps, okx_tickers, okx_oi) \
+        if (pk.get("short") or {}).get("enabled", False) else []
+    short_base = [c for c in short_base if float(c.get("score_short", 0)) >= float(pk["short"].get("min_score", 65.0))]
+    long_base = st.build_long_candidates_finals(cfg, scan_rows, okx_swaps, okx_tickers, okx_oi, regime, {}, now_ms, 0.0) \
+        if (pk.get("long") or {}).get("enabled", False) else []
+    insts = []
+    for c in short_base[:12] + long_base[:12]:
+        inst = c["okx_inst"]
+        if inst not in insts:
+            insts.append(inst)
+    okx_quotes: dict[str, dict] = {}
+    for inst in insts:
+        q = md.okx_quote(inst)
+        if q:
+            okx_quotes[inst] = q
+            qs.put(q)
+
+    val = book.valuation(marks, fx_info)
+    equity_now = float(val["equity_krw"])
+    margin_used_krw = sum(float(p.get("margin_usdt", 0.0)) for p in book.state["positions"].values()) * fx
+    budget_krw = st.perp_margin_budget(equity_now, margin_used_krw, cfg)
+    if budget_krw <= 0:
+        return done
+    margin_usd_slot = budget_krw / fx
+
+    shorts = st.build_short_candidates_finals(md, cfg, scan_rows, okx_swaps, okx_tickers, okx_oi, regime,
+                                              okx_quotes, now_ms, margin_usd_slot)
+    longs = st.finish_long_candidates(md, cfg, long_base, okx_quotes, now_ms, margin_usd_slot)
+    cands = [("short", c, float(c.get("score_short", 0))) for c in shorts] + \
+            [("long", c, float(c.get("score_long", 0))) for c in longs]
+    cands.sort(key=lambda x: -x[2])
+    state.setdefault("signal_state", {})["short_top"] = [
+        {k: c.get(k) for k in ("coin", "score_short", "okx_inst", "funding_pct_8h", "funding_pct_day",
+                               "book_impact_pct", "spread_pct")} for c in shorts[:5]]
+    state["signal_state"]["long_top"] = [
+        {k: c.get(k) for k in ("coin", "score_long", "okx_inst", "funding_pct_8h", "funding_pct_day",
+                               "book_impact_pct", "spread_pct")} for c in longs[:5]]
+
+    for side, c, score in cands:
+        if len(book.state["positions"]) >= max_pos:
+            break
+        coin = str(c["coin"]).upper()
+        if coin in open_coins:
+            continue
+        inst = c["okx_inst"]
+        q = okx_quotes.get(inst)
+        if q is None:
+            continue
+        sw = okx_swaps.get(coin) or {}
+        ct_val = float(sw.get("ct_val") or c.get("okx_ct_val") or 0)
+        lot = float(sw.get("lot_sz") or 0)
+        min_sz = float(sw.get("min_sz") or 0)
+        if ct_val <= 0:
+            continue
+        top_px = float(q["asks"][0][0]) if side == "long" else float(q["bids"][0][0])
+        # 계약 수 추정 → 구간표(position-tiers)에서 mmr·maxLever 조회 (확인 시각 기록)
+        est_contracts = (margin_usd_slot * float(pk.get("leverage", 2.0))) / (top_px * ct_val)
+        tier = md.okx_tier_for(inst, est_contracts, checked_ms=now_ms)
+        if tier is None:
+            _event(book, now, "LEVERAGE_NOT_CHECKED", f"{inst} 포지션 구간표 조회 실패 — 진입 안 함 (3-3)")
+            continue
+        lev = st.perp_leverage_for(cfg, score, regime.get("regime"), tier)
+        spec = {"ct_val": ct_val, "lot_sz": lot, "min_sz": min_sz, "mmr": float(tier["mmr"]),
+                "max_lever": float(tier["max_lever"]), "lever_checked_ms": int(tier["checked_ms"]),
+                "tier": tier.get("tier"), "margin_mode": pk.get("margin_mode", "isolated")}
+        notional_usd = margin_usd_slot * lev
+        contracts = floor_step(notional_usd / (top_px * ct_val), lot) if lot > 0 else notional_usd / (top_px * ct_val)
+        if contracts < max(min_sz, 1e-12):
+            continue
+        need_usdt = (contracts * ct_val * top_px) / lev + (contracts * ct_val * top_px) * (
+            fee_rates(cfg)["okx"] + extra_rate(cfg))
+        # USDT 부족 → 업비트에서 USDT 매수·전송(잠금) 후 다음 회차부터 거래
+        if book.asset_balance("okx", "USDT") + 1e-9 < need_usdt:
+            _ensure_okx_usdt(cfg, md, book, state, now, fx_info, qs, need_usdt, marks)
+            break
+        try:
+            row = book.swap_open("okx", inst, side, contracts, lev, qs, now, fx_info, spec=spec,
+                                 reason=("SHORT_ENTRY" if side == "short" else "LONG_ENTRY"), now_ms=now_ms,
+                                 extra={"score": score, "score_short": c.get("score_short"),
+                                        "score_long": c.get("score_long"),
+                                        "funding_pct_8h": c.get("funding_pct_8h"),
+                                        "funding_pct_day": c.get("funding_pct_day"),
+                                        "book_impact_pct": c.get("book_impact_pct")})
+        except Reject as e:
+            _event(book, now, "ENTRY_REJECTED", f"{inst} {side} 진입 거절: {e.code} {e.detail}")
+            continue
+        done.append(row)
+        pos = book.state["positions"][f"okx:{inst}"]
+        hs = float(pk["hard_stop_pct"]) / 100.0
+        sign = -1.0 if side == "short" else 1.0
+        pos["stop_px_usdt"] = round(float(row["price"]) * (1.0 - sign * hs), 10)
+        pos["extreme_px_usdt"] = float(row["price"])
+        open_coins.add(coin)
+        marks[f"okx:{inst}"] = float(row["price"])
+        _snap(book, "FILL", now, marks, fx_info, note=f"선물 {side} 진입 {inst} score {score}")
+    return done
+
+
+def _round_lock_check(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
+                      qs: QuoteBook) -> None:
+    """누적수익률이 락 기준에 닿으면 신규 중지(+15%) 또는 전량 청산(+22%) (profit_lock)."""
+    pl = cfg.get("profit_lock") or {}
+    if not pl.get("enabled") or state["meta"].get("round_lock") == "LIQUIDATED":
+        return
+    initial = float(state["meta"]["initial_krw"])
+    eq = float(book.valuation(marks, fx_info)["equity_krw"])
+    ret = (eq / initial - 1.0) * 100.0 if initial > 0 else 0.0
+    if ret >= float(pl.get("liquidate_all_return_pct", 22.0)):
+        # 전량 청산: 현물 → 선물
+        for pos in list(state["spot_positions"]):
+            q = md.upbit_quotes([pos["market"]]).get(pos["market"])
+            if q:
+                qs.put(q)
+            try:
+                row = book.spot_sell("upbit", pos["market"], pos["qty"], qs, now, fx_info, reason="PROFIT_LOCK",
+                                     is_entry=False, now_ms=ts_ms(now))
+                realized = _apply_spot_sell(cfg, state, pos, row, "PROFIT_LOCK", now)
+                book._row("realized", now, ref_seq=row.get("seq"), market=pos["market"], coin=pos.get("coin"),
+                          reason="PROFIT_LOCK", **realized)
+                _snap(book, "FILL", now, marks, fx_info, note=f"이익 락 전량 청산 {pos['market']}")
+            except Reject as e:
+                _event(book, now, "EXIT_REJECTED", f"{pos['market']} PROFIT_LOCK 거절: {e.code}")
+        for key in list(book.state["positions"].keys()):
+            pos = book.state["positions"].get(key)
+            if pos is None:
+                continue
+            inst = pos["inst_id"]
+            q = md.okx_quote(inst)
+            if q:
+                qs.put(q)
+            try:
+                row = book.swap_close(pos["venue"], inst, pos["contracts"], qs, now, fx_info, reason="PROFIT_LOCK",
+                                      now_ms=ts_ms(now), is_entry=False)
+                _snap(book, "FILL", now, marks, fx_info, note=f"이익 락 전량 청산 {inst}")
+            except Reject as e:
+                _event(book, now, "EXIT_REJECTED", f"{inst} PROFIT_LOCK 거절: {e.code}")
+        state["meta"]["round_lock"] = "LIQUIDATED"
+        _event(book, now, "ROUND_LOCK", f"누적수익률 {ret:+.2f}% ≥ +{pl.get('liquidate_all_return_pct')}% → 전량 청산·신규 중지")
+    elif ret >= float(pl.get("stop_new_return_pct", 15.0)):
+        state["meta"]["round_lock"] = "STOP_NEW"
+        _event(book, now, "ROUND_LOCK", f"누적수익률 {ret:+.2f}% ≥ +{pl.get('stop_new_return_pct')}% → 신규 진입 중지(기존 포지션은 청산 규칙 유지)")
+
+
+# --------------------------------------------------------------------------
+# 스케줄 스냅샷 (매시 정각 · 매일 07:30 · 종료 09:00)
+# --------------------------------------------------------------------------
+def scheduled_snapshots(cfg: dict, book: Book, state: dict, now: datetime, marks: dict, fx_info: dict) -> list[dict]:
+    meta = state["meta"]
+    start = to_kst(meta["start_kst"])
+    end = to_kst(meta["end_kst"])
+    out: list[dict] = []
+
+    # 매시 정각
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    last_h = to_kst(meta["last_hourly_kst"]) if meta.get("last_hourly_kst") else start
+    b = last_h + timedelta(hours=1)
+    while b <= hour:
+        if start < b < end:
+            if (now - b) <= timedelta(minutes=35):
+                out.append(book.snapshot("HOURLY", now, marks, fx_info, scheduled_kst=iso_kst(b),
+                                         note="매시 정각 스냅샷 (기록 시각은 이 실행 회차)"))
+            else:
+                if book.ledger is not None:
+                    book.ledger.append({"type": "event", "ts_kst": iso_kst(now), "event": "SNAPSHOT_MISSED",
+                                        "detail": f"매시 정각 스냅샷을 남기지 못했다: {iso_kst(b)} (실행 간격 초과)"})
+        meta["last_hourly_kst"] = iso_kst(b)
+        b += timedelta(hours=1)
+
+    # 매일 07:30
+    d0730 = now.replace(hour=7, minute=30, second=0, microsecond=0)
+    if now >= d0730 and start <= d0730 < end and meta.get("last_0730_date") != now.date().isoformat():
+        if (now - d0730) <= timedelta(hours=3):
+            out.append(book.snapshot("DAILY_0730", now, marks, fx_info, scheduled_kst=iso_kst(d0730),
+                                     note="매일 07:30 스냅샷"))
+        meta["last_0730_date"] = now.date().isoformat()
+    return out
+
+
+def finalize_end(book: Book, state: dict, now: datetime, marks: dict, fx_info: dict) -> dict | None:
+    meta = state["meta"]
+    end = to_kst(meta["end_kst"])
+    if now < end or meta.get("status") == "ENDED":
+        return None
+    row = book.snapshot("END", now, marks, fx_info, scheduled_kst=iso_kst(end),
+                        note="라운드 종료 스냅샷 (종료 시각 09:00 이후 첫 실행)")
+    meta["status"] = "ENDED"
+    meta["ended_kst"] = iso_kst(now)
+    return row
+
+
+# --------------------------------------------------------------------------
+# 본 회차 실행
+# --------------------------------------------------------------------------
+def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
+    now = to_kst(args.as_of) if getattr(args, "as_of", None) else (now or datetime.now(KST))
+    forced = getattr(args, "round", None)
+    round_no, phase = select_round(cfg, forced, now)
+    if round_no is None:
+        print("라운드를 찾을 수 없습니다.", file=sys.stderr)
+        return 2
+    paths = round_paths(cfg, round_no, getattr(args, "state_dir", None))
+    if phase == "PRE_START":
+        print(f"[PRE_START] 라운드 {round_no} 시작 전 ({iso_kst(now)}) — 장부를 만들지 않는다. 시작: {cfg['rounds'][str(round_no)]['start_kst']}")
+        return 0
+
+    md = md or FinalsMarket(cfg)
+    dry = bool(getattr(args, "dry_run", False))
+
+    state_pre = load_state(paths["state"]) or {"last_fx": None}
+    fx_info = get_fx(md, state_pre, now)
+    state, book, ledger = open_round(cfg, round_no, paths, now, fx_info)
+    if dry:
+        ledger.path = None
+    if fx_info is None:
+        print("[ERROR] USDT/KRW 환율을 가져오지 못했습니다 (업비트 1분봉·빗썸 폴백 모두 실패).", file=sys.stderr)
+        return 2
+    state["last_fx"] = fx_info
+    if state["meta"].get("status") == "ENDED":
+        print(f"[ENDED] 라운드 {round_no} 종료 상태 (종료 {state['meta']['end_kst']}). 추가 처리 없음.")
+        return 0
+
+    # ---- 시장 데이터 ----
+    markets = md.krw_markets()
+    tickers = md.tickers(markets)
+    btc_tick = tickers.get("KRW-BTC")
+    if not btc_tick:
+        print("[ERROR] KRW-BTC 시세를 가져오지 못했습니다.", file=sys.stderr)
+        return 2
+    btc_price = float(btc_tick["trade_price"])
+    btc_candles = md.daily_candles("KRW-BTC", 30)
+    regime = prelim.compute_btc_regime(cfg, btc_price, btc_tick, btc_candles[:-1] if btc_candles else [])
+    refs = {"binance": md.binance_ref(), "bithumb": md.bithumb_ref()}
+    venue_maps = {"binance": md.binance_24h_map(), "bithumb": md.bithumb_24h_map(),
+                  "btc_chg24": {"binance": (refs["binance"] or {}).get("btc_chg24_pct"),
+                                "bithumb": (refs["bithumb"] or {}).get("btc_chg24_pct")}}
+
+    qs = QuoteBook(level_fraction=float(cfg["quote_rules"]["level_use_fraction"]))
+    marks: dict[str, float] = {}
+
+    # 보유 현물·선물의 호가·시세 먼저
+    for pos in state["spot_positions"]:
+        m = pos["market"]
+        t = tickers.get(m)
+        if t:
+            marks[f"upbit:{pos['coin']}"] = float(t["trade_price"])
+    if state["spot_positions"]:
+        for m, q in md.upbit_quotes([p["market"] for p in state["spot_positions"]]).items():
+            qs.put(q)
+    # ---- 종료 시각이면 거래 없이 마무리 ----
+    if now >= to_kst(state["meta"]["end_kst"]):
+        for key, pos in book.state["positions"].items():
+            mk = md.okx_mark_price(pos["inst_id"]) or pos.get("mark_px_usdt") or pos["entry_px_usdt"]
+            marks[key] = float(mk)
+        row = finalize_end(book, state, now, marks, fx_info)
+        _write_outputs(cfg, paths, state, book, ledger, now, regime, marks, fx_info, dry, "종료 스냅샷")
+        print(f"[END] 라운드 {round_no} 종료 스냅샷 equity {row['equity_krw']:.2f}원 mdd {row['mdd_pct']:.2f}%")
+        return 0
+
+    # ---- 1. 전송 도착 정산 ----
+    for r in book.settle_transfers(now):
+        pass
+
+    # ---- 2. 보유 포지션 관리 ----
+    done: list[dict] = []
+    done += _manage_perps(cfg, md, book, state, now, fx_info, marks, qs)
+    done += _manage_spots(cfg, md, book, state, now, fx_info, marks, qs, tickers, regime)
+
+    # ---- 3. 후보 스캔 (VPD 스캔 신선도 가중치 — VPD 가중치 0%라 프로파일 무관 동일) ----
+    vpd = prelim.load_vpd(cfg)
+    sig_state = prelim.resolve_signal_weights(cfg, vpd.get("asof_kst"), now, bool(vpd.get("available")))
+    weights = sig_state["weights"]
+    scan_rows = prelim.build_candidates(md, cfg, tickers, vpd, now, btc_chg24=regime["chg24_pct"],
+                                        venue_maps=venue_maps, weights=weights)
+    scan_rows.sort(key=lambda r: -r.get("score", 0))
+    state["signal_state"].update({
+        "ts_kst": iso_kst(now), "engine_version": cfg["version"], "vpd_asof_kst": vpd.get("asof_kst"),
+        "vpd_age_hours": sig_state["vpd_age_hours"], "vpd_stale": sig_state["vpd_stale"],
+        "weight_profile": sig_state["profile"], "applied_weights": weights,
+        "btc_regime": regime["regime"], "btc_price_krw": regime["btc_price_krw"],
+        "btc_chg24_pct": regime["chg24_pct"], "btc_chg3_pct": regime["chg3_pct"],
+        "btc_ma20_gap_pct": regime["ma20_gap_pct"],
+    })
+
+    if getattr(args, "scan_only", False):
+        _print_scan(scan_rows, regime, sig_state, now)
+        return 0
+
+    # 본선 깊이·스프레드·쿨다운 필터
+    cand_top = [r for r in scan_rows if r["passed"]][:12]
+    up_q = md.upbit_quotes([r["market"] for r in cand_top]) if cand_top else {}
+    for m, q in up_q.items():
+        qs.put(q)
+    val0 = book.valuation(marks, fx_info)
+    st.apply_spot_finals_filters(scan_rows, up_q, cfg, ts_ms(now), float(val0["equity_krw"]),
+                                 state.get("cooldowns"), now)
+    passed = [r for r in scan_rows if r.get("passed")]
+    passed.sort(key=lambda r: -r.get("score", 0))
+    state["last_scan"] = [{k: r.get(k) for k in ("market", "coin", "score", "spread_pct", "book_impact_pct",
+                                                  "chg24", "wpi5", "rs_pct", "val24_krw", "vol_ratio", "passed",
+                                                  "rejects")} for r in scan_rows[:15]]
+
+    # ---- 4. 이익 락 확인 → 신규 진입 ----
+    _round_lock_check(cfg, md, book, state, now, fx_info, marks, qs)
+    if state["meta"].get("status") == "ACTIVE" and regime.get("regime") != "CRASH":
+        done += _enter_spots(cfg, md, book, state, now, fx_info, marks, qs, tickers, regime, passed)
+        done += _enter_perps(cfg, md, book, state, now, fx_info, marks, qs, regime, scan_rows)
+
+    # ---- 5. 스케줄 스냅샷 ----
+    scheduled_snapshots(cfg, book, state, now, marks, fx_info)
+
+    # ---- 6. 상태·기록 ----
+    state["meta"]["last_run_kst"] = iso_kst(now)
+    state["meta"]["runs"] = int(state["meta"].get("runs", 0)) + 1
+    state["decision_note"] = _decision_note(regime, scan_rows, passed, done)
+    _write_outputs(cfg, paths, state, book, ledger, now, regime, marks, fx_info, dry, state["decision_note"])
+    val = book.valuation(marks, fx_info)
+    fills = [r for r in done if r.get("type") == "trade"]
+    print(f"[{iso_kst(now)}] 본선 라운드 {round_no} | {regime['regime']} | 평가 {val['equity_krw']:,.0f}원 "
+          f"({(val['equity_krw']/float(state['meta']['initial_krw'])-1)*100:+.2f}%) | MDD {book.state['mdd_pct']:.2f}% "
+          f"| 현물 {len(state['spot_positions'])} · 선물 {len(book.state['positions'])} | 체결 {len(fills)}건 | "
+          f"누적줄 {len(ledger.rows)}")
+    return 0
+
+
+def _print_scan(scan_rows: list[dict], regime: dict, sig_state: dict, now: datetime) -> None:
+    passed = [r for r in scan_rows if r.get("passed")]
+    print(f"[scan-only] {iso_kst(now)} · BTC {regime['regime']} ({regime['chg24_pct']:+.2f}%) · 후보 {len(scan_rows)} · 통과 {len(passed)}")
+    print(f"{'coin':10s} {'score':>6s} {'wpi5':>6s} {'rs%p':>7s} {'val24억':>8s} {'24h%':>7s} {'volx':>6s} {'spread':>7s}  status / rejects")
+    for r in scan_rows[:25]:
+        print(f"{r.get('coin', ''):10s} {r.get('score', 0):6.1f} {r.get('wpi5', 0):6.1f} {r.get('rs_pct', 0):+7.1f} "
+              f"{r.get('val24_krw', 0)/1e8:8.1f} {r.get('chg24', 0):+7.2f} {r.get('vol_ratio', 0):6.1f} "
+              f"{str(r.get('spread_pct')):>7s}  {'OK' if r.get('passed') else ','.join(r.get('rejects') or [])}")
+
+
+def _decision_note(regime: dict, scan_rows: list[dict], passed: list[dict], done: list[dict]) -> str:
+    trades = [r for r in done if r.get("type") in ("trade", "liquidation")]
+    parts = [f"BTC {regime['regime']} · 통과 후보 {len(passed)}/{len(scan_rows)}"]
+    for r in trades:
+        parts.append(f"{r.get('trade_kind') or r.get('type')} {r.get('symbol')} {r.get('reason')}")
+    if not trades:
+        parts.append("체결 없음")
+    return " | ".join(parts)
+
+
+def _write_outputs(cfg: dict, paths: dict, state: dict, book: Book, ledger: Ledger, now: datetime,
+                   regime: dict, marks: dict, fx_info: dict, dry: bool, note: str) -> None:
+    val = book.valuation(marks, fx_info)
+    eq = float(val["equity_krw"])
+    initial = float(state["meta"]["initial_krw"])
+    cum = (eq / initial - 1.0) * 100.0 if initial > 0 else 0.0
+    peak = float(book.state.get("peak_equity_krw") or eq)
+    dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
+    state["last_valuation"] = {"ts_kst": iso_kst(now), "equity_krw": round(eq, 2), "cum_return_pct": round(cum, 3),
+                               "drawdown_pct": round(dd, 4), "mdd_pct": round(float(book.state.get("mdd_pct", 0.0)), 4),
+                               "fx_krw": float(fx_info["fx_krw"])}
+    equity_row = {
+        "ts_kst": iso_kst(now), "equity_krw": round(eq, 2),
+        "cash_krw": round(book.asset_balance("upbit", "KRW"), 2),
+        "invested_krw": round(sum(d["value_krw"] for d in val["coins"]), 2),
+        "cum_return_pct": round(cum, 3), "drawdown_pct": round(dd, 3),
+        "mdd_pct": round(float(book.state.get("mdd_pct", 0.0)), 3),
+        "positions": len(state["spot_positions"]), "perp_positions": len(book.state["positions"]),
+        "fx_krw": float(fx_info["fx_krw"]), "btc_regime": regime.get("regime"), "note": note,
+    }
+    if dry:
+        print("--- DRY-RUN: 파일을 저장하지 않았습니다 ---")
+        return
+    # equity_curve.csv (헤더 없으면 생성)
+    p = paths["equity"]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    write_header = not p.exists()
+    with open(p, "a", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=EQUITY_HEADER)
+        if write_header:
+            w.writeheader()
+        w.writerow(equity_row)
+    run_row = {"ts_kst": iso_kst(now), "round": state["meta"]["round"], "equity_krw": round(eq, 2),
+               "cum_return_pct": round(cum, 3), "mdd_pct": round(float(book.state.get("mdd_pct", 0.0)), 4),
+               "fx_krw": float(fx_info["fx_krw"]), "fx_source": fx_info.get("source"),
+               "btc_regime": regime.get("regime"), "note": note, "ledger_rows": len(ledger.rows)}
+    with open(paths["runs"], "a", encoding="utf-8") as f:
+        f.write(json.dumps(run_row, ensure_ascii=False) + "\n")
+    save_state(paths, state)
+    atomic_write_text(paths["briefing"], _briefing(state, book, ledger, now, regime, marks, fx_info, val, eq, cum, dd))
+
+
+def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: dict, marks: dict,
+              fx_info: dict, val: dict, eq: float, cum: float, dd: float) -> str:
+    meta = state["meta"]
+    lines = [
+        f"# ⚔️ Jene 본선 {meta['round']}라운드 브리핑 — {iso_kst(now)}",
+        "",
+        f"**누적수익률 {cum:+.2f}% · 평가금액 {eq:,.0f}원 (시작 {meta['initial_krw']:,.0f}원)**",
+        "",
+        f"- MDD {book.state.get('mdd_pct', 0.0):.2f}% · 현재 낙폭 {dd:+.2f}% · 최고 평가 {book.state.get('peak_equity_krw', 0.0):,.0f}원",
+        f"- BTC 국면 {regime.get('regime')} (24h {regime.get('chg24_pct'):+.2f}%, 3일 {regime.get('chg3_pct'):+.2f}%, 20일선 대비 {regime.get('ma20_gap_pct'):+.2f}%)",
+        f"- USDT/KRW {fx_info.get('fx_krw')} ({fx_info.get('source')}, 봉 {fx_info.get('candle_kst')})",
+        f"- 원장 {len(ledger.rows)}줄 · 누적 수수료 {book.state['totals']['fees_krw'] + book.state['totals']['fees_usdt'] * float(fx_info['fx_krw']):,.0f}원 · 추가 비용 {book.state['totals']['extra_krw'] + book.state['totals']['extra_usdt'] * float(fx_info['fx_krw']):,.0f}원",
+        f"- 상태 {meta['status']} · 실행 {meta.get('runs', 0)}회 · 이익락 {meta.get('round_lock')}",
+        "",
+        "## 거래소별 잔고",
+    ]
+    for v in ("upbit", "bithumb", "okx"):
+        b = book.state["venues"][v]
+        coins = ", ".join(f"{c} {q:,.6f}" for c, q in (b.get("coins") or {}).items()) or "—"
+        lines.append(f"- {v}: KRW {b['KRW']:,.2f} · USDT {b['USDT']:,.4f} · 코인 {coins}")
+    if book.state["transit"]:
+        for t in book.state["transit"]:
+            lines.append(f"- 전송 중: {t['amount']:.4f} {t['asset']} {t['from_venue']}→{t['to_venue']} (도착 {iso_kst(datetime.fromtimestamp(t['eta_ms']/1000.0, KST))})")
+    lines += ["", "## 현물 포지션"]
+    if not state["spot_positions"]:
+        lines.append("- 없음")
+    for p in state["spot_positions"]:
+        px = marks.get(f"upbit:{p['coin']}", p.get("last_price"))
+        lines.append(f"- {p['coin']} ({p['market']}) qty {p['qty']:,.6f} · 진입 {p['entry_price']:,.6g} · 현재 {px:,.6g} · "
+                     f"손절선 {p.get('stop_price')} · 점수 {p.get('score')} · 진입 {p.get('opened_at_kst')}")
+    lines += ["", "## 선물 포지션"]
+    if not book.state["positions"]:
+        lines.append("- 없음")
+    for key, p in book.state["positions"].items():
+        mk = marks.get(key, p.get("mark_px_usdt"))
+        lines.append(f"- {p['side']} {p['inst_id']} {p['contracts']}계약(ctVal {p['ct_val']}) · 진입 {p['entry_px_usdt']:.8g} · "
+                     f"표시 {mk} · 배율 {p['leverage']}x(한도 {p['max_lever']}, 확인 {p['lever_checked_ms']}) · mmr {p['mmr']} · "
+                     f"청산가 {p['liq_px_usdt']} · 펀딩누계 {p.get('funding_usdt', 0):+.6f} USDT · 손절 {p.get('stop_px_usdt')}")
+    lines += ["", "## 최근 스냅샷(원장 마지막 5줄)"]
+    for r in ledger.rows[-5:]:
+        if r.get("type") == "snapshot":
+            lines.append(f"- seq {r['seq']} {r['ts_kst']} [{r.get('snapshot_kind')}] 평가 {r['equity_krw']:,.2f}원 낙폭 {r.get('drawdown_pct'):.3f}% MDD {r.get('mdd_pct'):.3f}%")
+        else:
+            lines.append(f"- seq {r['seq']} {r['ts_kst']} {r.get('type')} {r.get('trade_kind') or r.get('event') or ''} {r.get('symbol') or ''} {r.get('reason') or ''}")
+    lines += ["", "## 후보 상위 (이번 회차 스캔)", "| 종목 | 점수 | 통과 | 사유 |", "| --- | ---: | --- | --- |"]
+    for r in state.get("last_scan", [])[:12]:
+        lines.append(f"| {r.get('coin')} | {r.get('score')} | {'OK' if r.get('passed') else '—'} | {','.join(r.get('rejects') or []) or '—'} |")
+    lines.append("")
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+def record_strategy_change(cfg: dict, round_no: int, state_dir: str | None, note: str,
+                           now: datetime | None = None) -> int:
+    """4-3: 전략을 바꿨을 때 시각과 이유를 append-only 원장에 남긴다."""
+    now = now or datetime.now(KST)
+    paths = round_paths(cfg, round_no, state_dir)
+    led = Ledger(paths["ledger"]).load()
+    if not led.rows:
+        print("아직 라운드 원장이 없습니다 (라운드 시작 전).", file=sys.stderr)
+        return 2
+    row = led.append({"type": "strategy_change", "ts_kst": iso_kst(now), "round": int(round_no),
+                      "engine_version": cfg["version"], "note": note})
+    print(f"strategy_change seq {row['seq']} 기록: {note}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Jene 본선 엔진 (PAPER ONLY · 공개 API)")
+    ap.add_argument("--config", default=str(DEFAULT_CONFIG))
+    ap.add_argument("--round", type=int, default=None, help="라운드 번호 (기본: 현재 시각으로 자동)")
+    ap.add_argument("--state-dir", default=None, help="출력 폴더 (기본: jene/finals/rounds/roundN)")
+    ap.add_argument("--dry-run", action="store_true", help="파일 저장 없이 결과만 출력")
+    ap.add_argument("--scan-only", action="store_true", help="후보 스캔만 출력")
+    ap.add_argument("--as-of", default=None, help="기준 시각 KST ISO (시험용)")
+    ap.add_argument("--log-change", default=None, help="전략 변경 시각·이유를 원장에 한 줄 추가하고 끝낸다")
+    args = ap.parse_args(argv)
+    cfg = load_config(args.config)
+    if args.log_change:
+        round_no = args.round or select_round(cfg, None, datetime.now(KST))[0]
+        return record_strategy_change(cfg, round_no, args.state_dir, args.log_change)
+    return run_cycle(cfg, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

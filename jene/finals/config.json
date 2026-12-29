@@ -1,0 +1,193 @@
+{
+  "name": "Jene 본선 엔진",
+  "version": "f2.0.0-preflight",
+  "mode": "PAPER_ONLY",
+  "rounds": {
+    "1": {"start_kst": "2027-01-03T09:00:00+09:00", "end_kst": "2027-01-10T09:00:00+09:00", "initial_krw": 5000000},
+    "2": {"start_kst": "2027-01-11T09:00:00+09:00", "end_kst": "2027-01-18T09:00:00+09:00", "initial_krw": 5000000},
+    "3": {"start_kst": "2027-01-19T09:00:00+09:00", "end_kst": "2027-01-26T09:00:00+09:00", "initial_krw": 5000000}
+  },
+  "fees": {
+    "upbit_krw_taker_pct": 0.05,
+    "bithumb_krw_taker_pct": 0.25,
+    "okx_usdt_swap_taker_pct": 0.05,
+    "extra_cost_pct_per_side": 0.05,
+    "note": "주최자 확정 단일 표(2026-12-28): 일반계정(VIP0) 할인 전 시장가. 업비트 KRW 0.05% · 빗썸 KRW 0.25% · OKX USDT 무기한 0.05%. 여기에 3-2 편도 추가 비용 0.05%를 체결 금액마다 별도로 뺀다(왕복 0.10%). Jene은 OKX만 선물 거래(2-2 대체 시세 예외 미사용)."
+  },
+  "quote_rules": {
+    "max_entry_age_ms": 5000,
+    "level_use_fraction": 0.10,
+    "arb_simultaneity_ms": 2000,
+    "note": "2-3 호가 잔량 10% 상한(갱신 전 재사용 금지) · 2-5 5초 초과 호가 진입 금지 · 2-4 차익거래 양쪽 2초 동시성(1R에서 차익거래 미사용)."
+  },
+  "fx": {
+    "primary": "upbit KRW-USDT 1분봉 — 지금 시각 이전에 끝난 마지막 봉의 종가(trade_price)",
+    "fallback": "bithumb USDT_KRW 티커 closing_price",
+    "note": "3-4 / 회람 2번. 어느 봉을 썼는지 candle_kst 를 원장 스냅샷마다 기록한다."
+  },
+  "exchange": {
+    "upbit_base_url": "https://api.upbit.com",
+    "bithumb_base_url": "https://api.bithumb.com",
+    "binance_data_base_url": "https://data-api.binance.vision",
+    "okx_base_url": "https://www.okx.com"
+  },
+  "transfers": {
+    "enabled": true,
+    "asset": "USDT",
+    "network": "TRON (TRC-20)",
+    "withdrawal_fee_usdt": 0.0,
+    "lock_minutes": 30.0,
+    "note": "1-5 전송 중 잠금. 업비트 공개 입출금 수수료표(2026-12-20 확인): USDT Tron 출금 수수료 0 USDT. 전송 소요 30분은 실측이 아닌 가정(Claude 공개 가정과 동일, 2027-01-02 18:00 전 재확인 필요). 미확인 시 transfers.enabled=false 로 두면 현물만 거래한다."
+  },
+  "stablecoins": ["USDT", "USDC", "USDS", "USD1", "USDG", "USDE", "RLUSD", "PYUSD", "DAI", "TUSD", "FDUSD", "BUSD", "GUSD", "FRAX", "LUSD", "USDP", "EURC", "EURS", "JPYC", "STABLE"],
+  "universe": {
+    "universe_mode": "volume_top",
+    "top_volume_n": 60,
+    "vpd_min": 55,
+    "top_volume_extra": 25,
+    "max_candle_candidates": 80,
+    "min_daily_value_krw": 1000000000,
+    "max_spread_pct": 0.35,
+    "min_completed_days": 10,
+    "exclude_coins": ["XAUT"],
+    "depth_check": {"enabled": true, "min_fill_ratio": 0.99, "max_impact_pct": 0.35, "max_age_ms": 5000, "note": "주문 예정 금액을 실제 호가에 10% 잔량 상한으로 밟아 전량 체결되는지·가격 충격이 한도 안인지 사전 점검. 예비 라운드 TRUST(스프레드 0.778%·갭 손절 −7.91%) 같은 넓은 스프레드·얕은 호가 종목을 거른다."},
+    "note": "예비 v1.3.2 대비: 거래대금 하한 3억→10억, 스프레드 0.8%→0.35%, 깊이 점검 신설."
+  },
+  "signal": {
+    "min_entry_score": 65,
+    "min_wpi5": 8,
+    "weights": {"vpd": 0.0, "wick": 0.293, "volume": 0.227, "momentum": 0.147, "liquidity": 0.133, "rs": 0.200},
+    "stale_vpd": {
+      "max_age_hours": 18.0,
+      "stale_weights": {"vpd": 0.0, "wick": 0.293, "volume": 0.227, "momentum": 0.147, "liquidity": 0.133, "rs": 0.200}
+    },
+    "rs": {"floor_pp": -5.0, "full_pp": 20.0, "venue_confirm_any_bonus": 0.05, "venue_confirm_all_bonus": 0.10, "venue_check_top_n": 20},
+    "wick_full_score_at": 50,
+    "volume_full_ratio": 4.0,
+    "max_chg24_pct": 30.0,
+    "min_chg24_pct": -10.0,
+    "max_chg3_pct": 60.0,
+    "max_pre5m_chg_pct": 3.0,
+    "pre5m_check_top_n": 10,
+    "reentry_cooldown_hours": 24,
+    "note": "예비 대비: 진입점수 60→65, 5분 급등 추격 필터 4%→3%, 24h 상한 35→30%·하한 −12→−10%, 3일 상한 80→60%. 신호 가중치는 예비 검증값 그대로(VPD 0%, WPI5 29.3%, 거래대금 22.7%, 모멘텀 14.7%, 유동성 13.3%, RS 20%)."
+  },
+  "btc_regime": {
+    "ma_days": 20,
+    "crash_chg24_pct": -6.0,
+    "crash_chg3_pct": -10.0,
+    "bear_chg3_pct": -2.0,
+    "table": {
+      "BULL": {"max_positions": 4, "slot_pct": 24.0, "max_exposure_pct": 94.0},
+      "NEUTRAL": {"max_positions": 3, "slot_pct": 20.0, "max_exposure_pct": 60.0},
+      "BEAR": {"max_positions": 2, "slot_pct": 15.0, "max_exposure_pct": 30.0},
+      "CRASH": {"max_positions": 0, "slot_pct": 0.0, "max_exposure_pct": 0.0}
+    },
+    "note": "예비와 같은 국면 판정. BULL 슬롯 27→24%(최대노출 96→94%)로 소폭 조정."
+  },
+  "risk": {
+    "hard_stop_pct": 5.0,
+    "profit_lock_trigger_pct": 8.0,
+    "profit_lock_floor_pct": 2.0,
+    "tp1_pct": 20.0,
+    "tp1_sell_fraction": 0.35,
+    "tp2_pct": 50.0,
+    "tp2_sell_fraction": 0.30,
+    "trail_start_gain_pct": 14.0,
+    "trail_pct": 8.0,
+    "trail_tight_gain_pct": 60.0,
+    "trail_tight_pct": 5.0,
+    "max_hold_hours": 72.0,
+    "time_stop_min_gain_pct": 3.0,
+    "crash_liquidate": true,
+    "min_cash_floor_pct": 3.0,
+    "max_single_weight_pct": 25.0,
+    "min_order_krw": 100000,
+    "conviction_floor": 0.70,
+    "ramp": {"default_slot_pct": 22.0},
+    "cooldowns": {"after_stop_hours": 24.0, "after_rotation_hours": 12.0, "after_time_stop_hours": 12.0},
+    "rotation": {
+      "enabled": true,
+      "min_hold_hours": 36.0,
+      "band_low_pct": -4.0,
+      "band_high_pct": 1.5,
+      "min_candidate_score": 85.0,
+      "min_score_gap": 12.0,
+      "max_rotations_per_run": 1,
+      "assumed_round_trip_cost_pct": 0.30,
+      "note": "예비 SLOT_ROTATION 5건 평균 −2.88%·교체 종목 잇달아 손절 → 회전을 줄인다(24h→36h, 후보 80→85, 격차 8→12, 밴드 −5~+2→−4~+1.5)."
+    },
+    "intrabar": {
+      "enabled": true,
+      "minute_count": 60,
+      "stop_confirm": "minute_close",
+      "note": "H7 1분봉 종가 확인 손절 유지. 실제 체결은 신호 뒤 받은 호가로 10% 잔량 규칙대로 체결하므로, 체결가가 종가와 다를 수 있다(원장에 trigger와 fill 모두 기록)."
+    }
+  },
+  "profit_lock": {
+    "enabled": true,
+    "stop_new_return_pct": 15.0,
+    "liquidate_all_return_pct": 22.0,
+    "note": "순위 점수제(라운드 1위 5점)에서는 +수익을 지키는 것이 기대 순위를 높인다는 경쟁자 공개 연구(Claude contest6/7)를 반영. 누적 +15%에서 신규 진입 중지, +22%에서 전량 정리 후 라운드 종료까지 현금 보유."
+  },
+  "perp": {
+    "enabled": true,
+    "venue": "okx",
+    "leverage": 2.0,
+    "max_leverage_cap": 3.0,
+    "leverage_boost": {"enabled": true, "min_score": 84.0, "leverage": 3.0, "regime": "BULL"},
+    "margin_mode": "isolated",
+    "fee_pct": 0.05,
+    "margin_pct_per_slot": 15.0,
+    "max_positions": 2,
+    "max_total_margin_pct": 30.0,
+    "hard_stop_pct": 3.5,
+    "profit_lock_trigger_pct": 4.5,
+    "profit_lock_floor_pct": 0.5,
+    "trail_start_gain_pct": 7.0,
+    "trail_pct": 2.5,
+    "tp1_pct": 11.0,
+    "tp1_sell_fraction": 0.5,
+    "max_hold_hours": 24.0,
+    "time_stop_min_gain_pct": 3.0,
+    "min_oi_usd": 1000000,
+    "min_swap_vol24_usd": 5000000,
+    "max_spread_pct": 0.15,
+    "default_mmr": 0.0125,
+    "depth_check": {"enabled": true, "min_fill_ratio": 0.99, "max_impact_pct": 0.25, "max_age_ms": 5000},
+    "short": {
+      "enabled": true,
+      "min_score": 65.0,
+      "weights": {"wick": 0.30, "volume": 0.20, "momentum": 0.20, "liquidity": 0.10, "rs": 0.20},
+      "wick_full_at": 50.0,
+      "min_chg24_pct": -20.0,
+      "max_chg24_pct": 1.0,
+      "min_chg3_pct": -35.0,
+      "max_chg3_pct": 3.0,
+      "max_wpi5": -12.0,
+      "max_rs_pct": -2.5,
+      "min_vol_ratio": 1.5,
+      "min_funding_pct": -0.01,
+      "max_funding_pct": 0.20,
+      "require_btc_not_bull": true,
+      "note": "예비 대비: 점수 60→65, 하드필터 강화, 펀딩 −0.02%→−0.01%/8h(일당 −0.03%), BTC BULL 국면 신규 숏 금지."
+    },
+    "long": {
+      "enabled": true,
+      "min_score": 70.0,
+      "require_btc_bull": true,
+      "min_chg24_pct": 0.0,
+      "max_chg24_pct": 20.0,
+      "min_wpi5": 15.0,
+      "min_vol_ratio": 1.5,
+      "max_funding_pct": 0.03,
+      "min_funding_pct": -0.05,
+      "note": "본선 신규: BTC BULL 국면에서만 강한 현물 후보를 OKX 무기한 롱으로(2배, 확신 시 3배). 펀딩 8h 요율 0.03% 초과(롱이 너무 많이 내는 자리)는 제외."
+    }
+  },
+  "paths": {
+    "vpd_latest": "../data/vpd_latest.json",
+    "vpd_all": "../data/vpd_all_latest.csv",
+    "rounds_dir": "rounds"
+  }
+}

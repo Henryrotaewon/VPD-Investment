@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Jene 본선 엔진 — 시세 어댑터 (공개 API 전용 · PAPER ONLY)
+
+- Upbit: KRW 현물 호가·티커·일/분봉, KRW-USDT 1분봉(환율 1순위), KRW-USDT 호가(USDT 매수)
+- Bithumb: USDT_KRW 티커(환율 폴백)·ALL_KRW 24h 맵
+- Binance(data-api): BTC 참고·24h 맵(상대강도 교차 확인)
+- OKX: USDT 무기한선물 호가(books)·종목 사양(instruments)·마크가격·펀딩 정산 이력(funding-rate-history,
+  realizedRate)·포지션 구간표(position-tiers, mmr·maxLever)·캔들
+
+예비 엔진(jene/engine.py)의 MarketData 와 같은 메서드 이름(krw_markets·tickers·daily_candles·
+minute_candles·orderbooks·okx_swaps·okx_swap_tickers·okx_open_interest·okx_funding_rate·
+okx_funding_history·okx_mark_price·okx_position_tiers·okx_candles·binance_ref·bithumb_ref·
+binance_24h_map·bithumb_24h_map)을 제공해, 예비 엔진의 검증된 순수 신호 함수들을 그대로
+읽기 전용으로 재사용할 수 있게 했다. 실주문·인증키·계좌 호출은 어디에도 없다.
+"""
+from __future__ import annotations
+
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+try:
+    import requests
+except Exception:  # pragma: no cover
+    requests = None
+
+from core import make_quote, to_kst, iso_kst, KST
+
+
+class FinalsMarket:
+    def __init__(self, cfg: dict):
+        if requests is None:
+            raise RuntimeError("requests 모듈이 필요합니다")
+        ex = cfg.get("exchange", {})
+        self.cfg = cfg
+        self.upbit = ex.get("upbit_base_url", "https://api.upbit.com").rstrip("/")
+        self.binance = ex.get("binance_data_base_url", "https://data-api.binance.vision").rstrip("/")
+        self.bithumb = ex.get("bithumb_base_url", "https://api.bithumb.com").rstrip("/")
+        self.okx_base = ex.get("okx_base_url", "https://www.okx.com").rstrip("/")
+        self.s = requests.Session()
+        self.s.headers.update({"User-Agent": "jene-finals-engine/2.0 (PAPER ONLY; public data)"})
+        self.pace_s = 0.12
+        self._last_call = 0.0
+        self._cache: dict[str, tuple[float, Any]] = {}
+
+    # ------------------------------------------------------------------
+    def _get(self, url: str, params: dict | None = None, timeout: int = 15, retries: int = 4):
+        last = None
+        for i in range(retries):
+            wait = self.pace_s - (time.monotonic() - self._last_call)
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                self._last_call = time.monotonic()
+                r = self.s.get(url, params=params, timeout=timeout)
+                if r.status_code == 429:
+                    time.sleep(1.0 + i)
+                    continue
+                r.raise_for_status()
+                return r.json()
+            except Exception as e:  # noqa: BLE001
+                last = e
+                time.sleep(0.4 * (i + 1))
+        raise RuntimeError(f"GET {url} 실패: {last}")
+
+    def _cached(self, key: str, ttl_s: float, fn):
+        now = time.time()
+        hit = self._cache.get(key)
+        if hit and now - hit[0] < ttl_s:
+            return hit[1]
+        val = fn()
+        self._cache[key] = (now, val)
+        return val
+
+    # ------------------------------------------------------------------
+    # Upbit (예비 엔진 MarketData 와 동일 메서드)
+    # ------------------------------------------------------------------
+    def krw_markets(self) -> list[str]:
+        rows = self._get(f"{self.upbit}/v1/market/all", {"isDetails": "false"})
+        return [r["market"] for r in rows if str(r.get("market", "")).startswith("KRW-")]
+
+    def tickers(self, markets: list[str]) -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        for i in range(0, len(markets), 100):
+            chunk = markets[i:i + 100]
+            rows = self._get(f"{self.upbit}/v1/ticker", {"markets": ",".join(chunk)}, timeout=20)
+            for r in rows:
+                out[r["market"]] = r
+        return out
+
+    def daily_candles(self, market: str, count: int = 15) -> list[dict]:
+        rows = self._get(f"{self.upbit}/v1/candles/days", {"market": market, "count": count})
+        return list(reversed(rows))
+
+    def minute_candles(self, market: str, count: int = 60, to: datetime | str | None = None) -> list[dict]:
+        params: dict[str, Any] = {"market": market, "count": int(count)}
+        if to is not None:
+            if isinstance(to, str):
+                txt = to.strip()
+                if not re.search(r"([+-]\d{2}:\d{2}|Z)$", txt):
+                    txt = txt + "+09:00"
+                params["to"] = iso_kst(to_kst(txt))
+            else:
+                params["to"] = iso_kst(to_kst(to))
+        rows = self._get(f"{self.upbit}/v1/candles/minutes/1", params)
+        return list(reversed(rows))
+
+    def orderbooks(self, markets: list[str]) -> dict[str, dict]:
+        if not markets:
+            return {}
+        rows = self._get(f"{self.upbit}/v1/orderbook", {"markets": ",".join(markets)}, timeout=15)
+        return {r["market"]: r for r in rows}
+
+    # ------------------------------------------------------------------
+    # 참고 시세 (실패해도 전체 실행 계속)
+    # ------------------------------------------------------------------
+    def binance_ref(self) -> dict | None:
+        try:
+            k = self._get(f"{self.binance}/api/v3/klines", {"symbol": "BTCUSDT", "interval": "1d", "limit": 3},
+                          timeout=10, retries=2)
+            t = self._get(f"{self.binance}/api/v3/ticker/24hr", {"symbol": "BTCUSDT"}, timeout=10, retries=2)
+            return {"source": "data-api.binance.vision", "btc_usdt": float(t["lastPrice"]),
+                    "btc_chg24_pct": round(float(t["priceChangePercent"]), 2),
+                    "btc_prev_close_usdt": float(k[-2][4]), "kline_last_close": float(k[-1][4])}
+        except Exception:  # noqa: BLE001
+            return None
+
+    def bithumb_ref(self) -> dict | None:
+        try:
+            d = self._get(f"{self.bithumb}/public/ticker/BTC_KRW", timeout=10, retries=2)
+            data = d.get("data", {})
+            return {"source": "api.bithumb.com", "btc_krw": float(data.get("closing_price", 0) or 0),
+                    "btc_chg24_pct": round(float(data.get("fluctate_rate_24H", 0) or 0), 2)}
+        except Exception:  # noqa: BLE001
+            return None
+
+    def binance_24h_map(self) -> dict | None:
+        try:
+            rows = self._get(f"{self.binance}/api/v3/ticker/24hr", timeout=30, retries=2)
+        except Exception:  # noqa: BLE001
+            return None
+        if not isinstance(rows, list):
+            return None
+        out: dict[str, dict] = {}
+        for r in rows:
+            sym = str(r.get("symbol", ""))
+            if not sym.endswith("USDT"):
+                continue
+            base = sym[:-4].upper()
+            try:
+                out[base] = {"chg24_pct": round(float(r["priceChangePercent"]), 2), "last": float(r["lastPrice"])}
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
+
+    def bithumb_24h_map(self) -> dict | None:
+        try:
+            d = self._get(f"{self.bithumb}/public/ticker/ALL_KRW", timeout=20, retries=2)
+        except Exception:  # noqa: BLE001
+            return None
+        data = (d or {}).get("data")
+        if not isinstance(data, dict):
+            return None
+        out: dict[str, dict] = {}
+        for coin, r in data.items():
+            cu = str(coin).upper()
+            try:
+                out[cu] = {"chg24_pct": round(float(r.get("fluctate_rate_24H", 0) or 0), 2),
+                           "last": float(r.get("closing_price", 0) or 0)}
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return out
+
+    # ------------------------------------------------------------------
+    # OKX 공개 API (예비 엔진 MarketData 와 동일 메서드 + 호가/구간표 상세)
+    # ------------------------------------------------------------------
+    def _okx(self, path: str, params: dict | None = None, timeout: int = 15, retries: int = 2):
+        d = self._get(f"{self.okx_base}{path}", params, timeout=timeout, retries=retries)
+        if str((d or {}).get("code", "0")) != "0":
+            raise RuntimeError(f"OKX {path} code={(d or {}).get('code')} msg={(d or {}).get('msg')}")
+        return (d or {}).get("data") or []
+
+    def okx_swaps(self) -> dict | None:
+        try:
+            rows = self._cached("okx_swaps", 300, lambda: self._okx("/api/v5/public/instruments",
+                                                                      {"instType": "SWAP"}, timeout=20))
+        except Exception:  # noqa: BLE001
+            return None
+        out: dict[str, dict] = {}
+        for x in rows:
+            inst = str(x.get("instId", ""))
+            if not inst.endswith("-USDT-SWAP") or x.get("state") != "live" or x.get("settleCcy") != "USDT":
+                continue
+            try:
+                ct_val = float(x.get("ctVal") or 0)
+                if ct_val <= 0:
+                    continue
+                out[inst.split("-")[0].upper()] = {
+                    "inst_id": inst, "ct_val": ct_val, "lot_sz": float(x.get("lotSz") or 0),
+                    "min_sz": float(x.get("minSz") or 0), "tick_sz": float(x.get("tickSz") or 0),
+                    "max_lever": float(x.get("lever") or 0),
+                }
+            except (TypeError, ValueError):
+                continue
+        return out
+
+    def okx_swap_tickers(self) -> dict | None:
+        try:
+            rows = self._okx("/api/v5/market/tickers", {"instType": "SWAP"}, timeout=20)
+        except Exception:  # noqa: BLE001
+            return None
+        out: dict[str, dict] = {}
+        for x in rows:
+            try:
+                out[str(x["instId"])] = {
+                    "last": float(x["last"]), "ask": float(x.get("askPx") or 0), "bid": float(x.get("bidPx") or 0),
+                    "vol_ccy24h": float(x.get("volCcy24h") or 0), "ts": int(x.get("ts") or 0)}
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
+
+    def okx_open_interest(self) -> dict | None:
+        try:
+            rows = self._okx("/api/v5/public/open-interest", {"instType": "SWAP"}, timeout=20)
+        except Exception:  # noqa: BLE001
+            return None
+        out: dict[str, dict] = {}
+        for x in rows:
+            try:
+                out[str(x["instId"])] = {"oi_usd": float(x.get("oiUsd") or 0), "oi": float(x.get("oi") or 0)}
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
+
+    def okx_funding_rate(self, inst_id: str) -> dict | None:
+        try:
+            rows = self._okx("/api/v5/public/funding-rate", {"instId": inst_id}, timeout=10)
+        except Exception:  # noqa: BLE001
+            return None
+        if not rows:
+            return None
+        x = rows[0]
+        try:
+            return {"funding_rate_pct": float(x["fundingRate"]) * 100.0,
+                    "funding_time_ms": int(x.get("fundingTime") or 0),
+                    "next_funding_time_ms": int(x.get("nextFundingTime") or 0)}
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def okx_funding_history(self, inst_id: str, limit: int = 100) -> list | None:
+        try:
+            rows = self._okx("/api/v5/public/funding-rate-history", {"instId": inst_id, "limit": str(limit)},
+                             timeout=15)
+        except Exception:  # noqa: BLE001
+            return None
+        return rows if isinstance(rows, list) else None
+
+    def okx_mark_price(self, inst_id: str) -> float | None:
+        try:
+            rows = self._okx("/api/v5/public/mark-price", {"instType": "SWAP", "instId": inst_id}, timeout=10)
+        except Exception:  # noqa: BLE001
+            return None
+        try:
+            return float(rows[0]["markPx"]) if rows else None
+        except (KeyError, TypeError, ValueError, IndexError):
+            return None
+
+    def okx_position_tiers(self, inst_family: str) -> list | None:
+        """inst_family 예: 'BTC-USDT' (instId 에서 '-SWAP' 를 뗀 것)."""
+        try:
+            return self._okx("/api/v5/public/position-tiers",
+                             {"instType": "SWAP", "tdMode": "isolated", "instFamily": inst_family}, timeout=10)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def okx_tier_for(self, inst_id: str, contracts: float, checked_ms: int | None = None) -> dict | None:
+        """계약 수(contracts)가 속하는 구간의 mmr·maxLever·tier. 확인 시각을 함께 돌려준다 (3-3)."""
+        family = inst_id[:-5] if inst_id.endswith("-SWAP") else inst_id
+        tiers = self.okx_position_tiers(family)
+        if not tiers:
+            return None
+        rows = []
+        for t in tiers:
+            try:
+                rows.append({"tier": str(t.get("tier")), "mmr": float(t.get("mmr")), "max_lever": float(t.get("maxLever")),
+                             "max_sz": float(t.get("maxSz") or 0), "min_sz": float(t.get("minSz") or 0),
+                             "imr": float(t.get("imr") or 0)})
+            except (TypeError, ValueError):
+                continue
+        rows.sort(key=lambda r: int(r["tier"]) if r["tier"].isdigit() else 999)
+        for r in rows:
+            if contracts <= r["max_sz"] + 1e-9 and contracts >= r["min_sz"] - 1e-9:
+                r = dict(r)
+                r["checked_ms"] = int(checked_ms if checked_ms is not None else time.time() * 1000)
+                r["source"] = "okx /api/v5/public/position-tiers (isolated)"
+                return r
+        if rows:
+            r = dict(rows[-1])
+            r["checked_ms"] = int(checked_ms if checked_ms is not None else time.time() * 1000)
+            r["source"] = "okx /api/v5/public/position-tiers (isolated, last tier)"
+            return r
+        return None
+
+    def okx_candles(self, inst_id: str, bar: str = "1m", limit: int = 300) -> list | None:
+        try:
+            rows = self._okx("/api/v5/market/candles", {"instId": inst_id, "bar": bar, "limit": str(limit)},
+                             timeout=15)
+        except Exception:  # noqa: BLE001
+            try:
+                rows = self._okx("/api/v5/market/history-candles",
+                                 {"instId": inst_id, "bar": bar, "limit": str(min(limit, 100))}, timeout=15)
+            except Exception:  # noqa: BLE001
+                return None
+        out: list[dict] = []
+        for r in rows or []:
+            try:
+                out.append({"ts": int(r[0]), "o": float(r[1]), "h": float(r[2]), "l": float(r[3]),
+                            "c": float(r[4]), "confirm": str(r[8]) == "1"})
+            except (IndexError, TypeError, ValueError):
+                continue
+        out.sort(key=lambda x: x["ts"])
+        return out
+
+    # ------------------------------------------------------------------
+    # 환율: 직전 완료 업비트 KRW-USDT 1분봉 종가 (장애 시 빗썸)  — 3-4 / 회람 2번
+    # ------------------------------------------------------------------
+    def fx_previous_close(self, now: datetime | None = None) -> dict | None:
+        now = to_kst(now) if now is not None else datetime.now(KST)
+        # 1순위: 업비트 KRW-USDT 1분봉 — now 이전에 '끝난' 마지막 봉의 종가
+        try:
+            rows = self._get(f"{self.upbit}/v1/candles/minutes/1", {"market": "KRW-USDT", "count": 3}, timeout=10,
+                             retries=2)
+            best = None
+            for r in rows:
+                txt = str(r.get("candle_date_time_kst") or "")
+                if not txt:
+                    continue
+                start = datetime.fromisoformat(txt).replace(tzinfo=KST)
+                end = start + timedelta(minutes=1)
+                if end <= now + timedelta(seconds=1) and (best is None or start > best[0]):
+                    best = (start, end, float(r["trade_price"]), r.get("timestamp"))
+            if best is not None and best[2] > 0:
+                return {"fx_krw": best[2], "source": "upbit_krw_usdt_1m_close",
+                        "candle_kst": iso_kst(best[0]), "candle_ts_ms": int(best[3]) if best[3] else None,
+                        "candle_end_kst": iso_kst(best[1]), "fallback": False}
+        except Exception:  # noqa: BLE001
+            pass
+        # 2순위: 빗썸 USDT_KRW 현재가(티커)
+        try:
+            d = self._get(f"{self.bithumb}/public/ticker/USDT_KRW", timeout=10, retries=2)
+            data = (d or {}).get("data") or {}
+            v = float(data.get("closing_price") or 0)
+            if v > 0:
+                dt_ms = int(data.get("date") or 0)
+                return {"fx_krw": v, "source": "bithumb_usdt_krw_ticker_fallback",
+                        "candle_kst": iso_kst(datetime.fromtimestamp(dt_ms / 1000.0, KST)) if dt_ms else None,
+                        "candle_ts_ms": dt_ms or None, "candle_end_kst": None, "fallback": True}
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    # ------------------------------------------------------------------
+    # 호가 Quote (실제 호가 스냅샷) — Upbit / OKX
+    # ------------------------------------------------------------------
+    def upbit_quotes(self, markets: list[str], recv_ms: int | None = None) -> dict[str, dict]:
+        """Upbit 호가 → {market: quote}. asks=매도호가, bids=매수호가."""
+        out: dict[str, dict] = {}
+        if not markets:
+            return out
+        rows = self._get(f"{self.upbit}/v1/orderbook", {"markets": ",".join(markets)}, timeout=15)
+        recv = int(time.time() * 1000) if recv_ms is None else int(recv_ms)
+        for r in rows:
+            units = r.get("orderbook_units") or []
+            asks = [[float(u["ask_price"]), float(u["ask_size"])] for u in units]
+            bids = [[float(u["bid_price"]), float(u["bid_size"])] for u in units]
+            out[r["market"]] = make_quote("upbit", r["market"], "spot", asks, bids,
+                                          int(r.get("timestamp") or recv), recv, seq=int(r.get("timestamp") or 0))
+        return out
+
+    def okx_quote(self, inst_id: str, recv_ms: int | None = None, depth: int = 20) -> dict | None:
+        """OKX 무기한선물 호가(books) → quote."""
+        try:
+            rows = self._okx("/api/v5/market/books", {"instId": inst_id, "sz": str(depth)}, timeout=10)
+        except Exception:  # noqa: BLE001
+            return None
+        if not rows:
+            return None
+        x = rows[0]
+        recv = int(time.time() * 1000) if recv_ms is None else int(recv_ms)
+        asks = [[float(a[0]), float(a[1])] for a in (x.get("asks") or [])]
+        bids = [[float(b[0]), float(b[1])] for b in (x.get("bids") or [])]
+        return make_quote("okx", inst_id, "swap", asks, bids, int(x.get("ts") or recv), recv,
+                          seq=x.get("seqId"))

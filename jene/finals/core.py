@@ -1,0 +1,937 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Jene 본선 엔진 — 계산 커널 (회계·호가 체결·원장·MDD)  · PAPER ONLY
+
+본선 1라운드 매매원칙(확정, 2026-12-28 / 일정 변경 2026-12-29)의 "돈과 재고(1조)·체결(2조)·
+비용과 선물(3조)·원장과 MDD 스냅샷(5조·6조)"을 그대로 코드로 옮긴 순수 계산 커널이다.
+네트워크 호출은 전혀 없다 — 시세·호가는 market.py 가 가져와 Quote 로 넘긴다.
+
+핵심 규칙 구현
+- 1-4  음수 잔고 불허: 현금/코인/USDT/증거금이 모자라면 그 거래를 거절한다(Reject).
+- 1-5  전송 중 잠금: 출발 거래소에서 (금액+수수료)를 즉시 빼고 도착 전까지 transit 에 묶어
+        평가금액에는 정확히 한 번만 센다.
+- 2-1  실제 호가 체결: 살 때는 매도호가(asks), 팔 때는 매수호가(bids)를 단계별로 소화한다.
+- 2-3  호가 잔량 10% 상한: 단계(가격)마다 보이는 잔량의 10%까지만 쓴다. 이미 쓴 물량은
+        호가가 갱신되기 전까지(같은 가격·같은 표시 잔량이면) 다시 쓰지 않는다.
+- 2-5  5초 신선도: recv_ms 기준 5초를 넘긴 호가로는 새로 진입하지 않는다.
+- 3-1  수수료: 거래소별 VIP0 할인 전 시장가(업비트 0.05%, 빗썸 0.25%, OKX USDT 무기한 0.05%).
+- 3-2  추가 비용: 체결 금액의 편도 0.05%를 수수료와 별도로 뺀다.
+- 3-3  선물: 격리(OKX 공식) 강제청산가, 유지증거금률(mmr), 배율·거래소 한도·확인 시각 기록.
+        한도를 확인하지 못했거나 한도 초과면 진입하지 않는다.
+- 5-1  append-only 원장: 감사 순번(seq) + 해시 체인(prev_hash) + 호가/수신 시각/잔고 스냅샷.
+- 6-5  MDD: 시작 500만원·매시 정각·체결 직후·매일 07:30·종료 09:00 평가 스냅샷의 고점 대비 최대 하락률.
+
+숫자 규칙: 중간 계산은 반올림하지 않는다(부동소수 그대로). 계약 수는 주문 단위(lotSz)로 내림(절사).
+원장·평가 표시만 원 단위로 반올림한다(원 단위 오차 ≤ 1원).
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+import os
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+KST = timezone(timedelta(hours=9))
+
+# 3-1 확정 수수료표 (일반계정 VIP0 할인 전 시장가, 주최자 확정 2026-12-28)
+FEE_RATES: dict[str, float] = {
+    "upbit": 0.0005,    # 업비트 KRW 0.05%
+    "bithumb": 0.0025,  # 빗썸 KRW 0.25%
+    "okx": 0.0005,      # OKX USDT 무기한 0.05%
+}
+EXTRA_RATE = 0.0005        # 3-2 편도 추가 비용 0.05%
+LEVEL_FRACTION = 0.10      # 2-3 호가 잔량 10% 상한
+ENTRY_MAX_AGE_MS = 5000    # 2-5 진입 5초 신선도
+ARB_SIMULTANEITY_MS = 2000  # 2-4 차익거래 양쪽 호가 동시성 (참고 상수)
+
+VENUES = ("upbit", "bithumb", "okx")
+EPS = 1e-9
+
+
+class Reject(Exception):
+    """규칙(음수 잔고·잔량 10% 상한·신선도·배율 등)으로 거래를 실행하지 않는다."""
+
+    def __init__(self, code: str, detail: Any = None):
+        super().__init__(code if detail is None else f"{code}: {detail}")
+        self.code = code
+        self.detail = detail
+
+
+# --------------------------------------------------------------------------
+# 시간·숫자 유틸 (예비 엔진 jene/engine.py 와 같은 규약)
+# --------------------------------------------------------------------------
+def to_kst(dt: datetime | str) -> datetime:
+    if isinstance(dt, str):
+        dt = datetime.fromisoformat(dt)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=KST)
+    return dt.astimezone(KST)
+
+
+def iso_kst(dt: datetime | str) -> str:
+    return to_kst(dt).isoformat(timespec="seconds")
+
+
+def ts_ms(dt: datetime | str) -> int:
+    return int(round(to_kst(dt).timestamp() * 1000))
+
+
+def floor_step(x: float, step: float) -> float:
+    """주문 단위(step)로 내림(절사). 부동소수 오차는 1e-9 완충."""
+    if not step or step <= 0:
+        return float(x)
+    n = math.floor(float(x) / float(step) + 1e-9)
+    return round(n * float(step), 12)
+
+
+def fmt_px(px: float) -> str:
+    return f"{float(px):.12g}"
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def atomic_write_json(path: Path, obj: Any) -> None:
+    atomic_write_text(path, json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+
+
+# --------------------------------------------------------------------------
+# 호가 (Quote) · 호가 사용량 (10% 상한 · 갱신 전 재사용 금지)
+# --------------------------------------------------------------------------
+def make_quote(venue: str, symbol: str, kind: str, asks: list, bids: list,
+               ts_ms_: int, recv_ms: int, seq: Any = None) -> dict:
+    """asks: [[price, size], ...] 오름차순, bids: [[price, size], ...] 내림차순."""
+    a = [[float(p), float(s)] for p, s in asks if float(s) > 0 and float(p) > 0]
+    b = [[float(p), float(s)] for p, s in bids if float(s) > 0 and float(p) > 0]
+    a.sort(key=lambda x: x[0])
+    b.sort(key=lambda x: -x[0])
+    q = {
+        "quote_id": f"{venue}:{symbol}:{int(ts_ms_)}:{seq if seq is not None else ''}",
+        "venue": venue, "symbol": symbol, "kind": kind,
+        "ts_ms": int(ts_ms_), "recv_ms": int(recv_ms),
+        "asks": a, "bids": b, "seq": seq,
+    }
+    return q
+
+
+class QuoteBook:
+    """한 회차(또는 시험 시나리오)의 호가 스냅샷과 단계별 사용량.
+
+    사용량 규칙(2-3): 단계 가격마다 min(보이는 잔량의 10%, 남은 필요량)만 쓴다.
+    새 호가가 들어올 때, 같은 가격의 표시 잔량이 이전과 정확히 같으면 사용량을 그대로 이어 붙인다
+    ("갱신 전 재사용 금지"). 잔량이 바뀌었거나 새 가격이면 사용량을 0에서 새로 시작한다.
+    """
+
+    def __init__(self, level_fraction: float = LEVEL_FRACTION):
+        self.level_fraction = float(level_fraction)
+        self.quotes: dict[tuple[str, str], dict] = {}
+        self.usage: dict[tuple[str, str], dict] = {}
+
+    def put(self, quote: dict) -> None:
+        key = (quote["venue"], quote["symbol"])
+        prev = self.usage.get(key, {"ask": {}, "bid": {}})
+        nu: dict[str, dict] = {"ask": {}, "bid": {}}
+        for side_name, levels in (("ask", quote["asks"]), ("bid", quote["bids"])):
+            for px, sz in levels:
+                pk = fmt_px(px)
+                old = prev.get(side_name, {}).get(pk)
+                if old is not None and abs(old["size"] - sz) <= 1e-12 * max(1.0, abs(sz)):
+                    used = old["used"]
+                else:
+                    used = 0.0
+                nu[side_name][pk] = {"size": sz, "used": used}
+        self.usage[key] = nu
+        self.quotes[key] = quote
+
+    def get(self, venue: str, symbol: str) -> dict | None:
+        return self.quotes.get((venue, symbol))
+
+    def used_at(self, venue: str, symbol: str, side_name: str, price: float) -> float:
+        u = self.usage.get((venue, symbol), {}).get(side_name, {}).get(fmt_px(price))
+        return float(u["used"]) if u else 0.0
+
+    def walk(self, venue: str, symbol: str, side: str, qty: float, now_ms: int,
+             is_entry: bool = True, max_age_ms: int = ENTRY_MAX_AGE_MS,
+             commit: bool = False, from_book: bool = True) -> dict:
+        """실제 호가 단계를 소화하는 체결 시뮬레이션.
+
+        side: "buy" → 매도호가(asks) 소화 / "sell" → 매수호가(bids) 소화
+        qty: 살(팔) 코인 수량 (선물은 계약수×ctVal 로 환산한 코인 수량).
+        반환: {"ok": bool, "reject": code|None, "filled", "notional", "vwap", "levels", "partial", ...}
+        """
+        q = self.quotes.get((venue, symbol))
+        if q is None:
+            return {"ok": False, "reject": "NO_QUOTE", "filled": 0.0, "notional": 0.0, "vwap": 0.0,
+                    "levels": [], "partial": True, "requested": float(qty)}
+        age = int(now_ms) - int(q["recv_ms"])
+        base = {"quote_id": q["quote_id"], "quote_ts_ms": q["ts_ms"], "quote_recv_ms": q["recv_ms"],
+                "age_ms": age, "requested": float(qty)}
+        if is_entry and age > int(max_age_ms):
+            return {"ok": False, "reject": "STALE_QUOTE", "filled": 0.0, "notional": 0.0, "vwap": 0.0,
+                    "levels": [], "partial": True, **base}
+        if qty <= 0:
+            return {"ok": False, "reject": "ZERO_QTY", "filled": 0.0, "notional": 0.0, "vwap": 0.0,
+                    "levels": [], "partial": True, **base}
+        side_name = "ask" if side == "buy" else "bid"
+        key = (venue, symbol)
+        levels = q["asks"] if side == "buy" else q["bids"]
+        usage = self.usage.setdefault(key, {"ask": {}, "bid": {}}).setdefault(side_name, {})
+        remaining = float(qty)
+        filled = 0.0
+        notional = 0.0
+        detail: list[dict] = []
+        tol = max(float(qty) * 1e-9, 1e-12)
+        for i, (px, sz) in enumerate(levels):
+            if remaining <= tol:
+                break
+            pk = fmt_px(px)
+            u = usage.get(pk)
+            if u is None or abs(u["size"] - sz) > 1e-12 * max(1.0, abs(sz)):
+                u = {"size": sz, "used": 0.0}
+                usage[pk] = u
+            cap = self.level_fraction * sz - float(u["used"])
+            if cap <= tol:
+                continue
+            take = min(remaining, cap)
+            u["used"] = float(u["used"]) + take
+            filled += take
+            notional += take * px
+            detail.append({"level": i, "price": px, "visible": sz, "used_before": round(u["used"] - take, 12),
+                           "taken": take})
+            remaining -= take
+        partial = remaining > tol
+        if filled <= tol:
+            return {"ok": False, "reject": "NO_LIQUIDITY_AT_10PCT", "filled": 0.0, "notional": 0.0, "vwap": 0.0,
+                    "levels": detail, "partial": True, **base}
+        return {"ok": True, "reject": None, "filled": filled, "notional": notional,
+                "vwap": notional / filled, "levels": detail, "partial": partial, "remaining": max(remaining, 0.0),
+                **base}
+
+    # 사용량 되돌리기: Book 은 주문 전 `copy.deepcopy(qs.usage[key])` 를 떠 두고, 거절되면
+    # 그 값으로 usage[key] 를 되돌린다(거절 = 호가 미소모). 정상 체결이면 walk 가 갱신한
+    # 사용량이 그대로 남는다.
+
+
+# --------------------------------------------------------------------------
+# append-only 원장 (감사 순번 + 해시 체인)
+# --------------------------------------------------------------------------
+def canonical(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def row_hash(row_without_hash: dict) -> str:
+    return hashlib.sha256(canonical(row_without_hash).encode("utf-8")).hexdigest()
+
+
+class Ledger:
+    GENESIS = "GENESIS"
+
+    def __init__(self, path: str | Path | None = None):
+        self.path = Path(path) if path is not None else None
+        self.rows: list[dict] = []
+
+    # ---- 파일 ----
+    def load(self) -> "Ledger":
+        self.rows = []
+        if self.path is not None and self.path.exists():
+            with open(self.path, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line:
+                        self.rows.append(json.loads(line))
+        return self
+
+    def append(self, row: dict) -> dict:
+        r = copy.deepcopy(row)
+        r.pop("hash", None)
+        prev = self.rows[-1] if self.rows else None
+        r["seq"] = (int(prev["seq"]) + 1) if prev else 1
+        r["prev_hash"] = prev["hash"] if prev else self.GENESIS
+        r["hash"] = row_hash(r)
+        if self.path is not None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+        self.rows.append(r)
+        return r
+
+    def append_correction(self, target_seq: int, note: str, now_kst: str, correction: dict | None = None) -> dict:
+        """기존 줄은 고치지 않고 정정 줄을 더한다(5-1 append-only)."""
+        return self.append({"type": "correction", "ts_kst": now_kst, "target_seq": int(target_seq),
+                            "note": note, "correction": correction or {}})
+
+    # ---- 검증 ----
+    @staticmethod
+    def verify_rows(rows: list[dict]) -> dict:
+        """해시 체인·감사 순번 연속성 검사."""
+        errors: list[str] = []
+        prev_hash = Ledger.GENESIS
+        for i, r in enumerate(rows):
+            if int(r.get("seq", -1)) != i + 1:
+                errors.append(f"seq 불연속: {i + 1}번째 줄 seq={r.get('seq')}")
+            if r.get("prev_hash") != prev_hash:
+                errors.append(f"prev_hash 불일치: seq={r.get('seq')}")
+            body = {k: v for k, v in r.items() if k != "hash"}
+            if row_hash(body) != r.get("hash"):
+                errors.append(f"hash 불일치: seq={r.get('seq')}")
+            prev_hash = r.get("hash", "")
+        return {"ok": not errors, "rows": len(rows), "errors": errors}
+
+    def verify(self) -> dict:
+        return self.verify_rows(self.rows)
+
+
+# --------------------------------------------------------------------------
+# 통합 원장(Book) — 500만원 단일 원장, 거래소별 현금·코인·증거금
+# --------------------------------------------------------------------------
+def new_book_state() -> dict:
+    return {
+        "venues": {
+            "upbit": {"KRW": 0.0, "USDT": 0.0, "coins": {}},
+            "bithumb": {"KRW": 0.0, "USDT": 0.0, "coins": {}},
+            "okx": {"KRW": 0.0, "USDT": 0.0, "coins": {}},
+        },
+        "positions": {},   # "okx:BTC-USDT-SWAP" → perp position
+        "transit": [],     # [{"id","asset","amount","to_venue","from_venue","eta_ms","created_ms"}]
+        "totals": {"fees_krw": 0.0, "extra_krw": 0.0, "realized_krw": 0.0, "funding_krw": 0.0,
+                   "fees_usdt": 0.0, "extra_usdt": 0.0, "realized_usdt": 0.0, "funding_usdt": 0.0},
+        "peak_equity_krw": 0.0,
+        "mdd_pct": 0.0,
+        "last_equity_krw": 0.0,
+        "counts": {"fills": 0, "closed": 0, "wins": 0, "losses": 0},
+    }
+
+
+def perp_liquidation_price(side: str, entry_px: float, size_coin: float, margin_usdt: float,
+                           mmr: float, fee_rate: float) -> float:
+    """OKX USDT 무기한선물 격리 추정 강제청산가 (OKX 공개 공식).
+
+    롱 : (M − n·P) / (n·(mmr + fee − 1))
+    숏 : (M + n·P) / (n·(mmr + fee + 1))
+    n = 코인 수량(size_coin), P = 진입가, M = 격리 증거금.
+    """
+    n = float(size_coin)
+    if n <= 0:
+        return 0.0
+    sign = 1.0 if side == "short" else -1.0
+    den = n * (mmr + fee_rate + sign)
+    if abs(den) < 1e-18:
+        return 0.0
+    num = (margin_usdt + n * entry_px) if side == "short" else (margin_usdt - n * entry_px)
+    return round(num / den, 10)
+
+
+class Book:
+    """본선 통합 원장. 모든 잔고 변동은 여기서만 일어나고 원장에 append 된다."""
+
+    def __init__(self, state: dict | None = None, ledger: Ledger | None = None,
+                 fee_rates: dict | None = None, extra_rate: float = EXTRA_RATE,
+                 level_fraction: float = LEVEL_FRACTION):
+        self.state = state if state is not None else new_book_state()
+        # 구버전 상태에 키가 없을 수 있어 보강
+        base = new_book_state()
+        for k, v in base.items():
+            self.state.setdefault(k, copy.deepcopy(v))
+        for v in VENUES:
+            self.state["venues"].setdefault(v, {"KRW": 0.0, "USDT": 0.0, "coins": {}})
+            self.state["venues"][v].setdefault("KRW", 0.0)
+            self.state["venues"][v].setdefault("USDT", 0.0)
+            self.state["venues"][v].setdefault("coins", {})
+        for k, v in base["totals"].items():
+            self.state["totals"].setdefault(k, v)
+        for k, v in base["counts"].items():
+            self.state["counts"].setdefault(k, v)
+        self.ledger = ledger
+        self.fee_rates = dict(FEE_RATES)
+        if fee_rates:
+            self.fee_rates.update({k: float(v) for k, v in fee_rates.items()})
+        self.extra_rate = float(extra_rate)
+        self.level_fraction = float(level_fraction)
+
+    # ---------- 내부 도우미 ----------
+    def _fx(self, fx_info: dict | float) -> float:
+        return float(fx_info["fx_krw"]) if isinstance(fx_info, dict) else float(fx_info)
+
+    def _fx_meta(self, fx_info: dict | float) -> dict:
+        if isinstance(fx_info, dict):
+            return {k: fx_info.get(k) for k in ("fx_krw", "source", "candle_kst", "candle_ts_ms", "fallback")}
+        return {"fx_krw": float(fx_info)}
+
+    def _row(self, kind: str, now: datetime | str, **kw) -> dict:
+        row = {"type": kind, "ts_kst": iso_kst(now) if not isinstance(now, str) else now}
+        row.update(kw)
+        if self.ledger is not None:
+            return self.ledger.append(row)
+        return row
+
+    def _snap_quote(self, qs: QuoteBook, venue: str, symbol: str) -> dict | None:
+        """거절 시 호가 사용량 되돌리기용: 사용량 상태를 값으로 복사해 둔다."""
+        key = (venue, symbol)
+        return copy.deepcopy(qs.usage.get(key))
+
+    @staticmethod
+    def _restore_quote(qs: QuoteBook, venue: str, symbol: str, usage_snapshot: dict | None) -> None:
+        if usage_snapshot is None:
+            return
+        qs.usage[(venue, symbol)] = usage_snapshot
+
+    def balances_view(self) -> dict:
+        return {
+            "venues": copy.deepcopy(self.state["venues"]),
+            "positions": {k: {kk: p.get(kk) for kk in (
+                "side", "contracts", "ct_val", "size_coin", "entry_px_usdt", "margin_usdt",
+                "margin_mode", "leverage", "funding_usdt", "opened_ms")} for k, p in self.state["positions"].items()},
+            "transit": copy.deepcopy(self.state["transit"]),
+        }
+
+    def asset_balance(self, venue: str, asset: str) -> float:
+        b = self.state["venues"][venue]
+        if asset == "KRW":
+            return float(b["KRW"])
+        if asset == "USDT":
+            return float(b["USDT"])
+        return float(b["coins"].get(asset, 0.0))
+
+    def _add_asset(self, venue: str, asset: str, delta: float) -> None:
+        b = self.state["venues"][venue]
+        if asset == "KRW":
+            b["KRW"] = float(b["KRW"]) + delta
+        elif asset == "USDT":
+            b["USDT"] = float(b["USDT"]) + delta
+        else:
+            b["coins"][asset] = float(b["coins"].get(asset, 0.0)) + delta
+            if abs(b["coins"][asset]) < 1e-12:
+                b["coins"].pop(asset, None)
+
+    # ---------- 1. 입금(라운드 시작 전액 현금) ----------
+    def deposit(self, venue: str, asset: str, amount: float, now: datetime | str, reason: str = "ROUND_INIT") -> dict:
+        if amount <= 0:
+            raise Reject("NON_POSITIVE_DEPOSIT")
+        self._add_asset(venue, asset, float(amount))
+        return self._row("deposit", now, venue=venue, asset=asset, amount=float(amount), reason=reason,
+                         balances_after=self.balances_view())
+
+    # ---------- 2. 현물 체결 ----------
+    def spot_buy(self, venue: str, symbol: str, qty: float, qs: QuoteBook, now: datetime, fx_info,
+                 reason: str = "ENTRY", is_entry: bool = True, max_age_ms: int = ENTRY_MAX_AGE_MS,
+                 now_ms: int | None = None, note: str = "", lot_step: float = 0.0,
+                 check_cash: bool = True, extra: dict | None = None) -> dict:
+        """현물 매수. symbol 예: 'KRW-BTC' → 코인 BTC. 수량은 코인 수량(qty)."""
+        now_ms = ts_ms(now) if now_ms is None else int(now_ms)
+        fx = self._fx(fx_info)
+        coin = symbol.split("-")[-1].upper()
+        q = qty if not lot_step else floor_step(qty, lot_step)
+        usage_before = self._snap_quote(qs, venue, symbol)
+        res = qs.walk(venue, symbol, "buy", q, now_ms, is_entry=is_entry, max_age_ms=max_age_ms)
+        if not res.get("ok"):
+            self._restore_quote(qs, venue, symbol, usage_before)
+            raise Reject(res.get("reject") or "NO_FILL", {"venue": venue, "symbol": symbol, "qty": q})
+        notional = res["notional"]
+        fee_rate = self.fee_rates[venue]
+        fee = notional * fee_rate
+        extra_cost = notional * self.extra_rate
+        total = notional + fee + extra_cost
+        bal = float(self.state["venues"][venue]["KRW"])
+        if bal + 1e-7 < total:
+            self._restore_quote(qs, venue, symbol, usage_before)
+            raise Reject("INSUFFICIENT_CASH", {"need": total, "have": bal})
+        self._add_asset(venue, "KRW", -total)
+        self._add_asset(venue, coin, res["filled"])
+        self.state["totals"]["fees_krw"] += fee * 1.0
+        self.state["totals"]["extra_krw"] += extra_cost
+        self.state["counts"]["fills"] += 1
+        row = self._row(
+            "trade", now, trade_kind="spot_buy", venue=venue, symbol=symbol, coin=coin, side="buy",
+            qty=res["filled"], requested=q, price=res["vwap"], notional=notional,
+            fee=round(fee, 8), fee_rate=fee_rate, extra_cost=round(extra_cost, 8), extra_rate=self.extra_rate,
+            total_cost=total, levels=res["levels"], partial=bool(res["partial"]),
+            quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
+            age_ms=res["age_ms"], fx_krw=fx, reason=reason, note=note,
+            balances_after=self.balances_view(), **(extra or {}))
+        return row
+
+    def spot_sell(self, venue: str, symbol: str, qty: float, qs: QuoteBook, now: datetime, fx_info,
+                  reason: str = "EXIT", is_entry: bool = False, max_age_ms: int = ENTRY_MAX_AGE_MS,
+                  now_ms: int | None = None, note: str = "", lot_step: float = 0.0,
+                  extra: dict | None = None) -> dict:
+        """현물 매도. 보유 코인이 모자라면 거절(1-4: 없는 코인을 팔 수 없음)."""
+        now_ms = ts_ms(now) if now_ms is None else int(now_ms)
+        fx = self._fx(fx_info)
+        coin = symbol.split("-")[-1].upper()
+        q = qty if not lot_step else floor_step(qty, lot_step)
+        held = float(self.state["venues"][venue]["coins"].get(coin, 0.0))
+        if q <= 0:
+            raise Reject("ZERO_QTY")
+        if held + 1e-9 < q:
+            raise Reject("INSUFFICIENT_COIN", {"need": q, "have": held, "coin": coin})
+        usage_before = self._snap_quote(qs, venue, symbol)
+        res = qs.walk(venue, symbol, "sell", q, now_ms, is_entry=is_entry, max_age_ms=max_age_ms)
+        if not res.get("ok"):
+            self._restore_quote(qs, venue, symbol, usage_before)
+            raise Reject(res.get("reject") or "NO_FILL", {"venue": venue, "symbol": symbol, "qty": q})
+        notional = res["notional"]
+        fee_rate = self.fee_rates[venue]
+        fee = notional * fee_rate
+        extra_cost = notional * self.extra_rate
+        proceeds = notional - fee - extra_cost
+        self._add_asset(venue, coin, -res["filled"])
+        self._add_asset(venue, "KRW", proceeds)
+        self.state["totals"]["fees_krw"] += fee
+        self.state["totals"]["extra_krw"] += extra_cost
+        self.state["counts"]["fills"] += 1
+        row = self._row(
+            "trade", now, trade_kind="spot_sell", venue=venue, symbol=symbol, coin=coin, side="sell",
+            qty=res["filled"], requested=q, price=res["vwap"], notional=notional,
+            fee=round(fee, 8), fee_rate=fee_rate, extra_cost=round(extra_cost, 8), extra_rate=self.extra_rate,
+            proceeds=proceeds, levels=res["levels"], partial=bool(res["partial"]),
+            quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
+            age_ms=res["age_ms"], fx_krw=fx, reason=reason, note=note,
+            balances_after=self.balances_view(), **(extra or {}))
+        return row
+
+    # ---------- 3. 선물 체결 (OKX USDT 무기한, linear) ----------
+    def swap_open(self, venue: str, inst: str, side: str, contracts: float, leverage: float,
+                  qs: QuoteBook, now: datetime, fx_info, spec: dict, reason: str = "ENTRY",
+                  now_ms: int | None = None, note: str = "", max_age_ms: int = ENTRY_MAX_AGE_MS,
+                  margin_mode: str | None = None, extra: dict | None = None) -> dict:
+        """선물 진입. contracts 는 계약 수(주문 단위 lotSz 로 절사).
+
+        spec 필수 키: ct_val, lot_sz, min_sz, mmr, max_lever, lever_checked_ms, tier(선택), margin_mode(선택)
+        """
+        now_ms = ts_ms(now) if now_ms is None else int(now_ms)
+        fx = self._fx(fx_info)
+        if side not in ("long", "short"):
+            raise Reject("BAD_SIDE", side)
+        ct_val = float(spec.get("ct_val") or 0.0)
+        if ct_val <= 0:
+            raise Reject("NO_CT_VAL")
+        lot = float(spec.get("lot_sz") or 0.0)
+        min_sz = float(spec.get("min_sz") or 0.0)
+        c = floor_step(contracts, lot) if lot > 0 else float(contracts)
+        if c <= 0 or c < min_sz - 1e-12:
+            raise Reject("LOT_TOO_SMALL", {"contracts": c, "min_sz": min_sz, "lot_sz": lot})
+        lev = float(leverage)
+        max_lever = float(spec.get("max_lever") or 0.0)
+        checked_ms = int(spec.get("lever_checked_ms") or 0)
+        if max_lever <= 0 or checked_ms <= 0:
+            raise Reject("LEVERAGE_NOT_CHECKED")
+        if lev <= 0 or lev > max_lever + 1e-9:
+            raise Reject("LEVERAGE_EXCEEDS_EXCHANGE_MAX", {"leverage": lev, "max_lever": max_lever})
+        mmr = float(spec.get("mmr") or 0.0)
+        if mmr <= 0:
+            raise Reject("MMR_MISSING")
+        mm = margin_mode or spec.get("margin_mode") or "isolated"
+        if mm not in ("isolated", "cross"):
+            raise Reject("BAD_MARGIN_MODE", mm)
+        key = f"{venue}:{inst}"
+        if key in self.state["positions"]:
+            raise Reject("POSITION_EXISTS", key)
+        size_coin = c * ct_val
+        book_side = "buy" if side == "long" else "sell"
+        usage_before = self._snap_quote(qs, venue, inst)
+        res = qs.walk(venue, inst, book_side, size_coin, now_ms, is_entry=True, max_age_ms=max_age_ms)
+        if not res.get("ok"):
+            self._restore_quote(qs, venue, inst, usage_before)
+            raise Reject(res.get("reject") or "NO_FILL", {"inst": inst, "contracts": c})
+        # 부분 체결: 실제로 소화된 코인 수량만 포지션으로 잡는다 (10% 상한 때문에 모자랄 수 있음).
+        filled_coin = float(res["filled"])
+        c = round(filled_coin / ct_val, 12)
+        if lot > 0:
+            c = floor_step(c, lot)
+            filled_coin = round(c * ct_val, 12)
+        if c <= 0 or (min_sz > 0 and c < min_sz - 1e-12):
+            self._restore_quote(qs, venue, inst, usage_before)
+            raise Reject("FILLED_BELOW_MIN_SZ", {"contracts": c, "min_sz": min_sz})
+        size_coin = filled_coin
+        notional = res["notional"]
+        vwap = res["vwap"]
+        fee_rate = self.fee_rates[venue]
+        fee = notional * fee_rate
+        extra_cost = notional * self.extra_rate
+        margin = notional / lev
+        usdt = float(self.state["venues"][venue]["USDT"])
+        wallet_for_liq = usdt - fee - extra_cost
+        if mm == "isolated":
+            need = margin + fee + extra_cost
+            if usdt + 1e-7 < need:
+                self._restore_quote(qs, venue, inst, usage_before)
+                raise Reject("INSUFFICIENT_MARGIN", {"need": need, "have": usdt})
+            self._add_asset(venue, "USDT", -need)
+            liq_margin = margin
+        else:  # cross: 수수료만 지갑에서 빼고 지갑 전체가 증거금
+            need = fee + extra_cost
+            if usdt + 1e-7 < need:
+                self._restore_quote(qs, venue, inst, usage_before)
+                raise Reject("INSUFFICIENT_CASH", {"need": need, "have": usdt})
+            self._add_asset(venue, "USDT", -need)
+            liq_margin = wallet_for_liq
+        liq = perp_liquidation_price(side, vwap, size_coin, liq_margin, mmr, fee_rate)
+        pos = {
+            "venue": venue, "inst_id": inst, "coin": inst.split("-")[0].upper(), "side": side,
+            "contracts": c, "ct_val": ct_val, "lot_sz": lot, "min_sz": min_sz, "size_coin": size_coin,
+            "entry_px_usdt": vwap, "entry_px_eff_usdt": vwap,
+            "leverage": lev, "mmr": mmr, "max_lever": max_lever, "lever_checked_ms": checked_ms,
+            "tier": spec.get("tier"), "margin_mode": mm, "margin_usdt": margin if mm == "isolated" else 0.0,
+            "funding_usdt": 0.0, "last_funding_ms": now_ms, "opened_ms": now_ms, "opened_at_kst": iso_kst(now),
+            "liq_px_usdt": liq, "stop_px_usdt": None, "extreme_px_usdt": vwap, "mark_px_usdt": vwap,
+            "tp1_done": False,
+        }
+        self.state["positions"][key] = pos
+        self.state["totals"]["fees_usdt"] += fee
+        self.state["totals"]["extra_usdt"] += extra_cost
+        self.state["counts"]["fills"] += 1
+        row = self._row(
+            "trade", now, trade_kind="swap_open", venue=venue, symbol=inst, coin=pos["coin"], side=book_side,
+            position_side=side, contracts=c, ct_val=ct_val, qty=size_coin, price=vwap, notional=notional,
+            notional_usdt=notional, fee_usdt=round(fee, 8), fee_rate=fee_rate,
+            extra_usdt=round(extra_cost, 8), extra_rate=self.extra_rate,
+            margin_usdt=round(margin, 8) if mm == "isolated" else None, margin_mode=mm,
+            leverage=lev, max_lever=max_lever, lever_checked_ms=checked_ms, mmr=mmr, tier=spec.get("tier"),
+            liquidation_price=liq, levels=res["levels"], partial=bool(res["partial"]),
+            quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
+            age_ms=res["age_ms"], fx_krw=fx, reason=reason, note=note,
+            balances_after=self.balances_view(), **(extra or {}))
+        return row
+
+    def swap_close(self, venue: str, inst: str, contracts: float, qs: QuoteBook, now: datetime, fx_info,
+                   reason: str = "EXIT", now_ms: int | None = None, note: str = "",
+                   max_age_ms: int = 24 * 3600 * 1000, is_entry: bool = False,
+                   extra: dict | None = None) -> dict:
+        """선물 청산(부분 청산 가능). contracts 를 생략하거나 보유보다 크면 전량 청산."""
+        now_ms = ts_ms(now) if now_ms is None else int(now_ms)
+        fx = self._fx(fx_info)
+        key = f"{venue}:{inst}"
+        pos = self.state["positions"].get(key)
+        if pos is None:
+            raise Reject("NO_POSITION", key)
+        lot = float(pos.get("lot_sz") or 0.0)
+        c = floor_step(contracts, lot) if lot > 0 else float(contracts)
+        held_c = float(pos["contracts"])
+        if c <= 0:
+            raise Reject("ZERO_QTY")
+        closed = False
+        if c >= held_c - 1e-9:
+            c = held_c
+            closed = True
+        frac = c / held_c
+        ct_val = float(pos["ct_val"])
+        size = c * ct_val
+        side = pos["side"]
+        sign = -1.0 if side == "short" else 1.0
+        book_side = "sell" if side == "long" else "buy"
+        usage_before = self._snap_quote(qs, venue, inst)
+        res = qs.walk(venue, inst, book_side, size, now_ms, is_entry=is_entry, max_age_ms=max_age_ms)
+        if not res.get("ok"):
+            self._restore_quote(qs, venue, inst, usage_before)
+            raise Reject(res.get("reject") or "NO_FILL", {"inst": inst, "contracts": c})
+        # 부분 체결: 실제 소화된 수량만큼만 청산한다.
+        filled_coin = float(res["filled"])
+        c = round(filled_coin / ct_val, 12)
+        if lot > 0:
+            c = floor_step(c, lot)
+            filled_coin = round(c * ct_val, 12)
+        if c <= 0:
+            self._restore_quote(qs, venue, inst, usage_before)
+            raise Reject("FILLED_BELOW_LOT", {"contracts": c})
+        size = filled_coin
+        closed = c >= held_c - 1e-9
+        if closed:
+            c = held_c
+            size = round(held_c * ct_val, 12)
+        frac = c / held_c
+        notional = res["notional"]
+        exit_vwap = res["vwap"]
+        fee_rate = self.fee_rates[venue]
+        fee = notional * fee_rate
+        extra_cost = notional * self.extra_rate
+        upnl = sign * (exit_vwap - float(pos["entry_px_usdt"])) * size
+        funding_part = float(pos.get("funding_usdt", 0.0)) * frac
+        realized = upnl + funding_part - fee - extra_cost
+        mm = pos["margin_mode"]
+        if mm == "isolated":
+            margin_rel = float(pos["margin_usdt"]) * frac
+            self._add_asset(venue, "USDT", margin_rel + realized)
+        else:
+            margin_rel = 0.0
+            self._add_asset(venue, "USDT", realized)
+        # 포지션 갱신
+        if closed:
+            self.state["positions"].pop(key, None)
+        else:
+            pos["contracts"] = round(held_c - c, 12)
+            pos["size_coin"] = round(float(pos["size_coin"]) - size, 12)
+            pos["margin_usdt"] = round(float(pos["margin_usdt"]) - margin_rel, 12)
+            pos["funding_usdt"] = round(float(pos["funding_usdt"]) - funding_part, 12)
+        self.state["totals"]["fees_usdt"] += fee
+        self.state["totals"]["extra_usdt"] += extra_cost
+        self.state["totals"]["realized_usdt"] += realized
+        self.state["totals"]["realized_krw"] += realized * fx
+        self.state["counts"]["fills"] += 1
+        if closed:
+            self.state["counts"]["closed"] += 1
+            if realized > 0:
+                self.state["counts"]["wins"] += 1
+            else:
+                self.state["counts"]["losses"] += 1
+        row = self._row(
+            "trade", now, trade_kind="swap_close", venue=venue, symbol=inst, coin=pos["coin"], side=book_side,
+            position_side=side, contracts=c, ct_val=ct_val, qty=size, price=exit_vwap, notional=notional,
+            fee_usdt=round(fee, 8), fee_rate=fee_rate, extra_usdt=round(extra_cost, 8), extra_rate=self.extra_rate,
+            margin_release_usdt=round(margin_rel, 8), upnl_usdt=round(upnl, 8),
+            funding_part_usdt=round(funding_part, 8), realized_usdt=round(realized, 8),
+            realized_krw=round(realized * fx, 4), fraction=round(frac, 8), closed=closed,
+            leverage=pos["leverage"], liquidation_price=pos["liq_px_usdt"], level_checked_ms=pos["lever_checked_ms"],
+            levels=res["levels"], partial=bool(res["partial"]), quote_id=res["quote_id"],
+            quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"], age_ms=res["age_ms"],
+            fx_krw=fx, reason=reason, note=note, balances_after=self.balances_view(), **(extra or {}))
+        return row
+
+    # ---------- 4. 펀딩 정산 (실현 펀딩률 · 정산 시각) ----------
+    def settle_funding(self, venue: str, inst: str, funding_time_ms: int, realized_rate: float,
+                       mark_px: float, now: datetime, fx_info, note: str = "") -> dict:
+        """OKX funding-rate-history 의 실현율(realizedRate)로 정산. 양수 요율이면 롱이 지급·숏이 수취."""
+        fx = self._fx(fx_info)
+        key = f"{venue}:{inst}"
+        pos = self.state["positions"].get(key)
+        if pos is None:
+            raise Reject("NO_POSITION", key)
+        sign = -1.0 if pos["side"] == "short" else 1.0
+        notional_usd = float(pos["size_coin"]) * float(mark_px)
+        amount = -sign * notional_usd * float(realized_rate)
+        pos["funding_usdt"] = float(pos.get("funding_usdt", 0.0)) + amount
+        pos["last_funding_ms"] = max(int(pos.get("last_funding_ms") or 0), int(funding_time_ms))
+        self.state["totals"]["funding_usdt"] += amount
+        self.state["totals"]["funding_krw"] += amount * fx
+        ft_kst = datetime.fromtimestamp(int(funding_time_ms) / 1000.0, KST)
+        return self._row(
+            "funding", now, venue=venue, symbol=inst, coin=pos["coin"], position_side=pos["side"],
+            funding_time_ms=int(funding_time_ms), funding_time_kst=iso_kst(ft_kst),
+            realized_rate=float(realized_rate), mark_px=float(mark_px), notional_usd=notional_usd,
+            amount_usdt=round(amount, 10), amount_krw=round(amount * fx, 6), fx_krw=fx, note=note,
+            balances_after=self.balances_view())
+
+    # ---------- 5. 강제청산 ----------
+    def check_liquidation(self, marks: dict, now: datetime, fx_info) -> list[dict]:
+        """보유 선물 포지션의 강제청산 판정. marks: 'okx:INST' 또는 INST 또는 inst_id → 표시가격(USDT)."""
+        fx = self._fx(fx_info)
+        out: list[dict] = []
+        for key in list(self.state["positions"].keys()):
+            pos = self.state["positions"][key]
+            inst = pos["inst_id"]
+            mk = marks.get(key) or marks.get(inst) or marks.get(f"okx:{inst}")
+            if mk is None:
+                continue
+            mk = float(mk)
+            pos["mark_px_usdt"] = mk
+            side = pos["side"]
+            sign = -1.0 if side == "short" else 1.0
+            hit = False
+            if pos["margin_mode"] == "isolated":
+                liq = float(pos["liq_px_usdt"])
+                if side == "long" and mk <= liq:
+                    hit = True
+                elif side == "short" and mk >= liq:
+                    hit = True
+            else:
+                venue = pos["venue"]
+                wallet = float(self.state["venues"][venue]["USDT"])
+                upnl = sign * (mk - float(pos["entry_px_usdt"])) * float(pos["size_coin"])
+                notional = float(pos["size_coin"]) * mk
+                if wallet + upnl + float(pos["funding_usdt"]) <= notional * (float(pos["mmr"]) + self.fee_rates[venue]):
+                    hit = True
+            if not hit:
+                continue
+            row = self._liquidate(key, pos, mk, now, fx, fx_info)
+            out.append(row)
+        return out
+
+    def _liquidate(self, key: str, pos: dict, mark_px: float, now: datetime, fx: float, fx_info) -> dict:
+        inst = pos["inst_id"]
+        venue = pos["venue"]
+        sign = -1.0 if pos["side"] == "short" else 1.0
+        if pos["margin_mode"] == "isolated":
+            # 격리: 그 포지션의 증거금을 전액 잃는다 (강제청산 = 전액 손실, 부분 청산 없음 / 보수 처리).
+            lost = float(pos["margin_usdt"])
+            returned = 0.0
+        else:
+            wallet = float(self.state["venues"][venue]["USDT"])
+            lost = max(wallet + float(pos.get("funding_usdt", 0.0)) + sign * (mark_px - float(pos["entry_px_usdt"])) * float(pos["size_coin"]), 0.0)
+            self.state["venues"][venue]["USDT"] = 0.0
+            returned = 0.0
+        self.state["totals"]["realized_krw"] -= lost * fx
+        self.state["totals"]["realized_usdt"] -= lost
+        self.state["positions"].pop(key, None)
+        self.state["counts"]["closed"] += 1
+        self.state["counts"]["losses"] += 1
+        row = self._row(
+            "liquidation", now, venue=venue, symbol=inst, coin=pos["coin"], position_side=pos["side"],
+            contracts=pos["contracts"], ct_val=pos["ct_val"], qty=pos["size_coin"],
+            entry_px_usdt=pos["entry_px_usdt"], mark_px_usdt=mark_px, liquidation_price=pos["liq_px_usdt"],
+            margin_mode=pos["margin_mode"], leverage=pos["leverage"], mmr=pos["mmr"],
+            max_lever=pos["max_lever"], lever_checked_ms=pos["lever_checked_ms"],
+            lost_usdt=round(lost, 8), lost_krw=round(lost * fx, 4), returned_usdt=returned, fx_krw=fx,
+            reason="LIQUIDATION", balances_after=self.balances_view())
+        return row
+
+    # ---------- 6. 거래소 간 전송 (전송 중 잠금) ----------
+    def transfer(self, from_venue: str, to_venue: str, asset: str, amount: float, fee: float,
+                 minutes: float, now: datetime, note: str = "") -> dict:
+        """출발 거래소에서 (amount + fee)를 즉시 빼고, amount 는 도착 시각(eta)까지 transit 에 잠근다."""
+        now_ms = ts_ms(now)
+        have = self.asset_balance(from_venue, asset)
+        if amount <= 0 or have + 1e-9 < amount + fee:
+            raise Reject("INSUFFICIENT_BALANCE", {"asset": asset, "need": amount + fee, "have": have})
+        self._add_asset(from_venue, asset, -(amount + fee))
+        eta_ms = now_ms + int(round(minutes * 60_000))
+        entry = {"id": f"tx-{now_ms}-{len(self.state['transit']) + 1}", "asset": asset, "amount": float(amount),
+                 "fee": float(fee), "from_venue": from_venue, "to_venue": to_venue,
+                 "created_ms": now_ms, "eta_ms": eta_ms}
+        self.state["transit"].append(entry)
+        return self._row("transfer_out", now, **entry,
+                         eta_kst=iso_kst(datetime.fromtimestamp(eta_ms / 1000.0, KST)),
+                         note=note, balances_after=self.balances_view())
+
+    def settle_transfers(self, now: datetime) -> list[dict]:
+        """도착 시각이 지난 전송을 도착 거래소 잔고로 옮긴다."""
+        now_ms = ts_ms(now)
+        out: list[dict] = []
+        arrived = [t for t in self.state["transit"] if int(t["eta_ms"]) <= now_ms]
+        keep = [t for t in self.state["transit"] if int(t["eta_ms"]) > now_ms]
+        self.state["transit"] = keep
+        for t in arrived:
+            self._add_asset(t["to_venue"], t["asset"], float(t["amount"]))
+            out.append(self._row("transfer_in", now, **{k: t[k] for k in (
+                "id", "asset", "amount", "fee", "from_venue", "to_venue", "created_ms", "eta_ms")},
+                balances_after=self.balances_view()))
+        return out
+
+    # ---------- 7. 평가 ----------
+    def valuation(self, marks: dict, fx_info) -> dict:
+        """평가금액 = Σ거래소 현금 + Σ현물 + Σ선물(증거금+미실현+펀딩누계)×환율 + 전송중(한 번만).
+
+        marks: {"upbit:BTC": KRW가격, "okx:BTC-USDT-SWAP": USDT 표시가격}
+               또는 {"BTC": KRW가격, "BTC-USDT-SWAP": USDT가격}. 없으면 취득단가로 대체.
+        """
+        fx = self._fx(fx_info)
+        venues_val: dict[str, float] = {}
+        coin_detail: list[dict] = []
+        total = 0.0
+        for v in VENUES:
+            b = self.state["venues"][v]
+            v_krw = float(b["KRW"]) + float(b["USDT"]) * fx
+            for coin, qty in (b.get("coins") or {}).items():
+                if abs(qty) <= 0:
+                    continue
+                mk = marks.get(f"{v}:{coin}")
+                if mk is None and v == "upbit":
+                    mk = marks.get(coin)
+                if mk is None:
+                    mk = 0.0
+                val = float(qty) * float(mk)
+                v_krw += val
+                coin_detail.append({"venue": v, "coin": coin, "qty": float(qty), "mark": float(mk), "value_krw": val})
+            venues_val[v] = v_krw
+            total += v_krw
+        pos_val = 0.0
+        pos_detail: list[dict] = []
+        for key, p in self.state["positions"].items():
+            inst = p["inst_id"]
+            mk = marks.get(key) or marks.get(inst) or marks.get(f"okx:{inst}")
+            if mk is None:
+                mk = float(p.get("mark_px_usdt") or p["entry_px_usdt"])
+            mk = float(mk)
+            sign = -1.0 if p["side"] == "short" else 1.0
+            upnl = sign * (mk - float(p["entry_px_usdt"])) * float(p["size_coin"])
+            fund = float(p.get("funding_usdt", 0.0))
+            if p["margin_mode"] == "isolated":
+                val_krw = (float(p["margin_usdt"]) + upnl + fund) * fx
+            else:
+                val_krw = (upnl + fund) * fx
+            pos_val += val_krw
+            pos_detail.append({"key": key, "side": p["side"], "size_coin": float(p["size_coin"]), "mark": mk,
+                               "upnl_usdt": upnl, "funding_usdt": fund, "margin_usdt": float(p.get("margin_usdt", 0.0)),
+                               "margin_mode": p["margin_mode"], "value_krw": val_krw})
+        transit_val = 0.0
+        for t in self.state["transit"]:
+            if t["asset"] == "USDT":
+                transit_val += float(t["amount"]) * fx
+            elif t["asset"] == "KRW":
+                transit_val += float(t["amount"])
+            else:
+                transit_val += float(t["amount"]) * float(marks.get(t["asset"], 0.0))
+        total += pos_val + transit_val
+        return {"equity_krw": total, "venues_krw": venues_val, "positions_krw": pos_val,
+                "transit_krw": transit_val, "coins": coin_detail, "positions": pos_detail, "fx_krw": fx}
+
+    # ---------- 8. MDD 스냅샷 ----------
+    def snapshot(self, kind: str, now: datetime | str, marks: dict, fx_info,
+                 scheduled_kst: str | None = None, note: str = "", extra: dict | None = None) -> dict:
+        """평가 스냅샷 1줄을 append 하고 고점·낙폭·MDD를 갱신한다.
+
+        kind: START / HOURLY / FILL / DAILY_0730 / END / MANUAL
+        """
+        val = self.valuation(marks, fx_info)
+        eq = float(val["equity_krw"])
+        peak = max(float(self.state.get("peak_equity_krw") or 0.0), eq)
+        dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
+        mdd = min(float(self.state.get("mdd_pct") or 0.0), dd)
+        self.state["peak_equity_krw"] = peak
+        self.state["mdd_pct"] = mdd
+        self.state["last_equity_krw"] = eq
+        meta = self._fx_meta(fx_info)
+        # 참고값: '모두 팔았을 때' 비용(수수료+추가비용) 추정 — 원칙 6-2 문구의 해석 차이를 투명하게 남긴다.
+        exit_cost = 0.0
+        for v in VENUES:
+            fee_r = float(self.fee_rates.get(v, 0.0)) + self.extra_rate
+            for coin, qty in (self.state["venues"][v].get("coins") or {}).items():
+                if abs(qty) <= 0:
+                    continue
+                mk = marks.get(f"{v}:{coin}", marks.get(coin, 0.0) if v == "upbit" else 0.0)
+                exit_cost += float(qty) * float(mk) * fee_r
+        for key, p in self.state["positions"].items():
+            mk = marks.get(key, marks.get(p["inst_id"], p.get("mark_px_usdt", 0.0)))
+            fee_r = float(self.fee_rates.get(p["venue"], 0.0)) + self.extra_rate
+            exit_cost += float(p["size_coin"]) * float(mk) * fee_r
+        row = self._row(
+            "snapshot", now, snapshot_kind=kind, scheduled_kst=scheduled_kst,
+            fx_krw=meta.get("fx_krw"), fx_source=meta.get("source"), fx_candle_kst=meta.get("candle_kst"),
+            fx_fallback=meta.get("fallback"),
+            equity_krw=round(eq, 6), equity_krw_rounded=int(round(eq)),
+            exit_cost_est_krw=round(exit_cost, 6), liquidation_equity_krw=round(eq - exit_cost, 6),
+            peak_equity_krw=round(peak, 6), drawdown_pct=round(dd, 6), mdd_pct=round(mdd, 6),
+            marks=copy.deepcopy(marks), balances=self.balances_view(), note=note, **(extra or {}))
+        return row
+
+
+# --------------------------------------------------------------------------
+# 예비 엔진과의 호환: 'isolated' 공식 강제청산가 함수 export
+# --------------------------------------------------------------------------
+__all__ = [
+    "KST", "FEE_RATES", "EXTRA_RATE", "LEVEL_FRACTION", "ENTRY_MAX_AGE_MS", "ARB_SIMULTANEITY_MS",
+    "Reject", "to_kst", "iso_kst", "ts_ms", "floor_step", "fmt_px", "atomic_write_text",
+    "atomic_write_json", "make_quote", "QuoteBook", "Ledger", "canonical", "row_hash",
+    "Book", "new_book_state", "perp_liquidation_price",
+]
