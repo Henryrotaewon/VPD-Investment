@@ -101,7 +101,7 @@ class Bot:
         if basis != "07:30":
             m["peak"] = max(m["peak"], eq); m["mdd"] = max(m["mdd"], 1 - eq / m["peak"])
         self.log("marks.jsonl", dict(basis=basis, at_kst=iso(at or now), time_kst=iso(now), ledger_n=self.b.s["n"], equity_krw=won(eq), usdtkrw=fx, close_prices=self.b.closes, how=how,
-                                     peak_krw=won(m["peak"]), max_drawdown_pct=round(m["mdd"] * 100, 4), dry_run=self.dry))
+                                     peak_krw=won(m["peak"]), drawdown_pct=round(max(0.0, 1 - eq / m["peak"]) * 100, 4), max_drawdown_pct=round(m["mdd"] * 100, 4), dry_run=self.dry))
 
     def after_fill(self, quotes):
         now = self.mk.now(); eq, by = self.equity(quotes); self.mark_equity(eq, by, now); self.point("체결 직후", eq, now, self.fx)
