@@ -1,0 +1,55 @@
+name: Claude Round 2 Alt Research
+# 현물과 차익매매 시험 (claude-round2 브랜치에서만). 공개 시세만 읽고 거래하지 않는다. run.txt 첫 줄이 할 일을 정한다.
+on:
+  push:
+    branches: [claude-round2]
+    paths: ['claude_round2/research/alt/run.txt']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: {what: '${{ steps.p.outputs.what }}', runs: '${{ steps.p.outputs.runs }}', py: '${{ steps.p.outputs.py }}'}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          { echo "what=$(sed -n 1p claude_round2/research/alt/run.txt)"; echo "runs=$(sed -n 2p claude_round2/research/alt/run.txt)"; echo "py=$(sed -n 3p claude_round2/research/alt/run.txt)"; } >> "$GITHUB_OUTPUT"
+  books:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'books')
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - run: claude_round2/open_ledger.sh claude-round2-books
+      - run: |
+          for i in 1 2 3 4 5 6 7 8 9 10 11; do
+            python3 claude_round2/research/alt/books.py "$RUNNER_TEMP/ledger" 1780 || true
+            cd "$RUNNER_TEMP/ledger" && git add -A && git commit -qm "호가 기록 $(TZ=Asia/Seoul date '+%F %H:%M')" && git push -q origin HEAD; cd - >/dev/null
+          done
+  candles:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'candles')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: {k: [spot5, pair1], s: [0, 1, 2, 3, 4, 5, 6, 7]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/candles.py ${{ matrix.k }} ${{ matrix.s }} 8 ${{ matrix.k }}_${{ matrix.s }}.npz
+      - uses: actions/upload-artifact@v4
+        with: {name: '${{ matrix.k }}_${{ matrix.s }}', path: '${{ matrix.k }}_${{ matrix.s }}.npz', retention-days: 30}
+  test:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'test')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p data; for r in ${{ needs.plan.outputs.runs }}; do gh run download "$r" -R "$GITHUB_REPOSITORY" -D "data/$r" || exit 1; done
+          python3 -m pip install -q numpy numba && python3 claude_round2/research/alt/${{ needs.plan.outputs.py }} data
+        env: {GH_TOKEN: '${{ github.token }}'}
