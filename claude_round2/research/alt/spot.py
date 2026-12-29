@@ -35,7 +35,7 @@ print(f"업비트 코인 {J}개, 준비 {time.time() - t00:.0f}s | 하루 거래
 
 @njit
 def spot(h0, O, H, L, C, S, OK, DV, SL, sm, thr, k, take, hrs, path):
-    w = 1.; q = e = best = st = fl = 0.; i = -1; nt = 0; held = 0; took = False
+    w = 1.; q = e = best = st = fl = last = 0.; i = -1; nt = 0; held = 0; took = False
     for b in range(h0 * 12, (h0 + hrs) * 12):
         h = b // 12 - 1
         if q == 0 and b % 12 == 0:
@@ -43,15 +43,17 @@ def spot(h0, O, H, L, C, S, OK, DV, SL, sm, thr, k, take, hrs, path):
             for x in range(S.shape[1]):
                 if OK[h, x] and S[h, x] >= bs: j = x; bs = S[h, x]
             if j >= 0 and np.isfinite(O[b, j]):
-                sl = SL[h, j] * sm; e = O[b, j] * (1 + sl); q = w / (e * 1.001); w = 0.; best = O[b, j]; st = min(.25, max(.015, DV[h, j] * k)); i = j; nt += 1; took = False; fl = 0.
+                sl = SL[h, j] * sm; e = O[b, j] * (1 + sl); q = w / (e * 1.001); w = 0.; best = O[b, j]; st = min(.25, max(.015, DV[h, j] * k)); i = j; last = e; nt += 1; took = False; fl = 0.
         if q > 0:
-            held += 1; c = C[b, i]; line = max(best * (1 - st), fl)
+            held += 1; c = C[b, i]
+            if not np.isfinite(c): c = last      # 하루 넘게 체결이 없거나 기록이 끊긴 날
+            last = c; line = max(best * (1 - st), fl)
             if L[b, i] <= line:
                 f = min(line, O[b, i]) * (1 - sl * 1.5); w += q * f * .999; q = 0.
             else:
                 if H[b, i] > best: best = H[b, i]
                 if take > 0 and not took and H[b, i] >= e * (1 + take * st): f = e * (1 + take * st) * (1 - sl); w += q * .5 * f * .999; q *= .5; took = True; fl = e * 1.004
-        if b % 12 == 11: path[(b - h0 * 12) // 12] = w + (q * C[b, i] * (1 - sl) * .999 if q > 0 else 0.)
+        if b % 12 == 11: path[(b - h0 * 12) // 12] = w + (q * last * (1 - sl) * .999 if q > 0 else 0.)
     return nt, held / (hrs * 12.)
 @njit(parallel=True)
 def spots(hs, O, H, L, C, S, OK, DV, SL, sm, thr, k, take, hrs):

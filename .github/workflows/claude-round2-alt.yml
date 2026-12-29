@@ -51,5 +51,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           mkdir -p data; for r in ${{ needs.plan.outputs.runs }}; do gh run download "$r" -R "$GITHUB_REPOSITORY" -D "data/$r" || exit 1; done
-          python3 -m pip install -q numpy numba && python3 claude_round2/research/alt/${{ needs.plan.outputs.py }} data
+          python3 -m pip install -q numpy numba && for p in ${{ needs.plan.outputs.py }}; do echo "=== $p"; python3 claude_round2/research/alt/$p data || exit 1; done
         env: {GH_TOKEN: '${{ github.token }}'}
