@@ -643,7 +643,7 @@
     "unit": 1
    },
    "status": "확정",
-   "basis_kst": "2026-12-29T21:22:50.162+09:00"
+   "basis_kst": "2026-12-29T21:22:51.860+09:00"
   },
   "marked": 1798545600000,
   "closed": false,
@@ -665,7 +665,7 @@
    "upbit": 0,
    "binance": 4614086
   },
-  "equity_at": 1798546970410,
+  "equity_at": 1798546971860,
   "csv": 0,
   "scan": null,
   "orders": 2,
