@@ -1,0 +1,947 @@
+{
+ "checked_kst": "2026-12-29T22:53:35.319+09:00",
+ "source": "www.okx.com 공개 API public/instruments, public/position-tiers",
+ "binance_table_date": "2026-11-30",
+ "symbols": {
+  "BTC-USDT-SWAP": {
+   "binance_contract": [
+    "BTCUSDT",
+    1
+   ],
+   "ctVal": "0.01",
+   "ctMult": "1",
+   "ctValCcy": "BTC",
+   "lotSz": "0.01",
+   "minSz": "0.01",
+   "lever": "100",
+   "price": 48303.8,
+   "order_step_usdt": 4.8304,
+   "okx_tier1": {
+    "maxSz": "1000",
+    "maxLever": "100",
+    "mmr": "0.004",
+    "imr": "0.01"
+   },
+   "binance_tier1": [
+    300000.0,
+    150.0,
+    0.004
+   ],
+   "used": [
+    {
+     "up_to_usdt": 300000,
+     "max_leverage": 100.0,
+     "mmr": 0.004
+    },
+    {
+     "up_to_usdt": 483038,
+     "max_leverage": 100.0,
+     "mmr": 0.005
+    },
+    {
+     "up_to_usdt": 800000,
+     "max_leverage": 66.66,
+     "mmr": 0.005
+    },
+    {
+     "up_to_usdt": 2415190,
+     "max_leverage": 66.66,
+     "mmr": 0.0065
+    }
+   ]
+  },
+  "ETH-USDT-SWAP": {
+   "binance_contract": [
+    "ETHUSDT",
+    1
+   ],
+   "ctVal": "0.1",
+   "ctMult": "1",
+   "ctValCcy": "ETH",
+   "lotSz": "0.01",
+   "minSz": "0.01",
+   "lever": "100",
+   "price": 1548.16,
+   "order_step_usdt": 1.5482,
+   "okx_tier1": {
+    "maxSz": "5000",
+    "maxLever": "100",
+    "mmr": "0.004",
+    "imr": "0.01"
+   },
+   "binance_tier1": [
+    300000.0,
+    150.0,
+    0.004
+   ],
+   "used": [
+    {
+     "up_to_usdt": 300000,
+     "max_leverage": 100.0,
+     "mmr": 0.004
+    },
+    {
+     "up_to_usdt": 774080,
+     "max_leverage": 100.0,
+     "mmr": 0.005
+    },
+    {
+     "up_to_usdt": 800000,
+     "max_leverage": 66.66,
+     "mmr": 0.005
+    },
+    {
+     "up_to_usdt": 1548160,
+     "max_leverage": 66.66,
+     "mmr": 0.0065
+    }
+   ]
+  },
+  "ZEC-USDT-SWAP": {
+   "binance_contract": [
+    "ZECUSDT",
+    1
+   ],
+   "ctVal": "0.01",
+   "ctMult": "1",
+   "ctValCcy": "ZEC",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "75",
+   "price": 822.03,
+   "order_step_usdt": 8.2203,
+   "okx_tier1": {
+    "maxSz": "21250",
+    "maxLever": "75",
+    "mmr": "0.004",
+    "imr": "0.0133"
+   },
+   "binance_tier1": [
+    20000.0,
+    75.0,
+    0.01
+   ],
+   "used": [
+    {
+     "up_to_usdt": 20000,
+     "max_leverage": 75.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 174681,
+     "max_leverage": 50.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 200000,
+     "max_leverage": 50.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 349363,
+     "max_leverage": 25.0,
+     "mmr": 0.02
+    }
+   ]
+  },
+  "HOME-USDT-SWAP": {
+   "binance_contract": [
+    "HOMEUSDT",
+    1
+   ],
+   "ctVal": "100",
+   "ctMult": "1",
+   "ctValCcy": "HOME",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "20",
+   "price": 0.01383,
+   "order_step_usdt": 1.383,
+   "okx_tier1": {
+    "maxSz": "6000",
+    "maxLever": "20",
+    "mmr": "0.0125",
+    "imr": "0.05"
+   },
+   "binance_tier1": [
+    5000.0,
+    50.0,
+    0.015
+   ],
+   "used": [
+    {
+     "up_to_usdt": 5000,
+     "max_leverage": 20.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 8298,
+     "max_leverage": 20.0,
+     "mmr": 0.025
+    },
+    {
+     "up_to_usdt": 10000,
+     "max_leverage": 15.0,
+     "mmr": 0.025
+    },
+    {
+     "up_to_usdt": 12447,
+     "max_leverage": 10.0,
+     "mmr": 0.05
+    }
+   ]
+  },
+  "SOL-USDT-SWAP": {
+   "binance_contract": [
+    "SOLUSDT",
+    1
+   ],
+   "ctVal": "1",
+   "ctMult": "1",
+   "ctValCcy": "SOL",
+   "lotSz": "0.01",
+   "minSz": "0.01",
+   "lever": "100",
+   "price": 59.52,
+   "order_step_usdt": 0.5952,
+   "okx_tier1": {
+    "maxSz": "5000",
+    "maxLever": "100",
+    "mmr": "0.004",
+    "imr": "0.01"
+   },
+   "binance_tier1": [
+    50000.0,
+    100.0,
+    0.005
+   ],
+   "used": [
+    {
+     "up_to_usdt": 50000,
+     "max_leverage": 100.0,
+     "mmr": 0.005
+    },
+    {
+     "up_to_usdt": 297600,
+     "max_leverage": 75.0,
+     "mmr": 0.0065
+    },
+    {
+     "up_to_usdt": 400000,
+     "max_leverage": 66.66,
+     "mmr": 0.0065
+    },
+    {
+     "up_to_usdt": 595200,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    }
+   ]
+  },
+  "XRP-USDT-SWAP": {
+   "binance_contract": [
+    "XRPUSDT",
+    1
+   ],
+   "ctVal": "100",
+   "ctMult": "1",
+   "ctValCcy": "XRP",
+   "lotSz": "0.01",
+   "minSz": "0.01",
+   "lever": "100",
+   "price": 0.7531,
+   "order_step_usdt": 0.7531,
+   "okx_tier1": {
+    "maxSz": "2500",
+    "maxLever": "100",
+    "mmr": "0.004",
+    "imr": "0.01"
+   },
+   "binance_tier1": [
+    40000.0,
+    100.0,
+    0.005
+   ],
+   "used": [
+    {
+     "up_to_usdt": 40000,
+     "max_leverage": 100.0,
+     "mmr": 0.005
+    },
+    {
+     "up_to_usdt": 80000,
+     "max_leverage": 75.0,
+     "mmr": 0.006
+    },
+    {
+     "up_to_usdt": 150000,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 188275,
+     "max_leverage": 40.0,
+     "mmr": 0.0125
+    }
+   ]
+  },
+  "STRK-USDT-SWAP": {
+   "binance_contract": [
+    "STRKUSDT",
+    1
+   ],
+   "ctVal": "1",
+   "ctMult": "1",
+   "ctValCcy": "STRK",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "50",
+   "price": 0.058,
+   "order_step_usdt": 0.058,
+   "okx_tier1": {
+    "maxSz": "800000",
+    "maxLever": "50",
+    "mmr": "0.0065",
+    "imr": "0.02"
+   },
+   "binance_tier1": [
+    5000.0,
+    75.0,
+    0.01
+   ],
+   "used": [
+    {
+     "up_to_usdt": 5000,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 10000,
+     "max_leverage": 50.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 46400,
+     "max_leverage": 25.0,
+     "mmr": 0.02
+    },
+    {
+     "up_to_usdt": 50000,
+     "max_leverage": 25.0,
+     "mmr": 0.02
+    }
+   ]
+  },
+  "DOGE-USDT-SWAP": {
+   "binance_contract": [
+    "DOGEUSDT",
+    1
+   ],
+   "ctVal": "1000",
+   "ctMult": "1",
+   "ctValCcy": "DOGE",
+   "lotSz": "0.01",
+   "minSz": "0.01",
+   "lever": "50",
+   "price": 0.04617,
+   "order_step_usdt": 0.4617,
+   "okx_tier1": {
+    "maxSz": "3000",
+    "maxLever": "50",
+    "mmr": "0.0065",
+    "imr": "0.02"
+   },
+   "binance_tier1": [
+    80000.0,
+    75.0,
+    0.0065
+   ],
+   "used": [
+    {
+     "up_to_usdt": 80000,
+     "max_leverage": 50.0,
+     "mmr": 0.0065
+    },
+    {
+     "up_to_usdt": 138510,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 150000,
+     "max_leverage": 40.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 277020,
+     "max_leverage": 40.0,
+     "mmr": 0.0125
+    }
+   ]
+  },
+  "BTW-USDT-SWAP": {
+   "binance_contract": [
+    "BTWUSDT",
+    1
+   ],
+   "ctVal": "1",
+   "ctMult": "1",
+   "ctValCcy": "BTW",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "10",
+   "price": 0.4474,
+   "order_step_usdt": 0.4474,
+   "okx_tier1": {
+    "maxSz": "4000",
+    "maxLever": "10",
+    "mmr": "0.02",
+    "imr": "0.1"
+   },
+   "binance_tier1": [
+    15000.0,
+    10.0,
+    0.05
+   ],
+   "used": [
+    {
+     "up_to_usdt": 1790,
+     "max_leverage": 10.0,
+     "mmr": 0.05
+    },
+    {
+     "up_to_usdt": 2684,
+     "max_leverage": 9.52,
+     "mmr": 0.05
+    },
+    {
+     "up_to_usdt": 3579,
+     "max_leverage": 9.09,
+     "mmr": 0.05
+    },
+    {
+     "up_to_usdt": 7158,
+     "max_leverage": 8.69,
+     "mmr": 0.05
+    }
+   ]
+  },
+  "HYPE-USDT-SWAP": {
+   "binance_contract": [
+    "HYPEUSDT",
+    1
+   ],
+   "ctVal": "0.1",
+   "ctMult": "1",
+   "ctValCcy": "HYPE",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "50",
+   "price": 67.558,
+   "order_step_usdt": 6.7558,
+   "okx_tier1": {
+    "maxSz": "25000",
+    "maxLever": "50",
+    "mmr": "0.0065",
+    "imr": "0.02"
+   },
+   "binance_tier1": [
+    20000.0,
+    75.0,
+    0.01
+   ],
+   "used": [
+    {
+     "up_to_usdt": 20000,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 168895,
+     "max_leverage": 50.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 200000,
+     "max_leverage": 40.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 337790,
+     "max_leverage": 25.0,
+     "mmr": 0.02
+    }
+   ]
+  },
+  "PUMP-USDT-SWAP": {
+   "binance_contract": [
+    "PUMPUSDT",
+    1
+   ],
+   "ctVal": "1000",
+   "ctMult": "1",
+   "ctValCcy": "PUMP",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "50",
+   "price": 0.003438,
+   "order_step_usdt": 3.438,
+   "okx_tier1": {
+    "maxSz": "18000",
+    "maxLever": "50",
+    "mmr": "0.0065",
+    "imr": "0.02"
+   },
+   "binance_tier1": [
+    20000.0,
+    75.0,
+    0.01
+   ],
+   "used": [
+    {
+     "up_to_usdt": 20000,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 61884,
+     "max_leverage": 50.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 123768,
+     "max_leverage": 40.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 200000,
+     "max_leverage": 20.0,
+     "mmr": 0.015
+    }
+   ]
+  },
+  "INIT-USDT-SWAP": {
+   "binance_contract": [
+    "INITUSDT",
+    1
+   ],
+   "ctVal": "10",
+   "ctMult": "1",
+   "ctValCcy": "INIT",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "10",
+   "price": 0.2326,
+   "order_step_usdt": 2.326,
+   "okx_tier1": {
+    "maxSz": "2250",
+    "maxLever": "10",
+    "mmr": "0.02",
+    "imr": "0.1"
+   },
+   "binance_tier1": [
+    5000.0,
+    25.0,
+    0.02
+   ],
+   "used": [
+    {
+     "up_to_usdt": 5000,
+     "max_leverage": 10.0,
+     "mmr": 0.02
+    },
+    {
+     "up_to_usdt": 5234,
+     "max_leverage": 10.0,
+     "mmr": 0.025
+    },
+    {
+     "up_to_usdt": 7850,
+     "max_leverage": 9.52,
+     "mmr": 0.03
+    },
+    {
+     "up_to_usdt": 10000,
+     "max_leverage": 9.09,
+     "mmr": 0.04
+    }
+   ]
+  },
+  "VVV-USDT-SWAP": {
+   "binance_contract": [
+    "VVVUSDT",
+    1
+   ],
+   "ctVal": "0.1",
+   "ctMult": "1",
+   "ctValCcy": "VVV",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "20",
+   "price": 38.593,
+   "order_step_usdt": 3.8593,
+   "okx_tier1": {
+    "maxSz": "11000",
+    "maxLever": "20",
+    "mmr": "0.0125",
+    "imr": "0.05"
+   },
+   "binance_tier1": [
+    5000.0,
+    25.0,
+    0.02
+   ],
+   "used": [
+    {
+     "up_to_usdt": 5000,
+     "max_leverage": 20.0,
+     "mmr": 0.02
+    },
+    {
+     "up_to_usdt": 10000,
+     "max_leverage": 20.0,
+     "mmr": 0.025
+    },
+    {
+     "up_to_usdt": 20000,
+     "max_leverage": 10.0,
+     "mmr": 0.05
+    },
+    {
+     "up_to_usdt": 42452,
+     "max_leverage": 5.0,
+     "mmr": 0.1
+    }
+   ]
+  },
+  "RIVER-USDT-SWAP": {
+   "binance_contract": [
+    "RIVERUSDT",
+    1
+   ],
+   "ctVal": "0.1",
+   "ctMult": "1",
+   "ctValCcy": "RIVER",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "20",
+   "price": 1.4508,
+   "order_step_usdt": 0.1451,
+   "okx_tier1": {
+    "maxSz": "175000",
+    "maxLever": "20",
+    "mmr": "0.0125",
+    "imr": "0.05"
+   },
+   "binance_tier1": [
+    5000.0,
+    50.0,
+    0.015
+   ],
+   "used": [
+    {
+     "up_to_usdt": 5000,
+     "max_leverage": 20.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 10000,
+     "max_leverage": 20.0,
+     "mmr": 0.025
+    },
+    {
+     "up_to_usdt": 20000,
+     "max_leverage": 10.0,
+     "mmr": 0.05
+    },
+    {
+     "up_to_usdt": 25389,
+     "max_leverage": 5.0,
+     "mmr": 0.1
+    }
+   ]
+  },
+  "PEPE-USDT-SWAP": {
+   "binance_contract": [
+    "1000PEPEUSDT",
+    1000
+   ],
+   "ctVal": "10000000",
+   "ctMult": "1",
+   "ctValCcy": "PEPE",
+   "lotSz": "0.1",
+   "minSz": "0.1",
+   "lever": "50",
+   "price": 3.7632e-06,
+   "order_step_usdt": 3.7632,
+   "okx_tier1": {
+    "maxSz": "3000",
+    "maxLever": "50",
+    "mmr": "0.0065",
+    "imr": "0.02"
+   },
+   "binance_tier1": [
+    20000.0,
+    75.0,
+    0.0065
+   ],
+   "used": [
+    {
+     "up_to_usdt": 20000,
+     "max_leverage": 50.0,
+     "mmr": 0.0065
+    },
+    {
+     "up_to_usdt": 112896,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 200000,
+     "max_leverage": 40.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 225792,
+     "max_leverage": 40.0,
+     "mmr": 0.015
+    }
+   ]
+  },
+  "UNI-USDT-SWAP": {
+   "binance_contract": [
+    "UNIUSDT",
+    1
+   ],
+   "ctVal": "1",
+   "ctMult": "1",
+   "ctValCcy": "UNI",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "50",
+   "price": 4.647,
+   "order_step_usdt": 4.647,
+   "okx_tier1": {
+    "maxSz": "14500",
+    "maxLever": "50",
+    "mmr": "0.0065",
+    "imr": "0.02"
+   },
+   "binance_tier1": [
+    10000.0,
+    75.0,
+    0.006
+   ],
+   "used": [
+    {
+     "up_to_usdt": 10000,
+     "max_leverage": 50.0,
+     "mmr": 0.0065
+    },
+    {
+     "up_to_usdt": 50000,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 67382,
+     "max_leverage": 40.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 100000,
+     "max_leverage": 40.0,
+     "mmr": 0.015
+    }
+   ]
+  },
+  "NEAR-USDT-SWAP": {
+   "binance_contract": [
+    "NEARUSDT",
+    1
+   ],
+   "ctVal": "10",
+   "ctMult": "1",
+   "ctValCcy": "NEAR",
+   "lotSz": "0.1",
+   "minSz": "0.1",
+   "lever": "50",
+   "price": 2.226,
+   "order_step_usdt": 2.226,
+   "okx_tier1": {
+    "maxSz": "2050",
+    "maxLever": "50",
+    "mmr": "0.0065",
+    "imr": "0.02"
+   },
+   "binance_tier1": [
+    20000.0,
+    75.0,
+    0.01
+   ],
+   "used": [
+    {
+     "up_to_usdt": 20000,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 45633,
+     "max_leverage": 50.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 91266,
+     "max_leverage": 40.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 182532,
+     "max_leverage": 20.0,
+     "mmr": 0.015
+    }
+   ]
+  },
+  "TRUMP-USDT-SWAP": {
+   "binance_contract": [
+    "TRUMPUSDT",
+    1
+   ],
+   "ctVal": "0.1",
+   "ctMult": "1",
+   "ctValCcy": "TRUMP",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "50",
+   "price": 0.7609,
+   "order_step_usdt": 0.0761,
+   "okx_tier1": {
+    "maxSz": "875000",
+    "maxLever": "50",
+    "mmr": "0.0065",
+    "imr": "0.02"
+   },
+   "binance_tier1": [
+    5000.0,
+    75.0,
+    0.01
+   ],
+   "used": [
+    {
+     "up_to_usdt": 5000,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 20000,
+     "max_leverage": 50.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 66579,
+     "max_leverage": 25.0,
+     "mmr": 0.02
+    },
+    {
+     "up_to_usdt": 125000,
+     "max_leverage": 25.0,
+     "mmr": 0.02
+    }
+   ]
+  },
+  "WLD-USDT-SWAP": {
+   "binance_contract": [
+    "WLDUSDT",
+    1
+   ],
+   "ctVal": "1",
+   "ctMult": "1",
+   "ctValCcy": "WLD",
+   "lotSz": "1",
+   "minSz": "1",
+   "lever": "50",
+   "price": 0.2388,
+   "order_step_usdt": 0.2388,
+   "okx_tier1": {
+    "maxSz": "250000",
+    "maxLever": "50",
+    "mmr": "0.0065",
+    "imr": "0.02"
+   },
+   "binance_tier1": [
+    20000.0,
+    75.0,
+    0.01
+   ],
+   "used": [
+    {
+     "up_to_usdt": 20000,
+     "max_leverage": 50.0,
+     "mmr": 0.01
+    },
+    {
+     "up_to_usdt": 59700,
+     "max_leverage": 50.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 119400,
+     "max_leverage": 40.0,
+     "mmr": 0.015
+    },
+    {
+     "up_to_usdt": 200000,
+     "max_leverage": 20.0,
+     "mmr": 0.015
+    }
+   ]
+  },
+  "PIEVERSE-USDT-SWAP": {
+   "binance_contract": [
+    "PIEVERSEUSDT",
+    1
+   ],
+   "ctVal": "10",
+   "ctMult": "1",
+   "ctValCcy": "PIEVERSE",
+   "lotSz": "0.1",
+   "minSz": "0.1",
+   "lever": "20",
+   "price": 4.5528,
+   "order_step_usdt": 4.5528,
+   "okx_tier1": {
+    "maxSz": "750",
+    "maxLever": "20",
+    "mmr": "0.0125",
+    "imr": "0.05"
+   },
+   "binance_tier1": [
+    2000.0,
+    20.0,
+    0.025
+   ],
+   "used": [
+    {
+     "up_to_usdt": 2000,
+     "max_leverage": 20.0,
+     "mmr": 0.025
+    },
+    {
+     "up_to_usdt": 10000,
+     "max_leverage": 10.0,
+     "mmr": 0.05
+    },
+    {
+     "up_to_usdt": 34146,
+     "max_leverage": 5.0,
+     "mmr": 0.1
+    },
+    {
+     "up_to_usdt": 51219,
+     "max_leverage": 5.0,
+     "mmr": 0.1
+    }
+   ]
+  }
+ }
+}

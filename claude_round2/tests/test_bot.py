@@ -66,8 +66,8 @@ class Whole(unittest.TestCase):
         bad, _ = audit.audit(self.rows(), CFG); self.assertEqual(bad, []); self.assertEqual(audit.check_marks(self.rows(), self.marks(), CFG)[0], [])
 
     def test_cash_moves_before_any_trade_and_entry_stays_inside_margin(self):
-        b = self.make(); self.run_min(b, 25); self.assertIsNone(b.m["trade"]); self.assertEqual(b.b.bal("binance", "USDT"), 0); self.assertTrue(b.b.s["transit"])
-        self.run_min(b, 10); r = self.rows(); self.assertEqual([x["kind"] for x in r[:4]], ["deposit", "spot", "transfer_out", "transfer_in"]); self.assertEqual(b.m["trade"]["side"], 1)
+        b = self.make(); self.run_min(b, 14); self.assertIsNone(b.m["trade"]); self.assertEqual(b.b.bal("binance", "USDT"), 0); self.assertTrue(b.b.s["transit"])
+        self.run_min(b, 10); r = self.rows(); self.assertEqual([x["kind"] for x in r[:4]], ["deposit", "spot", "transfer_out", "transfer_in"]); self.assertEqual(r[2]["minutes"], 15); self.assertGreaterEqual(r[3]["ms"] - r[2]["ms"], 15 * M); self.assertTrue(all(x["ms"] >= r[3]["ms"] for x in r if x["kind"] == "swap")); self.assertEqual(b.m["trade"]["side"], 1)
         p = b.b.s["pos"][KX]; e = next(x for x in r if x["kind"] == "swap"); self.assertEqual((e["venue"], e["symbol"], e["quote"]["source"], e["quote"]["symbol"]), ("binance", "UNIUSDT", "okx", X)); self.assertAlmostEqual(p["qty"] * 100 / b.b.bal("binance", "USDT"), 5, delta=.1); self.assertGreater(sum(x["kind"] == "swap" for x in r), 0); self.clean()
 
     def test_stop_fills_at_the_bid_after_the_signal(self):
@@ -139,7 +139,7 @@ class Whole(unittest.TestCase):
     def test_marks_missed_while_offline_are_filled_from_the_candle_that_ended_then(self):
         b = self.make(lambda m: 100 if m < 100 else 101); self.run_min(b, 50); b.flush(); self.mk.t = T0 + 3 * H + 20 * M
         c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 1); x = [m for m in self.marks() if m["basis"] == "매시 정각"]
-        self.assertEqual([B.ms(m["at_kst"]) for m in x], [T0 + H, T0 + 2 * H, T0 + 3 * H]); self.assertTrue(all("끊겨" in m["how"] for m in x)); self.assertEqual([round(m["close_prices"][KX], 6) for m in x], [100, 101, 101]); self.clean()
+        self.assertEqual([B.ms(m["at_kst"]) for m in x], [T0 + H, T0 + 2 * H, T0 + 3 * H]); self.assertTrue(all("끊겨" in m["how"] for m in x)); self.assertEqual([round(m["close_prices"][KX], 6) for m in x], [99.99, 100.9899, 100.9899]); self.clean()      # 종가 100, 101, 101에 닫을 때의 벌어짐을 더함
 
     def test_krw_rate_is_the_candle_that_ended_just_before(self):
         b = self.make(); self.mk.krw = lambda t: 1300 + (t - T0) / M; self.run_min(b, 65); h = next(m for m in self.marks() if m["basis"] == "매시 정각"); self.assertEqual(h["usdtkrw"]["rate"], 1360)
@@ -194,7 +194,11 @@ class Clarified(Whole):
 
     def test_marks_missed_while_offline_are_filled_from_the_candle_that_ended_then(self):
         """끊겼던 동안의 정각은 60초 안에 환율을 받지 못했으므로 원안대로 보류로 남고 낙폭에 들어가지 않는다."""
-        super().test_marks_missed_while_offline_are_filled_from_the_candle_that_ended_then(); self.assertEqual(self.st("매시 정각"), ["잠정 보류"] * 3)
+        b = self.make(lambda m: 100 if m < 100 else 99); self.run_min(b, 50); self.assertTrue(b.m["trade"]); b.flush(); self.mk.t = T0 + 3 * H + 20 * M; c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 2)
+        self.assertEqual((c.m["tail"], c.m["wait"], c.m["held"]), ([], [], 3)); self.assertLess(c.m["mdd"], .02); self.assertGreater(c.m["mdd_held"], .04); self.clean()      # 보류를 뺀 낙폭과 넣은 낙폭
+        x = [m for m in self.marks() if m["basis"] == "매시 정각"][-1]; self.assertEqual((x["max_drawdown_pct"], x["max_drawdown_with_held_pct"]), (round(c.m["mdd"] * 100, 4), round(c.m["mdd_held"] * 100, 4))); self.assertIn("벌어짐", x["how"]); self.assertLess(x["close_prices"][KX], 99); self.assertGreater(x["close_prices"][KX], 98.9)
+        m = self.marks(); m[-1]["max_drawdown_with_held_pct"] = 0; self.assertIn("보류까지 넣은", " ".join(audit.check_marks(self.rows(), m, CFG)[0]))
+        self.assertEqual(self.st("매시 정각"), ["잠정 보류"] * 3 + ["보류 참고"] * 3)
         self.assertTrue(all(m["usdtkrw"]["tried"] for m in self.marks() if m["status"] == "잠정 보류"))
 
     def test_normal_marks_are_final_at_once_with_the_evidence(self):
@@ -208,7 +212,7 @@ class Clarified(Whole):
 
     def test_no_candle_within_sixty_seconds_is_held_and_left_out_of_the_drawdown(self):
         b = self.make(); self.run_min(b, 58); before = b.m["mdd"]; self.mk.lag = 75_000; self.mk.krw = lambda t: 900; self.run_min(b, 5); x = [m for m in self.marks() if m["basis"] == "매시 정각"]
-        self.assertEqual([m["status"] for m in x], ["잠정", "잠정 보류"]); self.assertGreater(B.ms(x[1]["time_kst"]), T0 + H + M); self.assertEqual(b.m["mdd"], before); self.assertEqual(b.m["wait"], []); self.clean()
+        self.assertEqual([m["status"] for m in x], ["잠정", "잠정 보류", "보류 참고"]); self.assertGreater(B.ms(x[1]["time_kst"]), T0 + H + M); self.assertEqual(b.m["mdd"], before); self.assertGreater(b.m["mdd_held"], .2); self.assertEqual(x[2]["usdtkrw"]["rate"], 900); self.assertEqual(b.m["wait"], []); self.clean()
 
     def test_minute_without_trades_is_held_unless_the_extra_proposal_is_on(self):
         for on, want in ((False, ["잠정", "잠정 보류"]), (True, ["확정"])):
@@ -225,6 +229,16 @@ class Clarified(Whole):
         b = self.make(); self.run_min(b, 59.5); self.mk.up_down = True; self.run_min(b, 2); x = [m for m in self.marks() if m["basis"] == "매시 정각"]
         self.assertEqual([m["status"] for m in x], ["잠정", "정산 완료"]); f = x[1]["usdtkrw"]; self.assertTrue(f["source"].startswith("bithumb")); self.assertGreaterEqual(len(f["upbit_outage"]), 3); self.assertGreaterEqual(B.ms(f["upbit_outage"][-1]["at_kst"]) - B.ms(f["upbit_outage"][0]["at_kst"]), 10_000); self.clean()
         m = self.marks(); m[-1]["usdtkrw"].pop("upbit_outage"); y = next(i for i, z in enumerate(m) if z["status"] == "정산 완료" and z["usdtkrw"]["source"].startswith("bithumb")); m[y]["usdtkrw"].pop("upbit_outage", None); self.assertIn("장애 증빙 없이", " ".join(audit.check_marks(self.rows(), m, CFG)[0]))
+
+    def test_common_rule_takes_one_server_error_as_evidence_and_our_bot_wants_more(self):
+        for own, n in ((dict(fx_outage_failures=1, fx_outage_ms=0), 1), (CFG["own_limits"], 3)):
+            with self.subTest(n), tempfile.TemporaryDirectory() as d:
+                self.d = type("D", (), dict(name=d)); b = self.make(own_limits=own); self.run_min(b, 59.5); self.mk.up_down = True; self.run_min(b, 2); f = [m for m in self.marks() if m["basis"] == "매시 정각"][-1]["usdtkrw"]
+                self.assertTrue(f["source"].startswith("bithumb")); self.assertEqual(len(f["upbit_outage"]) >= 3, n == 3); self.assertEqual(audit.check_marks(self.rows(), self.marks(), dict(CFG, own_limits=own))[0], [])
+                if n == 1: self.assertTrue(audit.check_marks(self.rows(), self.marks(), CFG)[0])
+
+    def test_without_accepted_transfer_evidence_the_round_stays_in_cash(self):
+        b = self.make(funding_in=dict(CFG["funding_in"], allowed=False)); self.run_min(b, 90); self.assertEqual([r["kind"] for r in self.rows()], ["deposit"]); self.assertEqual(b.m["equity"], 5_000_000); self.assertIn("전송이 제외", " ".join(b.briefing(self.mk.t)["notes"])); self.clean()
 
     def test_stop_and_fill_go_on_while_the_rate_is_late_and_later_marks_are_recounted_in_order(self):
         b = self.make(lambda m: 100 if m < 55 else 90); self.run_min(b, 54.5); self.mk.lag = 50_000; self.run_min(b, 5); self.assertFalse(b.b.s["pos"])
@@ -321,7 +335,7 @@ class Rounds(unittest.TestCase):
                 y["prev"] = prev; y.pop("hash"); prev = y["hash"] = hashlib.sha256(canon(y).encode()).hexdigest()
             return " ".join(audit.audit(x, cfg, win)[0])
         self.assertIn("시작 금액이 다름", broken(lambda x: x[0].update(amount=7e6))); self.assertIn("출처가 없음", broken(lambda x: x[0]["balances"].update(binance={"USDT": 100.0})))
-        self.assertIn("포지션이 다름", broken(lambda x: x[0]["positions"].update({KX: dict(qty=1, entry=100)}))); self.assertIn("시작 전의 줄", broken(lambda x: None, (s + M, s + 60 * M))); self.assertIn("종료 뒤의 새 거래", broken(lambda x: None, (s, s + 20 * M)))
+        self.assertIn("포지션이 다름", broken(lambda x: x[0]["positions"].update({KX: dict(qty=1, entry=100)}))); self.assertIn("시작 전의 줄", broken(lambda x: None, (s + M, s + 60 * M))); self.assertIn("종료 뒤의 새 거래", broken(lambda x: None, (s, s + 10 * M)))
 
 
 if __name__ == "__main__":

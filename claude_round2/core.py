@@ -98,14 +98,15 @@ class Book:
     def levels(self, q, side):
         """이 호가에서 쓸 수 있는 물량: 단계마다 보이는 잔량의 10%에서 이미 쓴 만큼을 뺀 값.
 
-        쓴 물량은 호가 번호가 그대로면 물론이고, 번호가 바뀌어도 그 가격의 잔량 표시가 그대로면 갱신되지 않은 것으로 보고 다시 쓰지 않는다.
+        공통 계산(2-3): 새로 발행된 호가가 오면 쓴 물량 기록을 지운다. 같은 호가나 그보다 앞서 발행된 호가로는 다시 쓰지 않는다.
+        우리 봇의 자체 제한(own_limits.reuse_needs_size_change): 새 호가라도 그 가격의 잔량 표시가 그대로면 갱신되지 않은 것으로 보고 다시 쓰지 않는다.
         """
         key = f"{q['venue']}|{q['symbol']}|{side}"; u = self.s["used"].get(key)
         side_levels = q["asks" if side == "buy" else "bids"]
         if u:
-            same = u["seq"] is not None and u["seq"] == q["seq"] and u["ts"] == q["ts"]
+            same = u["seq"] is not None and u["seq"] == q["seq"] and u["ts"] == q["ts"]; strict = self.cfg.get("own_limits", {}).get("reuse_needs_size_change", True)
             seen = {repr(p): z for p, z in side_levels}
-            u["lv"] = {p: x for p, x in u["lv"].items() if same or seen.get(p) == x[0]}
+            u["lv"] = {p: x for p, x in u["lv"].items() if same or (strict and seen.get(p) == x[0])}
             u["seq"], u["ts"] = q["seq"], q["ts"]
         lv = u["lv"] if u else {}
         return [(p, z, max(0.0, z * self.cfg["book_share"] - (lv[repr(p)][1] if repr(p) in lv else 0.0))) for p, z in side_levels]
@@ -115,6 +116,12 @@ class Book:
         u = self.s["used"].setdefault(key, dict(seq=q["seq"], ts=q["ts"], lv={}))
         for p, z, x in taken:
             u["lv"][repr(p)] = [z, (u["lv"][repr(p)][1] if repr(p) in u["lv"] else 0.0) + x]
+
+    def newest(self, q, side):
+        """이미 물량을 쓴 호가보다 앞서 발행된 호가로는 체결하지 않는다 (2-3)."""
+        u = self.s["used"].get(f"{q['venue']}|{q['symbol']}|{side}")
+        if u and q["ts"] < u["ts"]:
+            raise Reject("이미 쓴 호가보다 앞서 발행된 호가")
 
     def usable(self, q, now, signal, opening):
         if q["recv"] <= signal:
@@ -153,7 +160,7 @@ class Book:
     def spot(self, now, q, side, qty, quote_asset, signal, reason, limit=None, step=0.0, partial=True, opening=True, note=None):
         """현물 매수/매도. 가진 돈과 코인 안에서만 (1-4)."""
         v, coin = q["venue"], q["symbol"]; fee_r, ex_r = self.cfg["fees"][v]["spot"], self.cfg["extra_cost"]
-        self.usable(q, now, signal, opening)
+        self.usable(q, now, signal, opening); self.newest(q, side)
 
         def f():
             got, px, taken = self.walk(q, side, qty, limit, step)
@@ -184,7 +191,7 @@ class Book:
         """무기한 선물 체결. 여는 거래는 거래소 한도와 개시증거금을, 닫는 거래는 보유 수량을 넘지 못한다 (3-3)."""
         v, key = q["venue"], f"{q['venue']}|{q['symbol']}"; sgn = 1 if side == "buy" else -1; p = self.s["pos"].get(key)
         fee_r, ex_r = self.cfg["fees"][v]["swap"], self.cfg["extra_cost"]; have = p["qty"] if p else 0.0
-        self.usable(q, now, signal, not reduce_only)
+        self.usable(q, now, signal, not reduce_only); self.newest(q, side)
         if reduce_only:
             if not p or have * sgn >= 0:
                 raise Reject("줄일 포지션이 없음")
