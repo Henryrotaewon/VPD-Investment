@@ -5,49 +5,78 @@
  "mode": "paper",
  "dry_run": true,
  "note": "예행 기록이며 대회 성적이 아님",
- "updated_at": "2026-12-29T20:53:08.503+09:00",
+ "updated_at": "2026-12-29T20:54:39.390+09:00",
  "started_at": "2026-12-29T20:53:00.050+09:00",
  "ends_at": "2026-12-29T21:00:00.000+09:00",
  "status": "running",
  "goal_reached_kst": null,
  "start_krw": 5000000,
- "equity_krw": 4986303,
- "return_pct": -0.27,
- "max_drawdown_pct": 0.27,
- "max_drawdown_live_pct": 0.27,
+ "equity_krw": 4917883,
+ "return_pct": -1.64,
+ "max_drawdown_pct": 1.78,
+ "max_drawdown_live_pct": 1.78,
  "marks_waiting_fx": 0,
  "by_place_krw": {
-  "upbit": 4986303
+  "upbit": 0,
+  "binance": 4917883
  },
- "positions": [],
- "orders": 0,
- "ledger_lines": 2,
- "ledger_hash": "cea474d537c8202475b9282bd953d9821ad2a3a410bb85874b2c8a672fdb2594",
+ "positions": [
+  {
+   "exchange": "binance",
+   "symbol": "HOMEUSDT",
+   "quote_source": "okx HOME-USDT-SWAP",
+   "side": "long",
+   "qty": 938700.0,
+   "entry": 0.013952874475338231,
+   "price": 0.013952874475338231,
+   "notional_usdt": 13097.56,
+   "leverage": 3.53,
+   "exchange_max_leverage": 10.0,
+   "maintenance_margin_rate": 0.05,
+   "liquidation_price": 0.010546064746607926,
+   "stop": 0.01144135706977735,
+   "take_profit": null,
+   "profit_taken": false,
+   "opened_kst": "2026-12-29T20:54:36.530+09:00"
+  }
+ ],
+ "orders": 1,
+ "ledger_lines": 25,
+ "ledger_hash": "35ed117c03226ca94e366b055071b9ac0f54bfd393d3e623866ed5198de009f1",
  "usdtkrw": {
-  "rate": 1345.0,
+  "rate": 1346.0,
   "source": "upbit KRW-USDT 1분봉 종가",
-  "fixed_close_kst": "2026-12-29T20:53:00.000+09:00",
-  "candle_start_kst": "2026-12-29T20:52:00.000+09:00",
-  "candle_close_kst": "2026-12-29T20:53:00.000+09:00",
-  "received_kst": "2026-12-29T20:53:02.500+09:00",
-  "received_ms": 1798545182500,
+  "fixed_close_kst": "2026-12-29T20:54:00.000+09:00",
+  "candle_start_kst": "2026-12-29T20:53:00.000+09:00",
+  "candle_close_kst": "2026-12-29T20:54:00.000+09:00",
+  "received_kst": "2026-12-29T20:54:05.103+09:00",
+  "received_ms": 1798545245103,
   "raw": {
    "market": "KRW-USDT",
-   "candle_date_time_utc": "2026-12-29T11:52:00",
-   "candle_date_time_kst": "2026-12-29T20:52:00",
+   "candle_date_time_utc": "2026-12-29T11:53:00",
+   "candle_date_time_kst": "2026-12-29T20:53:00",
    "opening_price": 1346.0,
    "high_price": 1346.0,
    "low_price": 1345.0,
-   "trade_price": 1345.0,
-   "timestamp": 1798545176610,
-   "candle_acc_trade_price": 3228238.40474494,
-   "candle_acc_trade_volume": 2399.10423439,
+   "trade_price": 1346.0,
+   "timestamp": 1798545237436,
+   "candle_acc_trade_price": 12439099.22391391,
+   "candle_acc_trade_volume": 9241.59972059,
    "unit": 1
   },
   "status": "확정",
-  "basis_kst": "2026-12-29T20:53:08.671+09:00"
+  "basis_kst": "2026-12-29T20:54:36.332+09:00"
  },
- "last_scan": null,
+ "last_scan": {
+  "time_kst": "2026-12-29T20:54:19.036+09:00",
+  "coins": 20,
+  "btc_24h_pct": 0.25,
+  "pick": "HOME-USDT-SWAP",
+  "score": 1.33,
+  "too_thin": [
+   "VVV-USDT-SWAP"
+  ]
+ },
  "strategy": {
   "name": "r2-v1",
   "fast": 24,
@@ -71,7 +100,5 @@
   "entry_seconds": 90,
   "max_impact": 0.005
  },
- "notes": [
-  "5초보다 오래된 호가"
- ]
+ "notes": []
 }
