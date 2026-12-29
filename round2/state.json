@@ -46,26 +46,10 @@
   "fx": {
    "rate": 1347.0,
    "source": "upbit KRW-USDT 1분봉 종가",
-   "fixed_close_kst": "2026-12-29T23:05:00.000+09:00",
-   "candle_start_kst": "2026-12-29T23:04:00.000+09:00",
    "candle_close_kst": "2026-12-29T23:05:00.000+09:00",
-   "received_kst": "2026-12-29T23:05:02.295+09:00",
-   "received_ms": 1798553102295,
-   "raw": {
-    "market": "KRW-USDT",
-    "candle_date_time_utc": "2026-12-29T14:04:00",
-    "candle_date_time_kst": "2026-12-29T23:04:00",
-    "opening_price": 1347.0,
-    "high_price": 1347.0,
-    "low_price": 1346.0,
-    "trade_price": 1347.0,
-    "timestamp": 1798553097197,
-    "candle_acc_trade_price": 49757751.23746063,
-    "candle_acc_trade_volume": 36942.45496861,
-    "unit": 1
-   },
-   "status": "확정",
-   "basis_kst": "2026-12-29T23:05:34.461+09:00"
+   "status": "잠정",
+   "basis_kst": "2026-12-29T23:05:41.597+09:00",
+   "fixed_close_kst": "2026-12-29T23:05:00.000+09:00"
   },
   "marked": 1798553100050,
   "closed": false,
@@ -93,7 +77,7 @@
    "upbit": 0,
    "이동 중": 4990010
   },
-  "equity_at": 1798553134461,
+  "equity_at": 1798553141597,
   "csv": 1798553103055,
   "scan": null,
   "orders": 0,
