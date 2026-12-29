@@ -164,7 +164,7 @@ class Bot:
         now = self.mk.now(); fx = self.fx_of(at) if self.fixed else self.rate(); eq, by = self.equity(quotes, fx); self.mark_equity(eq, by, now); self.point("체결 직후", eq, now, fx, at if self.fixed else None)
 
     def due_points(self, now):
-        """지난 점검 뒤에 온 정각과 07:30의 평가금액을 남긴다. 2분 넘게 늦었으면(작업이 끊겼던 동안) 그 시각에 끝난 1분봉 종가로 닫는다고 보고, 그렇게 했다고 적는다."""
+        """지난 점검 뒤에 온 정각과 07:30의 평가금액을 남긴다. 2분 넘게 늦었으면(작업이 끊겼던 동안) 그 시각에 끝난 1분봉 종가에 지금 호가의 벌어짐을 더한 값으로 닫는다고 보고, 그렇게 했다고 적는다."""
         m = self.m; half = 30 * MIN
         for x in sorted({*range((m["marked"] // half + 1) * half, m["end"], half), m["end"]}):
             if x > now - 3000 or m["closed"]:
@@ -181,7 +181,8 @@ class Bot:
                     c = next((r[4] for r in self.mk.candles(sym, "1m", since=x - 3 * MIN) if r[0] == x - MIN), None)
                     if c is None:
                         raise Gap(f"{sym} {iso(x)} 1분봉 없음")
-                    quotes[k] = quote(VENUE, k.split("|")[1], [(c, 1e18)], [(c * (1 + 1e-9), 1e18)], x, x); how = "1분봉 종가 (작업이 끊겨 호가가 없음)"
+                    q = self.mk.book(sym); r = c / ((q["bids"][0][0] + q["asks"][0][0]) / 2)      # 종가만 쓰면 닫을 때의 벌어짐과 밀림이 빠져 좋게 나온다. 지금 호가의 모양을 그 종가에 맞춰 옮겨 닫는다고 본다
+                    quotes[k] = quote(VENUE, k.split("|")[1], [(p * r, z) for p, z in q["bids"]], [(p * r, z) for p, z in q["asks"]], x, x); how = "1분봉 종가에 지금 호가의 벌어짐을 더함 (작업이 끊겨 호가가 없음)"
             eq, by = self.equity(quotes, fx)
             if how != "호가":
                 self.b.s["used"] = keep                              # 봉으로 만든 호가가 이미 쓴 물량 기록을 지우지 않게 한다

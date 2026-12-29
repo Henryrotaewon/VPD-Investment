@@ -24,6 +24,7 @@ jobs:
             U=https://raw.githubusercontent.com/henryrotaewon/magi-microstructure/d4795f72ea5e7c5bc95c3db208cf7b09bfc90aa8/chatgpt_aurora/main_round/common_fixture_v3_lean_draft.json
             curl -sSf -o "$RUNNER_TEMP/v3.json" "$U" && git diff --stat "$args" HEAD -- claude_round2/*.py claude_round2/settings.json claude_round2/common_test/aurora.py && python3 claude_round2/common_test/aurora.py "$RUNNER_TEMP/v3.json" --source "$U" --commit "$args" --save "$RUNNER_TEMP/r.json" && cat "$RUNNER_TEMP/r.json"; exit
           fi
+          if [ "$name" = gap ]; then claude_round2/rehearsal/gap.sh; exit; fi
           if [ "$name" = arrive ]; then claude_round2/rehearsal/arrive.sh $args; exit; fi      # 전송 15분을 그대로 두고 도착 뒤 첫 진입까지
           if [ "$name" = full ]; then TOTAL=$args EXTRA="--dry --lock 1" claude_round2/run_contest.sh; exit; fi      # 대회 작업 전체를 예행으로
           python3 claude_round2/bot.py --out "$RUNNER_TEMP/ledger/$name" --git "$RUNNER_TEMP/ledger" $args
@@ -31,4 +32,4 @@ jobs:
           python3 claude_round2/audit.py --out "$RUNNER_TEMP/ledger/$name" --online
       - name: Keep the audit
         if: always()
-        run: grep -q "^\(arrive\|common\)" claude_round2/dryrun.txt && exit 0; cd "$RUNNER_TEMP/ledger" && git add -A && (git diff --cached --quiet || git commit -qm "예행 검산") && git push -q origin HEAD
+        run: grep -q "^\(arrive\|common\|gap\)" claude_round2/dryrun.txt && exit 0; cd "$RUNNER_TEMP/ledger" && git add -A && (git diff --cached --quiet || git commit -qm "예행 검산") && git push -q origin HEAD

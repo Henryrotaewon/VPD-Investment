@@ -139,7 +139,7 @@ class Whole(unittest.TestCase):
     def test_marks_missed_while_offline_are_filled_from_the_candle_that_ended_then(self):
         b = self.make(lambda m: 100 if m < 100 else 101); self.run_min(b, 50); b.flush(); self.mk.t = T0 + 3 * H + 20 * M
         c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 1); x = [m for m in self.marks() if m["basis"] == "매시 정각"]
-        self.assertEqual([B.ms(m["at_kst"]) for m in x], [T0 + H, T0 + 2 * H, T0 + 3 * H]); self.assertTrue(all("끊겨" in m["how"] for m in x)); self.assertEqual([round(m["close_prices"][KX], 6) for m in x], [100, 101, 101]); self.clean()
+        self.assertEqual([B.ms(m["at_kst"]) for m in x], [T0 + H, T0 + 2 * H, T0 + 3 * H]); self.assertTrue(all("끊겨" in m["how"] for m in x)); self.assertEqual([round(m["close_prices"][KX], 6) for m in x], [99.99, 100.9899, 100.9899]); self.clean()      # 종가 100, 101, 101에 닫을 때의 벌어짐을 더함
 
     def test_krw_rate_is_the_candle_that_ended_just_before(self):
         b = self.make(); self.mk.krw = lambda t: 1300 + (t - T0) / M; self.run_min(b, 65); h = next(m for m in self.marks() if m["basis"] == "매시 정각"); self.assertEqual(h["usdtkrw"]["rate"], 1360)
@@ -196,7 +196,7 @@ class Clarified(Whole):
         """끊겼던 동안의 정각은 60초 안에 환율을 받지 못했으므로 원안대로 보류로 남고 낙폭에 들어가지 않는다."""
         b = self.make(lambda m: 100 if m < 100 else 99); self.run_min(b, 50); self.assertTrue(b.m["trade"]); b.flush(); self.mk.t = T0 + 3 * H + 20 * M; c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 2)
         self.assertEqual((c.m["tail"], c.m["wait"], c.m["held"]), ([], [], 3)); self.assertLess(c.m["mdd"], .02); self.assertGreater(c.m["mdd_held"], .04); self.clean()      # 보류를 뺀 낙폭과 넣은 낙폭
-        x = [m for m in self.marks() if m["basis"] == "매시 정각"][-1]; self.assertEqual((x["max_drawdown_pct"], x["max_drawdown_with_held_pct"]), (round(c.m["mdd"] * 100, 4), round(c.m["mdd_held"] * 100, 4))); self.assertEqual([x["how"][:6]], ["1분봉 종가"[:6]])
+        x = [m for m in self.marks() if m["basis"] == "매시 정각"][-1]; self.assertEqual((x["max_drawdown_pct"], x["max_drawdown_with_held_pct"]), (round(c.m["mdd"] * 100, 4), round(c.m["mdd_held"] * 100, 4))); self.assertIn("벌어짐", x["how"]); self.assertLess(x["close_prices"][KX], 99); self.assertGreater(x["close_prices"][KX], 98.9)
         m = self.marks(); m[-1]["max_drawdown_with_held_pct"] = 0; self.assertIn("보류까지 넣은", " ".join(audit.check_marks(self.rows(), m, CFG)[0]))
         self.assertEqual(self.st("매시 정각"), ["잠정 보류"] * 3 + ["보류 참고"] * 3)
         self.assertTrue(all(m["usdtkrw"]["tried"] for m in self.marks() if m["status"] == "잠정 보류"))
