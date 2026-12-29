@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
       - name: Test
         run: python3 -m unittest discover -s claude_round2/tests
       - run: claude_round2/open_ledger.sh claude-round2-dryrun
@@ -19,6 +20,10 @@ jobs:
         run: |
           read -r name args < claude_round2/dryrun.txt; [ "$name" = none ] && exit 0
           if [ "$name" = rounds ]; then claude_round2/rehearsal/run.sh; exit; fi      # 짧은 라운드 셋을 실제 시세로 이어서
+          if [ "$name" = common ]; then      # 확정된 공통 시험을 고정된 주소에서 받아 돌린다. 뒤의 값은 시험할 코드의 커밋
+            U=https://raw.githubusercontent.com/henryrotaewon/magi-microstructure/d4795f72ea5e7c5bc95c3db208cf7b09bfc90aa8/chatgpt_aurora/main_round/common_fixture_v3_lean_draft.json
+            curl -sSf -o "$RUNNER_TEMP/v3.json" "$U" && git diff --stat "$args" HEAD -- claude_round2/*.py claude_round2/settings.json claude_round2/common_test/aurora.py && python3 claude_round2/common_test/aurora.py "$RUNNER_TEMP/v3.json" --source "$U" --commit "$args" --save "$RUNNER_TEMP/r.json" && cat "$RUNNER_TEMP/r.json"; exit
+          fi
           if [ "$name" = arrive ]; then claude_round2/rehearsal/arrive.sh $args; exit; fi      # 전송 15분을 그대로 두고 도착 뒤 첫 진입까지
           if [ "$name" = full ]; then TOTAL=$args EXTRA="--dry --lock 1" claude_round2/run_contest.sh; exit; fi      # 대회 작업 전체를 예행으로
           python3 claude_round2/bot.py --out "$RUNNER_TEMP/ledger/$name" --git "$RUNNER_TEMP/ledger" $args
@@ -26,4 +31,4 @@ jobs:
           python3 claude_round2/audit.py --out "$RUNNER_TEMP/ledger/$name" --online
       - name: Keep the audit
         if: always()
-        run: grep -q "^arrive" claude_round2/dryrun.txt && exit 0; cd "$RUNNER_TEMP/ledger" && git add -A && (git diff --cached --quiet || git commit -qm "예행 검산") && git push -q origin HEAD
+        run: grep -q "^\(arrive\|common\)" claude_round2/dryrun.txt && exit 0; cd "$RUNNER_TEMP/ledger" && git add -A && (git diff --cached --quiet || git commit -qm "예행 검산") && git push -q origin HEAD

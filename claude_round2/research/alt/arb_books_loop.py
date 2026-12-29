@@ -54,7 +54,7 @@ def run(s, end, Tm, h, L, only=None, maxgap=.03, thr=.003, fee=3000.):
     return W / 5e6 - 1, n, win, use
 span = MT[-1] - MT[0]; days = span / 8.64e7
 for lab, only in (("모든 코인 (격차 3% 미만)", None),):
-    for Tm in (5, 10, 30, 60):
+    for Tm in (5, 15, 30):
         for h in (.0015, .003):
             R = [run(MT[0] + k * 6e5, MT[-1] - Tm * 6e4, Tm, h, L) for L in "ub" for k in range(3)]; w = [r[0] for r in R]; u = sum((r[3] for r in R), Counter())
             print(f"{lab} 전송 {Tm}분 밀림 {h:.2%}: {H:.1f}시간 동안 {np.min(w) * 100:+.1f}~{np.max(w) * 100:+.1f}% (평균 {np.mean(w) * 100:+.1f}%), 옮김 {np.mean([r[1] for r in R]):.1f}번, 이익 {sum(r[2] for r in R) / max(1, sum(r[1] for r in R)):.0%}, 한 번에 {np.mean([(1 + r[0]) ** (1 / max(r[1], 1)) - 1 for r in R]) * 100:+.2f}% | {u.most_common(6)}")

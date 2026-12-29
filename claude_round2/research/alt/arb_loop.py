@@ -54,7 +54,7 @@ def loop(s, Tm, h, ok, thr=.004, days=7):
 S = range(120, T - 7 * 1440, 360)
 print("\n일주일 라운드(6시간마다 다시 시작, 21일이라 서로 겹치지 않는 주는 3개뿐)")
 for lab, base in (("빗썸이 지금 열린 코인 전부", liq & opn), ("벌어진 지 1시간 안인 것만", liq & opn & (age <= 60)), ("벌어진 지 10분 안인 것만", liq & opn & (age <= 10))):
-    for Tm, h in ((10, .0015), (30, .0015), (60, .0015), (30, .003)):
+    for Tm, h in ((15, .0005), (15, .0015), (15, .003), (30, .0015)):
         R = [loop(s, Tm, h, base) for s in S]; w = np.array([r[0] for r in R]); use = {}
         for r in R:
             for k, x in r[3].items(): use[names[k][4:]] = use.get(names[k][4:], 0) + x
