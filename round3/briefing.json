@@ -5,67 +5,48 @@
  "mode": "paper",
  "dry_run": true,
  "note": "예행 기록이며 대회 성적이 아님",
- "updated_at": "2026-12-29T21:17:07.332+09:00",
+ "updated_at": "2026-12-29T21:20:09.845+09:00",
  "started_at": "2026-12-29T21:13:00.050+09:00",
  "ends_at": "2026-12-29T21:20:00.000+09:00",
- "status": "running",
+ "status": "round_finished",
  "goal_reached_kst": null,
  "start_krw": 5000000,
- "equity_krw": 4719737,
- "return_pct": -5.61,
- "max_drawdown_pct": 3.11,
+ "equity_krw": 4796473,
+ "return_pct": -4.07,
+ "max_drawdown_pct": 5.22,
  "max_drawdown_live_pct": 6.68,
  "marks_waiting_fx": 0,
  "by_place_krw": {
   "upbit": 0,
-  "binance": 4719737
+  "binance": 4796473
  },
- "positions": [
-  {
-   "exchange": "binance",
-   "symbol": "PUMPUSDT",
-   "quote_source": "okx PUMP-USDT-SWAP",
-   "side": "long",
-   "qty": 5573000.0,
-   "entry": 0.0034758402296788085,
-   "price": 0.003456,
-   "notional_usdt": 19260.29,
-   "leverage": 5.27,
-   "exchange_max_leverage": 50.0,
-   "maintenance_margin_rate": 0.01,
-   "liquidation_price": 0.002843781155134475,
-   "stop": 0.0030612731985019946,
-   "take_profit": null,
-   "profit_taken": false,
-   "opened_kst": "2026-12-29T21:14:37.780+09:00"
-  }
- ],
+ "positions": [],
  "orders": 1,
- "ledger_lines": 19,
- "ledger_hash": "e0837691dde173a03bb05c9b2c347e17375af31e721fa120ea36266dd0bc7974",
+ "ledger_lines": 22,
+ "ledger_hash": "9101eb08925bad8d5cec5dc987f740073c40a101293eff69cb386efe428eabc2",
  "usdtkrw": {
   "rate": 1347.0,
   "source": "upbit KRW-USDT 1분봉 종가",
-  "fixed_close_kst": "2026-12-29T21:17:00.000+09:00",
-  "candle_start_kst": "2026-12-29T21:16:00.000+09:00",
-  "candle_close_kst": "2026-12-29T21:17:00.000+09:00",
-  "received_kst": "2026-12-29T21:17:02.615+09:00",
-  "received_ms": 1798546622615,
+  "fixed_close_kst": "2026-12-29T21:20:00.000+09:00",
+  "candle_start_kst": "2026-12-29T21:19:00.000+09:00",
+  "candle_close_kst": "2026-12-29T21:20:00.000+09:00",
+  "received_kst": "2026-12-29T21:20:04.975+09:00",
+  "received_ms": 1798546804975,
   "raw": {
    "market": "KRW-USDT",
-   "candle_date_time_utc": "2026-12-29T12:16:00",
-   "candle_date_time_kst": "2026-12-29T21:16:00",
+   "candle_date_time_utc": "2026-12-29T12:19:00",
+   "candle_date_time_kst": "2026-12-29T21:19:00",
    "opening_price": 1347.0,
    "high_price": 1347.0,
    "low_price": 1346.0,
    "trade_price": 1347.0,
-   "timestamp": 1798546616985,
-   "candle_acc_trade_price": 11451395.46972972,
-   "candle_acc_trade_volume": 8502.96619876,
+   "timestamp": 1798546795097,
+   "candle_acc_trade_price": 38114429.93014789,
+   "candle_acc_trade_volume": 28297.45846283,
    "unit": 1
   },
   "status": "확정",
-  "basis_kst": "2026-12-29T21:17:05.830+09:00"
+  "basis_kst": "2026-12-29T21:20:09.845+09:00"
  },
  "last_scan": {
   "time_kst": "2026-12-29T21:14:23.888+09:00",
@@ -101,7 +82,5 @@
   "entry_seconds": 90,
   "max_impact": 0.005
  },
- "notes": [
-  "PUMP-USDT-SWAP 호가 물량 부족"
- ]
+ "notes": []
 }
