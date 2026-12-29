@@ -10,6 +10,7 @@ CU, CB = .001, .003                                                # 편도 비�
 Z = [np.load(f) for f in sorted(glob.glob(root + "/**/pair1_*.npz", recursive=True))]; T = 21 * 1440; rows = []; allnet = []
 for z in Z:
     for m in json.loads(str(z["meta"])):
+        if not (z[f"{m}|ut"].size and z[f"{m}|bt"].size): continue
         U, B = np.full(T, np.nan), np.full(T, np.nan); VU, VB = np.zeros(T), np.zeros(T)
         for X, W, c in ((U, VU, "u"), (B, VB, "b")): t = z[f"{m}|{c}t"]; X[t] = z[f"{m}|{c}v"][:, 2]; W[t] = z[f"{m}|{c}v"][:, 3]
         both = np.isfinite(U) & np.isfinite(B)

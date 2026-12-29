@@ -11,7 +11,7 @@ Z = [np.load(f) for f in sorted(glob.glob(root + "/**/pair1_*.npz", recursive=Tr
 P = np.full((2, T, J), np.nan, np.float32); V = np.zeros((2, T, J), np.float32); j = 0
 for z in Z:
     for m in json.loads(str(z["meta"])):
-        for a, c in enumerate("ub"): t = z[f"{m}|{c}t"]; P[a, t, j] = z[f"{m}|{c}v"][:, 2]; V[a, t, j] = z[f"{m}|{c}v"][:, 3]
+        for a, c in enumerate("ub" if z[f"{m}|ut"].size and z[f"{m}|bt"].size else ""): t = z[f"{m}|{c}t"]; P[a, t, j] = z[f"{m}|{c}v"][:, 2]; V[a, t, j] = z[f"{m}|{c}v"][:, 3]
         j += 1
 def ff(X, n):                                                        # 최근 n분 안의 마지막 체결가
     i = np.where(np.isfinite(X), np.arange(T)[:, None], -10 ** 6); np.maximum.accumulate(i, 0, out=i); return np.where(np.arange(T)[:, None] - i <= n, np.take_along_axis(X, np.maximum(i, 0), 0), np.nan)
