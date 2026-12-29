@@ -1,0 +1,22 @@
+{
+ "lines": 10,
+ "ok": true,
+ "issues": [],
+ "balances": {
+  "upbit": {
+   "KRW": 0.02663160115480423,
+   "USDT": 0.0
+  },
+  "binance": {
+   "USDT": 3245.7162579900005
+  }
+ },
+ "positions": {},
+ "last_hash": "fa2eb507d59df1ff1a50bf6d34338c5045af48637912f4b712f7c951b695f3cd",
+ "max_drawdown_pct": 12.6478,
+ "max_drawdown_excluding_held_pct": 12.6478,
+ "marks": 9,
+ "held": 0,
+ "candle_checked": 6,
+ "fx_checked": 4
+}
