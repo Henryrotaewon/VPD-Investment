@@ -1150,49 +1150,33 @@
    "sym": "XRP-USDT-SWAP",
    "side": -1,
    "stop": 0.031107366641229584,
-   "best": 0.7489237759513143,
+   "best": 0.7489,
    "took": false,
    "entry": 0.7489237759513143,
    "lev": 18.51,
    "opened": 1798558461227,
-   "checked": 1798558500000,
+   "checked": 1798558560000,
    "funding": 1798560000000,
-   "px": 0.7489237759513143,
-   "line0": 0.772220822436166
+   "px": 0.7498,
+   "line0": 0.7721963068776169
   },
   "hour": 499599,
   "due": [],
   "fx": {
-   "rate": 1348.0,
+   "rate": 1347.0,
    "source": "upbit KRW-USDT 1분봉 종가",
-   "fixed_close_kst": "2026-12-30T00:34:00.000+09:00",
-   "candle_start_kst": "2026-12-30T00:33:00.000+09:00",
-   "candle_close_kst": "2026-12-30T00:34:00.000+09:00",
-   "received_kst": "2026-12-30T00:34:03.028+09:00",
-   "received_ms": 1798558443028,
-   "raw": {
-    "market": "KRW-USDT",
-    "candle_date_time_utc": "2026-12-29T15:33:00",
-    "candle_date_time_kst": "2026-12-30T00:33:00",
-    "opening_price": 1347.0,
-    "high_price": 1348.0,
-    "low_price": 1347.0,
-    "trade_price": 1348.0,
-    "timestamp": 1798558438083,
-    "candle_acc_trade_price": 5544155.98411429,
-    "candle_acc_trade_volume": 4114.38524434,
-    "unit": 1
-   },
-   "status": "확정",
-   "basis_kst": "2026-12-30T00:34:21.079+09:00"
+   "candle_close_kst": "2026-12-30T00:36:00.000+09:00",
+   "status": "잠정",
+   "basis_kst": "2026-12-30T00:37:00.582+09:00",
+   "fixed_close_kst": "2026-12-30T00:37:00.000+09:00"
   },
   "marked": 1798558380050,
   "closed": false,
   "peak": 5000000.0,
   "mdd": 0.06239492785642653,
   "live_peak": 5000000.0,
-  "live_mdd": 0.06239492785642653,
-  "equity": 4688108,
+  "live_mdd": 0.078609748969803,
+  "equity": 4607501,
   "base": [
    5000000.0,
    0.06239492785642653
@@ -1210,9 +1194,9 @@
   "over": null,
   "by": {
    "upbit": 0,
-   "binance": 4688108
+   "binance": 4607501
   },
-  "equity_at": 1798558460479,
+  "equity_at": 1798558620582,
   "csv": 1798558383054,
   "scan": {
    "time_kst": "2026-12-30T00:34:16.810+09:00",
