@@ -129,7 +129,7 @@ class Whole(unittest.TestCase):
 
     def test_drawdown_uses_only_start_hour_marks_fills_and_the_end(self):
         b = self.make(lambda m: 100 if not 70 <= m < 75 else 96); self.run_min(b, 100); self.assertTrue(b.m["trade"])      # 정각과 정각 사이에 잠깐 내렸다 돌아옴
-        self.assertGreater(b.m["live_mdd"], b.m["mdd"] + .05); self.assertEqual({x["basis"] for x in self.marks()}, {"시작", "체결 직후", "매시 정각"}); self.assertEqual([B.ms(x["at_kst"]) for x in self.marks() if x["basis"] == "매시 정각"], [T0 + H]); self.clean()
+        self.assertGreater(b.m["live_mdd"], b.m["mdd"] + .05); self.assertEqual({x["basis"] for x in self.marks()}, {"시작", "체결 직후", "매시 정각"}); self.assertTrue(all({"time_kst", "usdtkrw", "equity_krw", "peak_krw", "drawdown_pct"} <= set(x) for x in self.marks())); self.assertEqual([B.ms(x["at_kst"]) for x in self.marks() if x["basis"] == "매시 정각"], [T0 + H]); self.clean()
 
     def test_marks_missed_while_offline_are_filled_from_the_candle_that_ended_then(self):
         b = self.make(lambda m: 100 if m < 100 else 101); self.run_min(b, 50); b.flush(); self.mk.t = T0 + 3 * H + 20 * M

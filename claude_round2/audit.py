@@ -107,6 +107,7 @@ def check_marks(rows, marks, cfg):
         if abs(eq - m["equity_krw"]) > 1: bad.append(f"평가 {i}번째 줄: {m['equity_krw']}원, 다시 계산 {eq:.1f}원")
         if m["basis"] != "07:30":
             peak = max(peak, eq); mdd = max(mdd, 1 - eq / peak)
+        if abs(max(0.0, 1 - eq / peak) * 100 - m["drawdown_pct"]) > .001: bad.append(f"평가 {i}번째 줄: 현재 낙폭 {m['drawdown_pct']}가 다름")
         if abs(mdd * 100 - m["max_drawdown_pct"]) > .001: bad.append(f"평가 {i}번째 줄: 최대 낙폭 {m['max_drawdown_pct']}, 다시 계산 {mdd * 100:.4f}")
     got = {m["at_kst"][:16] for m in marks if m["basis"] != "체결 직후"}
     if marks:                                                    # 빠진 정각이 없는지
