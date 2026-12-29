@@ -39,6 +39,12 @@ class Fill(unittest.TestCase):
         r = swap(b, q([(99, 50)], [(100, 60)], t=T + 900, seq=3), "buy", 4, now=T + 900); self.assertAlmostEqual(r["qty"], 4)      # 잔량이 새로 표시됨
         r = swap(b, q([(99, 50)], [(100, 60)], t=T + 900, seq=3), "buy", 4, now=T + 900); self.assertAlmostEqual(r["qty"], 2)      # 6개 중 4개를 썼으니 2개만
 
+    def test_common_rule_frees_the_level_when_a_new_book_is_published(self):
+        b = Book(dict(CFG, own_limits=dict(reuse_needs_size_change=False))); b.deposit(T, "okx", "USDT", 1000.0, "시험"); a = [(100, 50)]; self.assertAlmostEqual(swap(b, q([(99, 50)], a, t=T + 1), "buy", 5, now=T + 1)["qty"], 5)
+        with self.assertRaises(Reject): swap(b, q([(99, 50)], a, t=T + 1), "buy", 1, now=T + 1)                  # 갱신 전에는 안 됨
+        self.assertAlmostEqual(swap(b, q([(99, 50)], a, t=T + 500, seq=2), "buy", 4, now=T + 500)["qty"], 4)
+        with self.assertRaises(Reject): swap(b, q([(99, 50)], a, t=T + 1), "buy", 1, now=T + 600)                 # 앞서 발행된 호가로 돌아가 쓰지 않음
+
     def test_old_quote_and_quote_before_signal_are_refused(self):
         b = book(); x = q([(99, 100)], [(100, 100)])
         with self.assertRaises(Reject): swap(b, x, "buy", 1, now=T + 5001)

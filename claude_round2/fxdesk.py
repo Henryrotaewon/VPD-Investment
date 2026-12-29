@@ -11,7 +11,7 @@ from market import Gap
 MIN = 60_000
 GRACE = 60_000          # 기준시각 뒤 이만큼까지 받은 것만 제때 받은 것
 SETTLE = 2_000          # 봉이 끝난 직후에는 마지막 체결이 덜 들어온 값일 수 있어 2초 뒤부터 받은 것만 쓴다
-OUT_N, OUT_MS = 3, 10_000       # 업비트 장애로 보는 기준: 연결 실패나 5xx가 10초 넘게 이어 3번
+OUT_N, OUT_MS = 3, 10_000       # 업비트 장애로 보는 기준의 기본값: 연결 실패나 5xx가 10초 넘게 이어 3번. 우리 봇의 자체 제한이고 공통 계산은 증빙된 서버 오류 1번(1, 0)
 
 
 def start_of(row):
@@ -19,8 +19,8 @@ def start_of(row):
 
 
 class Desk:
-    def __init__(self, mk, empty_minute=False, pool=None):
-        self.mk, self.empty_minute, self.pool = mk, empty_minute, pool; self.done, self.tries, self.next, self.job = {}, {}, {}, None
+    def __init__(self, mk, empty_minute=False, pool=None, own=None):
+        self.out = ((own or {}).get("fx_outage_failures", OUT_N), (own or {}).get("fx_outage_ms", OUT_MS)); self.mk, self.empty_minute, self.pool = mk, empty_minute, pool; self.done, self.tries, self.next, self.job = {}, {}, {}, None
 
     def get(self, at):
         """at의 고정 분봉을 이미 받았으면 그 값과 증빙, 아니면 None."""
@@ -39,7 +39,7 @@ class Desk:
             if not x["outage"]:
                 break
             bad.append(x)
-        return bad[::-1] if len(bad) >= OUT_N and bad[0]["ms"] - bad[-1]["ms"] >= OUT_MS else None
+        return bad[::-1] if bad and len(bad) >= self.out[0] and bad[0]["ms"] - bad[-1]["ms"] >= self.out[1] else None
 
     def poke(self, now, closes):
         """끝난 요청을 거두고, 필요한 분봉 가운데 하나를 새로 요청한다. 기다리지 않는다."""

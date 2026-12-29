@@ -22,6 +22,12 @@
  "max_quote_age_ms": 5000,
  "pair_gap_ms": 2000,
  "extra_cost": 0.0005,
+ "own_limits": {
+  "reuse_needs_size_change": true,
+  "fx_outage_failures": 3,
+  "fx_outage_ms": 10000,
+  "note": "공통 계산보다 엄격한 우리 봇의 거절. 공통 시험은 이 셋을 false, 1, 0으로 두고 돌린다 (추가 회람 v3 1번: 공통 계산과 자체 위험관리를 구분)"
+ },
  "fees": {
   "binance": {
    "swap": 0.0005,
@@ -36,10 +42,11 @@
   "source": "평가·체결 시각 직전에 끝난 업비트 KRW-USDT 1분봉 종가, 끊기면 빗썸 (회람 2번)"
  },
  "funding_in": {
+  "allowed": true,
   "minutes": 30,
   "fee_usdt": 0.0,
   "network": "트론(TRC20)",
-  "note": "출금 수수료는 업비트 수수료 안내를 옮긴 공개 자료 여럿(2026-10-01~11-26 확인분)이 모두 트론 0 USDT로 적은 값. 업비트 안내를 직접 열지는 못함. 소요 시간 30분은 실제로 재 보지 못해 넉넉히 잡은 가정"
+  "note": "근거는 EVIDENCE.md. allowed를 false로 하면 전송하지 않고 원화로 라운드를 마친다"
  },
  "strategy": {
   "name": "r2-v1",

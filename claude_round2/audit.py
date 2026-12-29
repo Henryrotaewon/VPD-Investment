@@ -103,15 +103,16 @@ def fixed_fx(x, at, c):
         if not c.get("fx_empty_minute"): return "정해지지 않은 방법으로 앞 분봉을 씀"
         if ms(x["candle_close_kst"]) >= close: return "빈 분 표시가 맞지 않음"
     elif ms(x["candle_close_kst"]) != close: return "고정 분봉이 아닌 봉을 씀"
-    if not x["source"].startswith("upbit ") and len(x.get("upbit_outage") or []) < 3: return "업비트 장애 증빙 없이 다른 거래소를 씀"
+    if not x["source"].startswith("upbit ") and len(x.get("upbit_outage") or []) < c.get("_outage", 3): return "업비트 장애 증빙 없이 다른 거래소를 씀"
     return None
 
 
 def check_marks(rows, marks, cfg):
     """평가 시점마다 장부의 그 줄 잔고와 적힌 환율, 닫는 가격만으로 평가금액과 최대 낙폭을 다시 계산한다 (6-2, 6-5). 1원 넘게 다르면 어긋난 것.
 
-    고정 분봉 기준에서는 잠정 -> 정산 완료 또는 잠정 보류의 순서, 60초, 증빙도 본다. 낙폭은 확정된 값만 시점 순서대로 센다."""
-    c = cfg.get("clarify", {}); fixed = c.get("fx_fixed_60s"); bad, mdd, pts, by, head = [], 0.0, [], {}, [0, 0.0, 0.0]; ex = cfg["extra_cost"]; out = 1 - cfg["fees"]["upbit"]["spot"] - ex
+    고정 분봉 기준에서는 잠정 -> 정산 완료 또는 잠정 보류의 순서, 60초, 증빙도 본다. 낙폭은 시점 순서대로 확정된 값만 센 것과 보류된 값까지 넣은 것을 따로 본다.
+    (어긋난 것, 확정된 값만의 최대 낙폭 %, 보류까지 넣은 최대 낙폭 %)"""
+    c = dict(cfg.get("clarify", {}), _outage=cfg.get("own_limits", {}).get("fx_outage_failures", 3)); fixed = c.get("fx_fixed_60s"); bad, mdd, mdd_h, pts, by, head = [], 0.0, 0.0, [], {}, [0, 0.0, 0.0, 0.0, 0.0]; ex = cfg["extra_cost"]; out = 1 - cfg["fees"]["upbit"]["spot"] - ex
     for i, m in enumerate(marks, 1):
         r = rows[m["ledger_n"] - 1]; fx = m["usdtkrw"]["rate"]; krw = usdt = 0.0
         for a, x in [(a, x) for b in r["balances"].values() for a, x in b.items()] + [(t["asset"], t["amount"]) for t in r["in_transit"]]:
@@ -130,25 +131,27 @@ def check_marks(rows, marks, cfg):
             p = by.get(m["settles"])
             if not p: no("없는 줄을 정산함"); continue
             if any(m[k] != p["first"][k] for k in ("basis", "at_kst", "ledger_n", "close_prices", "how")): no("정산하는 줄과 시점이나 가격이 다름")
-            if (p["state"], st) not in {("잠정", "정산 완료"), ("잠정", "잠정 보류")} | ({("잠정 보류", "정정 확정")} if c.get("fx_late_confirm") else set()): no(f"'{p['state']}' 다음에 '{st}'이 옴")
+            if (p["state"], st) not in {("잠정", "정산 완료"), ("잠정", "잠정 보류")} | {("잠정 보류", "정정 확정" if c.get("fx_late_confirm") else "보류 참고")}: no(f"'{p['state']}' 다음에 '{st}'이 옴")
             p["state"], p["eq"] = st, eq
         if fixed:
             x = m["usdtkrw"]; late = ms(m["time_kst"]) - at > 60_000
-            if st in ("확정", "정산 완료", "정정 확정"):
+            if st in ("확정", "정산 완료", "정정 확정", "보류 참고"):
                 why = fixed_fx(x, at, c)
                 if why: no(why)
-                elif st != "정정 확정" and ms(x["received_kst"]) > at + 60_000: no("60초를 넘겨 받은 환율로 확정함")
+                elif st in ("확정", "정산 완료") and ms(x["received_kst"]) > at + 60_000: no("60초를 넘겨 받은 환율로 확정함")
             elif st == "잠정 보류" and (not late or not x.get("tried")): no("유예가 끝나기 전이거나 까닭 없이 보류함")
             elif st == "잠정" and late: no("유예가 지났는데 잠정으로 적음")
-        k, peak, mdd = head; own = None                            # head: 앞에서부터 모두 정해진 시점 수와 거기까지의 고점, 낙폭
+        k, peak, mdd, peak_h, mdd_h = head; own = None                            # head: 앞에서부터 모두 정해진 시점 수와 거기까지의 고점, 낙폭
         for j in range(k, len(pts)):
             q = pts[j]; ok = q["state"] in ("확정", "정산 완료", "정정 확정")
             if q is p: own = max(peak, eq) if q["count"] else peak
             if ok and q["count"]: peak = max(peak, q["eq"]); mdd = max(mdd, 1 - q["eq"] / peak)
-            if j == head[0] and (ok or (q["state"] == "잠정 보류" and not c.get("fx_late_confirm"))): head = [j + 1, peak, mdd]
+            if (ok or "보류" in q["state"]) and q["count"]: peak_h = max(peak_h, q["eq"]); mdd_h = max(mdd_h, 1 - q["eq"] / peak_h)
+            if j == head[0] and (ok or q["state"] == "보류 참고"): head = [j + 1, peak, mdd, peak_h, mdd_h]
         peak = max(peak, eq) if own is None else own
         if abs(max(0.0, 1 - eq / peak) * 100 - m["drawdown_pct"]) > .001: bad.append(f"평가 {i}번째 줄: 현재 낙폭 {m['drawdown_pct']}가 다름")
         if abs(mdd * 100 - m["max_drawdown_pct"]) > .001: bad.append(f"평가 {i}번째 줄: 최대 낙폭 {m['max_drawdown_pct']}, 다시 계산 {mdd * 100:.4f}")
+        if abs(mdd_h * 100 - m.get("max_drawdown_with_held_pct", mdd_h * 100)) > .001: bad.append(f"평가 {i}번째 줄: 보류까지 넣은 최대 낙폭 {m['max_drawdown_with_held_pct']}, 다시 계산 {mdd_h * 100:.4f}")
     if fixed and marks:
         end = max(ms(m["time_kst"]) for m in marks)
         for p in pts:
@@ -168,7 +171,7 @@ def check_marks(rows, marks, cfg):
         a, b = ms(marks[0]["at_kst"]) // 3_600_000 + 1, ms(marks[-1]["at_kst"]) // 3_600_000
         miss = [h for h in range(a, b + 1) if datetime.fromtimestamp(h * 3600, timezone(timedelta(hours=9))).isoformat()[:16] not in got]
         if miss: bad.append(f"정각 평가 {len(miss)}개가 빠짐")
-    return bad, round(mdd * 100, 4)
+    return bad, round(mdd * 100, 4), round(mdd_h * 100, 4)
 
 
 def online_fx(rows, marks):
@@ -211,6 +214,6 @@ if __name__ == "__main__":
     cfg = json.loads(Path(a.settings).read_text(encoding="utf-8")); rows = [json.loads(x) for x in (d / "ledger.jsonl").read_text(encoding="utf-8").rpartition("\n")[0].splitlines()]      # 쓰는 중인 마지막 줄은 뺀다
     rd = next((r for r in cfg["rounds"] if r["ledger"] == d.resolve().name), None)
     f = d / "marks.jsonl"; marks = [m for m in (json.loads(x) for x in f.read_text(encoding="utf-8").rpartition("\n")[0].splitlines()) if m["ledger_n"] <= len(rows)] if f.exists() else []
-    bad, end = audit(rows, cfg, rd and (ms(rd["start_kst"]), ms(rd["end_kst"]))); more, end["max_drawdown_pct"] = check_marks(rows, marks, cfg); bad += more; end["marks"] = len(marks); end["held"] = sum(m.get("status") == "잠정 보류" for m in marks) - sum(m.get("status") == "정정 확정" for m in marks); res = dict(lines=len(rows), ok=not bad, issues=bad[:20], **end)
+    bad, end = audit(rows, cfg, rd and (ms(rd["start_kst"]), ms(rd["end_kst"]))); more, end["max_drawdown_pct"], end["max_drawdown_with_held_pct"] = check_marks(rows, marks, cfg); bad += more; end["marks"] = len(marks); end["held"] = sum(m.get("status") == "잠정 보류" for m in marks) - sum(m.get("status") == "정정 확정" for m in marks); res = dict(lines=len(rows), ok=not bad, issues=bad[:20], **end)
     if a.online: res["candle_checked"], more = online(rows); bad += more; res["fx_checked"], more = online_fx(rows, marks); bad += more; res["ok"], res["issues"] = not bad, bad[:20]
     t = d / "audit.json.tmp"; t.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"); t.replace(d / "audit.json"); print(json.dumps(res, ensure_ascii=False)); sys.exit(2 if bad else 0)
