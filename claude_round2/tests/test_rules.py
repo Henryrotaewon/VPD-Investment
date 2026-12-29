@@ -2,7 +2,7 @@
 import json, sys, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from core import Book, Reject, quote
+from core import Book, Reject, iso, quote
 
 CFG = dict(json.loads((Path(__file__).parents[1] / "settings.json").read_text(encoding="utf-8")), common_leverage_cap=None)
 CFG["fees"] = dict(CFG["fees"], okx=dict(swap=.0005))      # 계산기 시험은 거래소 이름과 관계없다
@@ -111,6 +111,14 @@ class Arbitrage(unittest.TestCase):
     def test_quotes_more_than_two_seconds_apart_are_refused(self):
         a, c = q([(99, 1e4)], [(100, 1e4)], venue="upbit", sym="X"), q([(99, 1e4)], [(100, 1e4)], recv=T + 2001)
         with self.assertRaises(Reject): self.b.pair(T + 10, a, c, self.buy(a, 1), self.short(c, 1))
+
+    def test_circular_example_quotes_received_together_pass_at_the_edges(self):
+        """추가 회람 ①의 예: 발행 0초와 3초, 둘 다 4초에 받음, 신호 -1초, 판단 5초. 나이 5초와 2초, 수신 차이 0초라 통과."""
+        t = T + 5000; a = q([(990, 1e4)], [(1000, 1e4)], venue="upbit", sym="X", t=T, recv=T + 4000); c = q([(1010, 1e4)], [(1011, 1e4)], t=T + 3000, recv=T + 4000); go = lambda t, a, c: self.b.pair(t, a, c, lambda: self.b.spot(t, a, "buy", 1, "KRW", T - 1000, "현물 매수"), lambda: swap(self.b, c, "sell", 1, now=t, signal=T - 1000, lev=5))
+        self.assertEqual(go(t, a, c), 0); r = [x for x in self.b.lines if x["kind"] in ("spot", "swap")]; self.assertEqual([(x["quote"]["exchange_time_kst"], x["quote"]["received_kst"]) for x in r], [(iso(T), iso(T + 4000)), (iso(T + 3000), iso(T + 4000))])
+        go(t + 1, dict(a, seq=2), dict(c, seq=2)); self.assertIn("5초보다 오래된", [x["reason"] for x in self.b.lines if x["kind"] == "leg_failed"][-1])      # 5.001초는 안 됨
+        self.b.pair(t, a, dict(c, recv=a["recv"] - 2000), lambda: dict(qty=0), lambda: dict(qty=0))                                                              # 수신 차이 정확히 2초는 됨
+        with self.assertRaises(Reject): self.b.pair(t, a, dict(c, recv=a["recv"] - 2001), lambda: dict(qty=0), lambda: dict(qty=0))
 
     def test_one_side_filled_is_unwound_at_the_next_real_quote(self):
         a, c = q([(990, 1e4)], [(1000, 1e4)], venue="upbit", sym="X"), q([(99, 10)], [(100, 10)])      # 선물 쪽은 1개만 쓸 수 있음

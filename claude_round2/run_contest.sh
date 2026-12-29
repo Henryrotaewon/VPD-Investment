@@ -4,12 +4,16 @@
 # 시작 전이라 장부가 아직 비어 있으면 올릴 것이 없으므로 그대로 끝낸다.
 # 검산과 새 코드 확인은 옆에서 따로 돌아, 봇이 손절을 보는 일을 멈추게 하지 않는다.
 set -uo pipefail
-L="$RUNNER_TEMP/ledger"; CUR="$RUNNER_TEMP/round"; STOP="$RUNNER_TEMP/stop"; SET="${SETTINGS:-claude_round2/settings.json}"; begin=$(date +%s); TOTAL="${TOTAL:-19200}"; EDGE="${EDGE:-900}"; rm -f "$STOP" "$CUR"
+L="$RUNNER_TEMP/ledger"; CUR="$RUNNER_TEMP/round"; STOP="$RUNNER_TEMP/stop"; SET="${SETTINGS:-claude_round2/settings.json}"; begin=$(date +%s); TOTAL="${TOTAL:-19200}"; EDGE="${EDGE:-900}"
+# 작업이 바뀌는 몇 분에 정각이나 07:30이 걸리면 그 평가는 60초 안에 환율을 받지 못해 보류된다. 그래서 매시 3~20분, 33~45분에만 넘긴다
+calm() { local m=$(( ($1 / 60) % 60 )); [ "$m" -ge 3 ] && [ "$m" -lt 20 ] || { [ "$m" -ge 33 ] && [ "$m" -lt 45 ]; }; }
+if [ "$TOTAL" -gt 7200 ]; then until calm $((begin + TOTAL)); do TOTAL=$((TOTAL - 60)); done; fi
+rm -f "$STOP" "$CUR"
 state() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["bot"]["status"])' "$L/$1/state.json" 2>/dev/null || echo none; }
 check() { [ -f "$L/$1/ledger.jsonl" ] || return 0; python3 claude_round2/audit.py --out "$L/$1" --settings "$SET" --online | cut -c1-600; [ "${PIPESTATUS[0]}" = 0 ] || echo "::error::$1 검산 불일치, audit.json 참고"; }
 push() { for i in $(seq 1 10); do git -C "$L" add -A; git -C "$L" diff --cached --quiet || git -C "$L" commit -qm "본선 장부 $(TZ=Asia/Seoul date '+%F %H:%M KST')"; git -C "$L" rev-parse -q --verify HEAD >/dev/null || return 0; git -C "$L" push -q origin HEAD && return 0; sleep 20; done; echo "::error::장부를 올리지 못함"; return 1; }
 finish() { push || ok=0; echo "again=$1" >> "$GITHUB_OUTPUT"; [ "$ok" = 1 ]; exit; }
-( while sleep 1800; do [ -s "$CUR" ] && check "$(cat "$CUR")"; git fetch -q --depth 1 origin +main:refs/remotes/origin/main 2>/dev/null && ! git diff --quiet HEAD refs/remotes/origin/main -- claude_round2 && { echo "새 코드로 넘김"; touch "$STOP"; }; done ) & side=$!
+( while sleep 1800; do [ -s "$CUR" ] && check "$(cat "$CUR")"; git fetch -q --depth 1 origin +main:refs/remotes/origin/main 2>/dev/null && ! git diff --quiet HEAD refs/remotes/origin/main -- claude_round2 && { until calm "$(date +%s)"; do sleep 20; done; echo "새 코드로 넘김"; touch "$STOP"; }; done ) & side=$!
 trap 'pkill -P $side 2>/dev/null; kill $side 2>/dev/null' EXIT      # 옆에서 자고 있는 sleep까지 끝내야 작업이 바로 닫힌다
 ok=1
 while :; do

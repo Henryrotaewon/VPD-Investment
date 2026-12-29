@@ -14,6 +14,7 @@ for i, r in enumerate(c["rounds"], 1):
     need(st["bot"]["orders"] > 0, "실제 호가로 거래함"); 
     if e: need(max(x["ms"] for x in e) < z, f"종료 {(z - max(x["ms"] for x in e)) / 1000:.1f}초 전에 정리 끝")
     mk = [json.loads(x) for x in (d / "marks.jsonl").read_text().splitlines()]; need(mk[-1]["basis"] == "라운드 종료" and ms(mk[-1]["at_kst"]) == z and mk[-1]["equity_krw"] == st["bot"]["equity"], f"종료 시각 평가 {mk[-1]["equity_krw"]:,}원, 평가 시점 {len(mk)}개")
+    n = {}; [n.__setitem__(x.get("status"), n.get(x.get("status"), 0) + 1) for x in mk]; w = [(ms(x["usdtkrw"]["received_kst"]) - ms(x["at_kst"])) / 1000 for x in mk if x.get("status") == "정산 완료"]; print("평가 줄", n, "정산까지 최대", max(w, default=0), "초")
     need(all(x.get("dry_run") for x in rows if x["kind"] == "swap"), "거래 줄마다 예행 표시")
     q = subprocess.run([sys.executable, "claude_round2/audit.py", "--out", str(d), "--settings", S, "--online"], capture_output=True, text=True); need(q.returncode == 0, "검산 " + q.stdout[:300])
 sys.exit(0 if ok else 1)
