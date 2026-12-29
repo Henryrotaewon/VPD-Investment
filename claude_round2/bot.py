@@ -133,17 +133,17 @@ class Bot:
         self.mark_row(p, fx, st, now, eq)
 
     def mark_row(self, p, fx, status, now, eq=None):
-        """평가 줄 하나. 최대 낙폭은 시점 순서대로 두 가지를 센다: 확정된 값만 센 것(m["mdd"])과, 보류된 값까지 넣은 것(m["mdd_held"]). 어느 쪽을 순위에 쓸지는 주최자가 정한다. 기다리는 앞 시점이 있으면 그 뒤의 값들을 들고 있다가 정산되는 대로 다시 센다."""
+        """평가 줄 하나. 순위에 쓰는 최대 낙폭(m["mdd"])은 보류된 값까지 넣어 시점 순서대로 센다 (주최자 확정, 2026-12-30). `잠정 보류` 줄에 적은 금액을 그대로 쓰고, 뒤에 붙는 `보류 참고` 값으로는 바꾸지 않는다. 확정된 값만 센 것(m["mdd_confirmed"])은 참고로 남긴다. 기다리는 앞 시점이 있으면 그 뒤의 값들을 들고 있다가 정산되는 대로 다시 센다."""
         m = self.m; first = eq is not None; eq = eq if first else p["krw"] + p["per"] * fx["rate"]; peak, mdd = m["base"]; peak_h, mdd_h = m["base_held"]; own = None
-        e = next(x for x in m["tail"] if x["no"] == p["no"]); e["eq"] = eq; e["done"] = status in ("확정", "정산 완료", "정정 확정"); e["dead"] = status == "보류 참고"; e["held"] = e["dead"] or status == "잠정 보류"
+        e = next(x for x in m["tail"] if x["no"] == p["no"]); e["eq"] = e["eq"] if status == "보류 참고" else eq; e["done"] = status in ("확정", "정산 완료", "정정 확정"); e["dead"] = status == "보류 참고"; e["held"] = e["dead"] or status == "잠정 보류"
         for x in m["tail"]:
             if x["no"] == p["no"]:
-                own = max(peak, eq) if x["count"] else peak
+                own = max(peak_h, eq) if x["count"] else peak_h
             if x["done"] and x["count"]:
                 peak = max(peak, x["eq"]); mdd = max(mdd, 1 - x["eq"] / peak)
             if (x["done"] or x.get("held")) and x["count"]:
                 peak_h = max(peak_h, x["eq"]); mdd_h = max(mdd_h, 1 - x["eq"] / peak_h)
-        m["peak"], m["mdd"], m["mdd_held"] = peak, mdd, mdd_h; m["held"] = m.get("held", 0) + (status == "잠정 보류") - (status == "정정 확정")
+        m["peak"], m["mdd"], m["mdd_confirmed"] = peak_h, mdd_h, mdd; m["held"] = m.get("held", 0) + (status == "잠정 보류") - (status == "정정 확정")
         while m["tail"] and (m["tail"][0]["done"] or m["tail"][0]["dead"]):
             x = m["tail"].pop(0)
             for b in ("base", "base_held") if x["done"] else ("base_held",):
@@ -151,10 +151,10 @@ class Bot:
                     k = max(m[b][0], x["eq"]); m[b] = [k, max(m[b][1], 1 - x["eq"] / k)]
         m["marks"] += 1; more = {} if not self.fixed else dict(no=m["marks"], status=status, **({} if first else dict(settles=p["no"])))
         self.log("marks.jsonl", dict(basis=p["basis"], at_kst=iso(p["at"]), time_kst=iso(now), ledger_n=p["ledger_n"], equity_krw=won(eq), usdtkrw=fx, close_prices=p["closes"], how=p["how"],
-                                     peak_krw=won(own), drawdown_pct=round(max(0.0, 1 - eq / own) * 100, 4), max_drawdown_pct=round(mdd * 100, 4), max_drawdown_with_held_pct=round(mdd_h * 100, 4), **more, dry_run=self.dry))
+                                     peak_krw=won(own), drawdown_pct=round(max(0.0, 1 - eq / own) * 100, 4), max_drawdown_pct=round(mdd_h * 100, 4), max_drawdown_excluding_held_pct=round(mdd * 100, 4), **more, dry_run=self.dry))
         if p["basis"] in ("07:30", "라운드 종료"):                       # 6-1
             self.log("daily.jsonl", dict(date=iso(p["at"])[:10], at_kst=iso(p["at"]), time_kst=iso(now), equity_krw=won(eq), usdtkrw=fx, return_pct=round((eq / self.cfg["start_krw"] - 1) * 100, 2),
-                                         max_drawdown_pct=round(mdd * 100, 2), max_drawdown_with_held_pct=round(mdd_h * 100, 2), held_marks=m["held"], orders=m["orders"], **more, dry_run=self.dry))
+                                         max_drawdown_pct=round(mdd_h * 100, 2), max_drawdown_excluding_held_pct=round(mdd * 100, 2), held_marks=m["held"], orders=m["orders"], **more, dry_run=self.dry))
         if p["basis"] == "라운드 종료":
             m["end_fx"] = fx; m["equity"] = won(eq)
         self.flush()                                                  # 평가 줄과 상태가 어긋나지 않게 바로 저장
@@ -231,7 +231,7 @@ class Bot:
     # ------------------------------------------------------------ 시작: 원화 500만원 -> USDT -> 바이낸스
     def start(self, now, end):
         self.m = dict(round=self.round["id"], started=now, end=end, status="running", goal_at=None, trade=None, hour=None, due=[], fx=None, marked=now, closed=False, peak=float(self.cfg["start_krw"]), mdd=0.0, live_peak=float(self.cfg["start_krw"]), live_mdd=0.0, equity=self.cfg["start_krw"],
-                      base=[float(self.cfg["start_krw"]), 0.0], base_held=[float(self.cfg["start_krw"]), 0.0], mdd_held=0.0, held=0, tail=[], wait=[], marks=0, end_fx=None, over=None,
+                      base=[float(self.cfg["start_krw"]), 0.0], base_held=[float(self.cfg["start_krw"]), 0.0], mdd_confirmed=0.0, held=0, tail=[], wait=[], marks=0, end_fx=None, over=None,
                       by={}, equity_at=now, csv=0, scan=None, orders=0, strategy=self.p["name"])
         while self.fixed and not self.desk.get(now) and self.mk.now() <= now + GRACE:      # 시작 시각의 고정 분봉을 기다린다. 아직 포지션이 없다
             self.desk.poke(self.mk.now(), [now // MIN * MIN]); self.sleep(.5)
@@ -455,7 +455,7 @@ class Bot:
                         maintenance_margin_rate=mmr, liquidation_price=self.b.liquidation_price(k), stop=S.stop_line(t, self.p), take_profit=S.take_line(t, self.p), profit_taken=t["took"], opened_kst=iso(t["opened"]))]
         notes, self.notes = sorted(set(self.notes))[-10:], []
         return dict(agent="claude", round=self.round["id"], round_name=self.round["name"], mode="paper", dry_run=self.dry, note="예행 기록이며 대회 성적이 아님" if self.dry else None, updated_at=iso(now), started_at=iso(m["started"]), ends_at=iso(m["end"]),
-                    status=m["status"], goal_reached_kst=m["goal_at"] and iso(m["goal_at"]), start_krw=self.cfg["start_krw"], equity_krw=m["equity"], return_pct=round((m["equity"] / self.cfg["start_krw"] - 1) * 100, 2), max_drawdown_pct=round(m["mdd"] * 100, 2), max_drawdown_with_held_pct=round(m["mdd_held"] * 100, 2), held_marks=m["held"], max_drawdown_live_pct=round(m["live_mdd"] * 100, 2), marks_waiting_fx=len(m["wait"]),
+                    status=m["status"], goal_reached_kst=m["goal_at"] and iso(m["goal_at"]), start_krw=self.cfg["start_krw"], equity_krw=m["equity"], return_pct=round((m["equity"] / self.cfg["start_krw"] - 1) * 100, 2), max_drawdown_pct=round(m["mdd"] * 100, 2), max_drawdown_excluding_held_pct=round(m["mdd_confirmed"] * 100, 2), held_marks=m["held"], max_drawdown_live_pct=round(m["live_mdd"] * 100, 2), marks_waiting_fx=len(m["wait"]),
                     by_place_krw=m["by"], positions=pos, orders=m["orders"], ledger_lines=self.b.s["n"], ledger_hash=self.b.s["prev"], usdtkrw=m["fx"], last_scan=m["scan"], strategy=self.p, notes=notes)
 
     def loop(self, seconds, stop_file=None):

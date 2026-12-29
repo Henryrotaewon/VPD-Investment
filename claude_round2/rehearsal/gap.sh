@@ -10,7 +10,8 @@ python3 claude_round2/audit.py --out "$D" --settings "$S" --online; a=$?
 python3 - "$D" <<'P'
 import json, sys
 m = [json.loads(x) for x in open(sys.argv[1] + "/marks.jsonl")]
-for x in m[-6:]: print(x["no"], x["basis"], x["at_kst"][11:19], x["time_kst"][11:19], x["status"], x["how"], x["equity_krw"], x["usdtkrw"]["rate"], "낙폭", x["drawdown_pct"], "확정만", x["max_drawdown_pct"], "보류까지", x["max_drawdown_with_held_pct"])
-h = [x["status"] for x in m if x["basis"] == "매시 정각"]; print(h); sys.exit(h != ["잠정 보류", "보류 참고"])
+for x in m[-6:]: print(x["no"], x["basis"], x["at_kst"][11:19], x["time_kst"][11:19], x["status"], x["how"], x["equity_krw"], x["usdtkrw"]["rate"], "낙폭", x["drawdown_pct"], "순위용", x["max_drawdown_pct"], "보류 뺀 값", x["max_drawdown_excluding_held_pct"])
+h = [x["status"] for x in m if x["basis"] == "매시 정각"]; k = [x for x in m if x["basis"] == "매시 정각"]; print(h)
+sys.exit(h != ["잠정 보류", "보류 참고"] or any(x["max_drawdown_pct"] < k[0]["drawdown_pct"] for x in k))      # 보류 줄의 낙폭이 순위용 값에 들어갔는지
 P
 b=$?; [ "$a$b" = 00 ]
