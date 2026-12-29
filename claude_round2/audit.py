@@ -35,7 +35,7 @@ def audit(rows, cfg, window=None):
             for p, z, x in r["levels"]:
                 u[p] = u.get(p, 0.0) + x
                 if u[p] > z * cfg["book_share"] * (1 + 1e-9): no(f"{p} 단계에서 보이는 잔량의 10%를 넘음")
-            if ms(q["received_kst"]) < r["signal_ms"]: no("신호 전에 받은 호가")
+            if ms(q["received_kst"]) <= r["signal_ms"]: no("신호 뒤에 받은 호가가 아님")
             opening = not r.get("reduce_only") if k == "swap" else True
             if opening and r["ms"] - min(ms(q["exchange_time_kst"]), ms(q["received_kst"])) > cfg["max_quote_age_ms"]: no("5초보다 오래된 호가로 진입")
             fee = cash * cfg["fees"][v]["swap" if k == "swap" else "spot"]; ex = cash * cfg["extra_cost"]

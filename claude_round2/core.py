@@ -117,8 +117,8 @@ class Book:
             u["lv"][repr(p)] = [z, (u["lv"][repr(p)][1] if repr(p) in u["lv"] else 0.0) + x]
 
     def usable(self, q, now, signal, opening):
-        if q["recv"] < signal:
-            raise Reject("신호보다 먼저 받은 호가")                    # 2-1
+        if q["recv"] <= signal:
+            raise Reject("신호 뒤에 받은 호가가 아님")                  # 2-1
         if q["recv"] > now + 1000 or q["ts"] > q["recv"] + 2000:
             raise Reject("호가 시각이 앞뒤가 맞지 않음")
         if opening and now - min(q["ts"], q["recv"]) > self.cfg["max_quote_age_ms"]:

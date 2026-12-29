@@ -1,1 +1,1 @@
-rounds
+drillfx --drill BTC-USDT-SWAP,ETH-USDT-SWAP --seconds 60 --hold 20

@@ -41,7 +41,7 @@ class Fake:
             else:
                 v = [self.px(t + i * 10_000) for i in range(6)]; out.append((t, v[0], max(v), min(v), v[-1], 1e6))
         return out
-    def usdt_book(self): self.ok(); return quote("upbit", "USDT", [(1345, 1e6)], [(1346, 1e6)], self.t, self.t)
+    def usdt_book(self): self.ok(); self.t += 100; return quote("upbit", "USDT", [(1345, 1e6)], [(1346, 1e6)], self.t, self.t)
     lag, up_down, bit_down, empty = 0, False, False, ()                    # 분봉이 늦게 나오는 시간(ms), 업비트·빗썸 장애, 체결이 없던 분(시작 ms)
     def krw_candles(self, name, close, late):
         if self.down or (self.up_down if name == "upbit" else self.bit_down): g = Gap(name + " 끊김"); g.outage = True; raise g

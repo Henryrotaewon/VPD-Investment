@@ -28,9 +28,9 @@ def one(case, fx):
     for i, e in enumerate(case["순서"], 1):
         t = T + e["분"] * 60_000; b.settle(t); got, row = None, None; side = {"매수": "buy", "매도": "sell"}.get(e.get("방향")); lv = lambda k: [tuple(map(float, x)) for x in e[k]]
         try:
-            if e["일"] == "현물": row = b.spot(t, quote(e["거래소"], e["코인"], lv("매수호가"), lv("매도호가"), t, t, i), side, e["수량"], "KRW", t, "공통 시험")
+            if e["일"] == "현물": row = b.spot(t, quote(e["거래소"], e["코인"], lv("매수호가"), lv("매도호가"), t, t, i), side, e["수량"], "KRW", t - 1, "공통 시험")
             elif e["일"] == "선물":
-                row = b.swap(t, quote(e["거래소"], e["종목"], lv("매수호가"), lv("매도호가"), t, t, i), side, e["수량"], t, "공통 시험", tiers=TIERS, tiers_ms=t, lev=e.get("배율"), reduce_only=e.get("닫기", False), step=e.get("주문 단위", 0.0))
+                row = b.swap(t, quote(e["거래소"], e["종목"], lv("매수호가"), lv("매도호가"), t, t, i), side, e["수량"], t - 1, "공통 시험", tiers=TIERS, tiers_ms=t, lev=e.get("배율"), reduce_only=e.get("닫기", False), step=e.get("주문 단위", 0.0))
             elif e["일"] == "전송": b.transfer(t, e["보냄"], e["받음"], "USDT", e["수량"], e["수수료"], e["걸리는 분"])
             elif e["일"] == "펀딩": k = f"{e['거래소']}|{e['종목']}"; b.funding(t, k, b.s["pos"][k]["qty"], e["표시가격"], e["요율"], t)
             elif e["일"] == "표시가격": got = "청산" if b.liquidate_if_needed(t, e["거래소"], {f"{e['거래소']}|{e['종목']}": e["값"]}, "공통 시험") else "유지"
