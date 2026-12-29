@@ -1162,49 +1162,49 @@
    "sym": "XRP-USDT-SWAP",
    "side": -1,
    "stop": 0.03208029418590971,
-   "best": 0.7526103343724744,
+   "best": 0.7522,
    "took": false,
    "entry": 0.7526103343724744,
    "lev": 18.01,
    "opened": 1798552578924,
-   "checked": 1798552620000,
+   "checked": 1798552740000,
    "funding": 1798560000000,
-   "px": 0.7529,
-   "line0": 0.7767542953064992
+   "px": 0.7522,
+   "line0": 0.7765372133454784
   },
   "hour": 499597,
   "due": [],
   "fx": {
    "rate": 1346.0,
    "source": "upbit KRW-USDT 1분봉 종가",
-   "fixed_close_kst": "2026-12-29T22:56:00.000+09:00",
-   "candle_start_kst": "2026-12-29T22:55:00.000+09:00",
-   "candle_close_kst": "2026-12-29T22:56:00.000+09:00",
-   "received_kst": "2026-12-29T22:56:35.176+09:00",
-   "received_ms": 1798552595176,
+   "fixed_close_kst": "2026-12-29T22:59:00.000+09:00",
+   "candle_start_kst": "2026-12-29T22:58:00.000+09:00",
+   "candle_close_kst": "2026-12-29T22:59:00.000+09:00",
+   "received_kst": "2026-12-29T22:59:03.508+09:00",
+   "received_ms": 1798552743508,
    "raw": {
     "market": "KRW-USDT",
-    "candle_date_time_utc": "2026-12-29T13:55:00",
-    "candle_date_time_kst": "2026-12-29T22:55:00",
+    "candle_date_time_utc": "2026-12-29T13:58:00",
+    "candle_date_time_kst": "2026-12-29T22:58:00",
     "opening_price": 1346.0,
     "high_price": 1346.0,
     "low_price": 1345.0,
     "trade_price": 1346.0,
-    "timestamp": 1798552558785,
-    "candle_acc_trade_price": 171571546.98310643,
-    "candle_acc_trade_volume": 127468.51763709,
+    "timestamp": 1798552737768,
+    "candle_acc_trade_price": 65754771.62979081,
+    "candle_acc_trade_volume": 48853.21056541,
     "unit": 1
    },
    "status": "확정",
-   "basis_kst": "2026-12-29T22:56:35.682+09:00"
+   "basis_kst": "2026-12-29T22:59:54.626+09:00"
   },
   "marked": 1798552500050,
   "closed": false,
   "peak": 5000000.0,
   "mdd": 0.06381097911121825,
   "live_peak": 5000000.0,
-  "live_mdd": 0.06381097911121825,
-  "equity": 4692864,
+  "live_mdd": 0.06886372228593396,
+  "equity": 4775978,
   "base": [
    5000000.0,
    0.06381097911121825
@@ -1222,9 +1222,9 @@
   "over": null,
   "by": {
    "upbit": 0,
-   "binance": 4692864
+   "binance": 4775977
   },
-  "equity_at": 1798552595682,
+  "equity_at": 1798552794626,
   "csv": 1798552503055,
   "scan": {
    "time_kst": "2026-12-29T22:56:13.655+09:00",
