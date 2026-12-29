@@ -43,10 +43,10 @@
  },
  "funding_in": {
   "allowed": true,
-  "minutes": 30,
+  "minutes": 15,
   "fee_usdt": 0.0,
   "network": "트론(TRC20)",
-  "note": "근거는 EVIDENCE.md. allowed를 false로 하면 전송하지 않고 원화로 라운드를 마친다"
+  "note": "수수료 0은 업비트 앱 화면으로 확인(2026-12-29 22:49 KST). 입출금 가능은 주최자 결정(22:52 KST), 15분은 모든 거래소의 전송에 똑같이 쓰는 주최자 결정(22:58 KST)이며 실측이 아님. 자세한 것은 EVIDENCE.md. allowed를 false로 하면 전송하지 않고 원화로 라운드를 마친다"
  },
  "strategy": {
   "name": "r2-v1",

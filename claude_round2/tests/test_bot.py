@@ -66,8 +66,8 @@ class Whole(unittest.TestCase):
         bad, _ = audit.audit(self.rows(), CFG); self.assertEqual(bad, []); self.assertEqual(audit.check_marks(self.rows(), self.marks(), CFG)[0], [])
 
     def test_cash_moves_before_any_trade_and_entry_stays_inside_margin(self):
-        b = self.make(); self.run_min(b, 25); self.assertIsNone(b.m["trade"]); self.assertEqual(b.b.bal("binance", "USDT"), 0); self.assertTrue(b.b.s["transit"])
-        self.run_min(b, 10); r = self.rows(); self.assertEqual([x["kind"] for x in r[:4]], ["deposit", "spot", "transfer_out", "transfer_in"]); self.assertEqual(b.m["trade"]["side"], 1)
+        b = self.make(); self.run_min(b, 14); self.assertIsNone(b.m["trade"]); self.assertEqual(b.b.bal("binance", "USDT"), 0); self.assertTrue(b.b.s["transit"])
+        self.run_min(b, 10); r = self.rows(); self.assertEqual([x["kind"] for x in r[:4]], ["deposit", "spot", "transfer_out", "transfer_in"]); self.assertEqual(r[2]["minutes"], 15); self.assertGreaterEqual(r[3]["ms"] - r[2]["ms"], 15 * M); self.assertTrue(all(x["ms"] >= r[3]["ms"] for x in r if x["kind"] == "swap")); self.assertEqual(b.m["trade"]["side"], 1)
         p = b.b.s["pos"][KX]; e = next(x for x in r if x["kind"] == "swap"); self.assertEqual((e["venue"], e["symbol"], e["quote"]["source"], e["quote"]["symbol"]), ("binance", "UNIUSDT", "okx", X)); self.assertAlmostEqual(p["qty"] * 100 / b.b.bal("binance", "USDT"), 5, delta=.1); self.assertGreater(sum(x["kind"] == "swap" for x in r), 0); self.clean()
 
     def test_stop_fills_at_the_bid_after_the_signal(self):
@@ -335,7 +335,7 @@ class Rounds(unittest.TestCase):
                 y["prev"] = prev; y.pop("hash"); prev = y["hash"] = hashlib.sha256(canon(y).encode()).hexdigest()
             return " ".join(audit.audit(x, cfg, win)[0])
         self.assertIn("시작 금액이 다름", broken(lambda x: x[0].update(amount=7e6))); self.assertIn("출처가 없음", broken(lambda x: x[0]["balances"].update(binance={"USDT": 100.0})))
-        self.assertIn("포지션이 다름", broken(lambda x: x[0]["positions"].update({KX: dict(qty=1, entry=100)}))); self.assertIn("시작 전의 줄", broken(lambda x: None, (s + M, s + 60 * M))); self.assertIn("종료 뒤의 새 거래", broken(lambda x: None, (s, s + 20 * M)))
+        self.assertIn("포지션이 다름", broken(lambda x: x[0]["positions"].update({KX: dict(qty=1, entry=100)}))); self.assertIn("시작 전의 줄", broken(lambda x: None, (s + M, s + 60 * M))); self.assertIn("종료 뒤의 새 거래", broken(lambda x: None, (s, s + 10 * M)))
 
 
 if __name__ == "__main__":

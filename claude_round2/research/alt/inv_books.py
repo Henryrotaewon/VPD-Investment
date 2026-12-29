@@ -9,7 +9,7 @@ for f in sorted(glob.glob(f"{D}/minute_*.jsonl.gz")):
             m = json.loads(l)
             if "q" not in m: continue
             T.append(m["t"])
-            for c, (bu, au, bb, ab) in m["q"].items(): G.setdefault(c, []).append((bu / ab * .999 / 1.003, bb / au * .997 / 1.001, m["t"]))
+            for c, (bu, au, bb, ab, *_) in m["q"].items(): G.setdefault(c, []).append((bu / ab * .999 / 1.003, bb / au * .997 / 1.001, m["t"]))
     except (EOFError, ValueError): pass
 H = (T[-1] - T[0]) / 3.6e6; out = []
 for c, x in G.items():
