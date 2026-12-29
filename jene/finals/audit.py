@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from core import Ledger, to_kst  # noqa: E402
+from core import Ledger, to_kst, snapshot_equity, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD, FX_GRACE_MS  # noqa: E402
 
 
 def _bal(venues: dict, venue: str, asset: str) -> float:
@@ -52,32 +52,7 @@ def _empty_venues() -> dict:
 
 
 def _snapshot_equity(balances: dict, marks: dict, fx: float) -> float:
-    total = 0.0
-    for v, b in balances["venues"].items():
-        total += float(b["KRW"]) + float(b["USDT"]) * fx
-        for coin, q in (b.get("coins") or {}).items():
-            mk = marks.get(f"{v}:{coin}", marks.get(coin, 0.0))
-            total += float(q) * float(mk)
-    for key, p in (balances.get("positions") or {}).items():
-        inst = key.split(":", 1)[1] if ":" in key else key
-        mk = marks.get(key, marks.get(inst, marks.get(f"okx:{inst}")))
-        if mk is None:
-            mk = p.get("entry_px_usdt", 0.0)
-        sign = -1.0 if p.get("side") == "short" else 1.0
-        upnl = sign * (float(mk) - float(p.get("entry_px_usdt", 0.0))) * float(p.get("size_coin", 0.0))
-        fund = float(p.get("funding_usdt", 0.0))
-        if p.get("margin_mode", "isolated") == "isolated":
-            total += (float(p.get("margin_usdt", 0.0)) + upnl + fund) * fx
-        else:
-            total += (upnl + fund) * fx
-    for t in balances.get("transit") or []:
-        if t["asset"] == "USDT":
-            total += float(t["amount"]) * fx
-        elif t["asset"] == "KRW":
-            total += float(t["amount"])
-        else:
-            total += float(t["amount"]) * float(marks.get(t["asset"], 0.0))
-    return total
+    return snapshot_equity(balances, marks, fx)
 
 
 def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
@@ -90,6 +65,9 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
     n_snaps = 0
     peak = 0.0
     mdd = 0.0
+    provisional: dict[int, dict] = {}
+    pending_hold: list[int] = []
+    fx_settled: list[int] = []
 
     for r in rows:
         t = r.get("type")
@@ -156,6 +134,13 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
             eq = _snapshot_equity(b, r.get("marks") or {}, fx)
             if abs(eq - float(r.get("equity_krw", 0.0))) > tol_krw:
                 errors.append(f"seq {r.get('seq')}: 스냅샷 평가 재계산 {eq:.4f} ≠ 기록 {r.get('equity_krw')}")
+            st = r.get("fx_status") or FX_FINAL
+            if st != FX_FINAL:
+                # 잠정(PROVISIONAL)·보류(PENDING_HOLD)는 공식 순위 MDD 사슬에서 제외 — 정산 줄에서 다시 검증
+                if r.get("official_mdd_included") is not False:
+                    errors.append(f"seq {r.get('seq')}: {st} 스냅샷인데 official_mdd_included=false 가 아니다")
+                provisional[int(r.get("seq"))] = r
+                continue
             peak = max(peak, eq)
             dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
             mdd = min(mdd, dd)
@@ -163,6 +148,45 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                 errors.append(f"seq {r.get('seq')}: 낙폭 재계산 {dd:.4f}% ≠ 기록 {r.get('drawdown_pct')}%")
             if abs(mdd - float(r.get("mdd_pct", 0.0))) > 0.001:
                 errors.append(f"seq {r.get('seq')}: MDD 재계산 {mdd:.4f}% ≠ 기록 {r.get('mdd_pct')}%")
+            continue
+        elif t == "fx_settlement":
+            # 잠정 스냅샷의 환율 정산 줄 (append-only). 대상 스냅샷은 고치지 않고 여기서 다시 검증한다.
+            tsq = int(r.get("target_seq", -1))
+            tgt = provisional.pop(tsq, None)
+            if tgt is None:
+                errors.append(f"seq {r.get('seq')}: fx_settlement 대상 seq {tsq} 가 잠정 스냅샷이 아니다")
+                continue
+            st = r.get("fx_status")
+            ref_ms = r.get("fx_ref_ms")
+            if tgt.get("fx_ref_ms") is not None and ref_ms is not None and int(ref_ms) != int(tgt.get("fx_ref_ms")):
+                errors.append(f"seq {r.get('seq')}: fx_settlement 기준시각 {ref_ms} ≠ 잠정 스냅샷 기준시각 {tgt.get('fx_ref_ms')}")
+            if st == FX_FINAL:
+                if r.get("official_mdd_included") is not True:
+                    errors.append(f"seq {r.get('seq')}: FINAL 정산인데 official_mdd_included=true 가 아니다")
+                if r.get("fx_grace_ok") is not True:
+                    errors.append(f"seq {r.get('seq')}: FINAL 정산인데 fx_grace_ok=true 가 아니다")
+                if ref_ms is not None and r.get("fx_recv_ms") is not None and int(r["fx_recv_ms"]) > int(ref_ms) + FX_GRACE_MS:
+                    errors.append(f"seq {r.get('seq')}: 유예 {FX_GRACE_MS // 1000}초 초과 수신을 FINAL 로 정산했다")
+                if r.get("fx_candle_end_ms") is not None and ref_ms is not None and int(r["fx_candle_end_ms"]) > int(ref_ms):
+                    errors.append(f"seq {r.get('seq')}: 기준시각 이후에 끝난 분봉을 정산에 썼다")
+                fx = float(r.get("fx_krw") or 0.0)
+                eq = _snapshot_equity(tgt.get("balances") or {}, tgt.get("marks") or {}, fx)
+                if abs(eq - float(r.get("equity_krw", 0.0))) > tol_krw:
+                    errors.append(f"seq {r.get('seq')}: 정산 평가 재계산 {eq:.4f} ≠ 기록 {r.get('equity_krw')}")
+                peak = max(peak, eq)
+                dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
+                mdd = min(mdd, dd)
+                if abs(dd - float(r.get("drawdown_pct", 0.0))) > 0.001:
+                    errors.append(f"seq {r.get('seq')}: 정산 낙폭 재계산 {dd:.4f}% ≠ 기록 {r.get('drawdown_pct')}%")
+                if abs(mdd - float(r.get("mdd_pct", 0.0))) > 0.001:
+                    errors.append(f"seq {r.get('seq')}: 정산 MDD 재계산 {mdd:.4f}% ≠ 기록 {r.get('mdd_pct')}%")
+                fx_settled.append(tsq)
+            elif st == FX_PENDING_HOLD:
+                if r.get("official_mdd_included") is not False:
+                    errors.append(f"seq {r.get('seq')}: PENDING_HOLD 정산인데 official_mdd_included=false 가 아니다")
+                pending_hold.append(tsq)
+            else:
+                errors.append(f"seq {r.get('seq')}: 알 수 없는 fx_settlement 상태 {st}")
             continue
         if bal_after is not None:
             n_checked_bal += 1
@@ -191,6 +215,8 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                     errors.append(f"seq {r.get('seq')}: 재계산 포지션 {key} 가 기록엔 없음")
     return {"ok": not errors, "rows": len(rows), "snapshots": n_snaps, "balance_checks": n_checked_bal,
             "errors": errors[:50], "error_count": len(errors),
+            "provisional_unsettled": sorted(provisional.keys()), "pending_hold": pending_hold,
+            "fx_settled": fx_settled,
             "final_venues": venues, "final_positions": list(positions.keys()),
             "final_equity": round(_snapshot_equity({"venues": venues, "positions": positions, "transit": transit},
                                                    {}, 0.0), 4)}

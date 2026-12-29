@@ -49,6 +49,13 @@ EXTRA_RATE = 0.0005        # 3-2 편도 추가 비용 0.05%
 LEVEL_FRACTION = 0.10      # 2-3 호가 잔량 10% 상한
 ENTRY_MAX_AGE_MS = 5000    # 2-5 진입 5초 신선도
 ARB_SIMULTANEITY_MS = 2000  # 2-4 차익거래 양쪽 호가 동시성 (참고 상수)
+FX_GRACE_MS = 60_000       # 회람 ③ USDT/KRW 고정 1분봉 수신·정산 유예 60초 (호가 5초·차익 2초와 별개)
+FX_FINAL = "FINAL"
+FX_PROVISIONAL = "PROVISIONAL"
+FX_PENDING_HOLD = "PENDING_HOLD"
+FX_META_KEYS = ("fx_krw", "source", "fx_source", "candle_kst", "candle_ts_ms", "candle_end_kst",
+                "fallback", "fx_ref_ms", "fx_recv_ms", "fx_candle_start_ms", "fx_candle_end_ms",
+                "fx_grace_ok", "fx_status", "fx_evidence")
 
 VENUES = ("upbit", "bithumb", "okx")
 EPS = 1e-9
@@ -325,6 +332,37 @@ def new_book_state() -> dict:
     }
 
 
+def snapshot_equity(balances: dict, marks: dict, fx: float) -> float:
+    """저장된 스냅샷 잔고(balances)·시세(marks)·환율(fx)만으로 평가금액을 다시 계산한다.
+    audit.py 의 재계산과 Book.settle_fx_hold(잠정 스냅샷 정산)가 같은 식을 쓴다."""
+    total = 0.0
+    for v, b in (balances.get("venues") or {}).items():
+        total += float(b["KRW"]) + float(b["USDT"]) * fx
+        for coin, q in (b.get("coins") or {}).items():
+            mk = marks.get(f"{v}:{coin}", marks.get(coin, 0.0))
+            total += float(q) * float(mk)
+    for key, p in (balances.get("positions") or {}).items():
+        inst = key.split(":", 1)[1] if ":" in key else key
+        mk = marks.get(key, marks.get(inst, marks.get(f"okx:{inst}")))
+        if mk is None:
+            mk = p.get("entry_px_usdt", 0.0)
+        sign = -1.0 if p.get("side") == "short" else 1.0
+        upnl = sign * (float(mk) - float(p.get("entry_px_usdt", 0.0))) * float(p.get("size_coin", 0.0))
+        fund = float(p.get("funding_usdt", 0.0))
+        if p.get("margin_mode", "isolated") == "isolated":
+            total += (float(p.get("margin_usdt", 0.0)) + upnl + fund) * fx
+        else:
+            total += (upnl + fund) * fx
+    for t in balances.get("transit") or []:
+        if t["asset"] == "USDT":
+            total += float(t["amount"]) * fx
+        elif t["asset"] == "KRW":
+            total += float(t["amount"])
+        else:
+            total += float(t["amount"]) * float(marks.get(t["asset"], 0.0))
+    return total
+
+
 def perp_liquidation_price(side: str, entry_px: float, size_coin: float, margin_usdt: float,
                            mmr: float, fee_rate: float) -> float:
     """OKX USDT 무기한선물 격리 추정 강제청산가 (OKX 공개 공식).
@@ -377,8 +415,13 @@ class Book:
 
     def _fx_meta(self, fx_info: dict | float) -> dict:
         if isinstance(fx_info, dict):
-            return {k: fx_info.get(k) for k in ("fx_krw", "source", "candle_kst", "candle_ts_ms", "fallback")}
-        return {"fx_krw": float(fx_info)}
+            meta = {k: fx_info.get(k) for k in FX_META_KEYS}
+            if not meta.get("fx_status"):
+                meta["fx_status"] = FX_FINAL   # 구버전·공통시험 입력은 확정으로 본다
+            if not meta.get("fx_source"):
+                meta["fx_source"] = meta.get("source")
+            return meta
+        return {"fx_krw": float(fx_info), "fx_status": FX_FINAL}
 
     def _row(self, kind: str, now: datetime | str, **kw) -> dict:
         row = {"type": kind, "ts_kst": iso_kst(now) if not isinstance(now, str) else now}
@@ -895,13 +938,20 @@ class Book:
         """
         val = self.valuation(marks, fx_info)
         eq = float(val["equity_krw"])
-        peak = max(float(self.state.get("peak_equity_krw") or 0.0), eq)
-        dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
-        mdd = min(float(self.state.get("mdd_pct") or 0.0), dd)
-        self.state["peak_equity_krw"] = peak
-        self.state["mdd_pct"] = mdd
-        self.state["last_equity_krw"] = eq
         meta = self._fx_meta(fx_info)
+        fx_status = meta.get("fx_status") or FX_FINAL
+        official = (fx_status == FX_FINAL)   # PROVISIONAL/PENDING_HOLD 는 공식 순위 MDD 사슬에서 제외
+        if official:
+            peak = max(float(self.state.get("peak_equity_krw") or 0.0), eq)
+            dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
+            mdd = min(float(self.state.get("mdd_pct") or 0.0), dd)
+            self.state["peak_equity_krw"] = peak
+            self.state["mdd_pct"] = mdd
+        else:
+            peak = float(self.state.get("peak_equity_krw") or 0.0)
+            dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
+            mdd = float(self.state.get("mdd_pct") or 0.0)
+        self.state["last_equity_krw"] = eq
         # 참고값: '모두 팔았을 때' 비용(수수료+추가비용) 추정 — 원칙 6-2 문구의 해석 차이를 투명하게 남긴다.
         exit_cost = 0.0
         for v in VENUES:
@@ -917,13 +967,65 @@ class Book:
             exit_cost += float(p["size_coin"]) * float(mk) * fee_r
         row = self._row(
             "snapshot", now, snapshot_kind=kind, scheduled_kst=scheduled_kst,
-            fx_krw=meta.get("fx_krw"), fx_source=meta.get("source"), fx_candle_kst=meta.get("candle_kst"),
-            fx_fallback=meta.get("fallback"),
+            fx_krw=meta.get("fx_krw"), fx_source=meta.get("fx_source") or meta.get("source"),
+            fx_candle_kst=meta.get("candle_kst"), fx_fallback=meta.get("fallback"),
+            fx_ref_ms=meta.get("fx_ref_ms"), fx_recv_ms=meta.get("fx_recv_ms"),
+            fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
+            fx_grace_ok=meta.get("fx_grace_ok"), fx_status=fx_status, fx_evidence=meta.get("fx_evidence"),
+            official_mdd_included=official,
             equity_krw=round(eq, 6), equity_krw_rounded=int(round(eq)),
             exit_cost_est_krw=round(exit_cost, 6), liquidation_equity_krw=round(eq - exit_cost, 6),
             peak_equity_krw=round(peak, 6), drawdown_pct=round(dd, 6), mdd_pct=round(mdd, 6),
             marks=copy.deepcopy(marks), balances=self.balances_view(), note=note, **(extra or {}))
         return row
+
+    def settle_fx_hold(self, target_seq: int, now: datetime | str, fx_info: dict, note: str = "") -> dict:
+        """잠정(PROVISIONAL) 스냅샷의 환율 정산 완료 줄을 append-only 로 남긴다 (회람 ③).
+
+        - fx_info["fx_status"] == FINAL: 그 고정 1분봉 환율로 같은 잔고·시세의 평가를 다시 계산해
+          고점·낙폭·MDD 사슬에 넣는다. 원래 스냅샷 줄은 고치지 않는다.
+        - fx_info["fx_status"] == PENDING_HOLD: 유예 60초 안에 고정 분봉을 확보하지 못한 사실만 남기고
+          공식 MDD 사슬에서는 계속 제외한다(임의·직전 환율로 확정하지 않는다).
+        """
+        target = None
+        if self.ledger is not None:
+            for r in self.ledger.rows:
+                if int(r.get("seq", -1)) == int(target_seq):
+                    target = r
+                    break
+        if target is None or target.get("type") != "snapshot":
+            raise Reject("FX_HOLD_TARGET_NOT_FOUND", {"target_seq": target_seq})
+        if target.get("fx_status") != FX_PROVISIONAL:
+            raise Reject("FX_HOLD_TARGET_NOT_PROVISIONAL",
+                         {"target_seq": target_seq, "fx_status": target.get("fx_status")})
+        meta = self._fx_meta(fx_info)
+        status = meta.get("fx_status") or FX_PENDING_HOLD
+        if status == FX_FINAL:
+            fx = float(meta["fx_krw"])
+            eq = snapshot_equity(target.get("balances") or {}, target.get("marks") or {}, fx)
+            peak = max(float(self.state.get("peak_equity_krw") or 0.0), eq)
+            dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
+            mdd = min(float(self.state.get("mdd_pct") or 0.0), dd)
+            self.state["peak_equity_krw"] = peak
+            self.state["mdd_pct"] = mdd
+            self.state["last_equity_krw"] = eq
+            return self._row(
+                "fx_settlement", now, target_seq=int(target_seq), fx_status=FX_FINAL,
+                official_mdd_included=True, equity_krw=round(eq, 6), equity_krw_rounded=int(round(eq)),
+                peak_equity_krw=round(peak, 6), drawdown_pct=round(dd, 6), mdd_pct=round(mdd, 6),
+                fx_krw=meta.get("fx_krw"), fx_source=meta.get("fx_source") or meta.get("source"),
+                fx_ref_ms=meta.get("fx_ref_ms"), fx_recv_ms=meta.get("fx_recv_ms"),
+                fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
+                fx_grace_ok=meta.get("fx_grace_ok"), fx_evidence=meta.get("fx_evidence"),
+                note=note or "잠정 스냅샷 환율 정산 완료 (FINAL)")
+        return self._row(
+            "fx_settlement", now, target_seq=int(target_seq), fx_status=FX_PENDING_HOLD,
+            official_mdd_included=False,
+            fx_krw=meta.get("fx_krw"), fx_source=meta.get("fx_source") or meta.get("source"),
+            fx_ref_ms=meta.get("fx_ref_ms"), fx_recv_ms=meta.get("fx_recv_ms"),
+            fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
+            fx_grace_ok=False, fx_evidence=meta.get("fx_evidence"),
+            note=note or f"유예 {FX_GRACE_MS // 1000}초 초과 — 고정 1분봉 미확보, 잠정 보류(PENDING_HOLD)")
 
 
 # --------------------------------------------------------------------------
@@ -931,6 +1033,7 @@ class Book:
 # --------------------------------------------------------------------------
 __all__ = [
     "KST", "FEE_RATES", "EXTRA_RATE", "LEVEL_FRACTION", "ENTRY_MAX_AGE_MS", "ARB_SIMULTANEITY_MS",
+    "FX_GRACE_MS", "FX_FINAL", "FX_PROVISIONAL", "FX_PENDING_HOLD", "snapshot_equity",
     "Reject", "to_kst", "iso_kst", "ts_ms", "floor_step", "fmt_px", "atomic_write_text",
     "atomic_write_json", "make_quote", "QuoteBook", "Ledger", "canonical", "row_hash",
     "Book", "new_book_state", "perp_liquidation_price",

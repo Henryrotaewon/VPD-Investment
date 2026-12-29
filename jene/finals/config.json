@@ -21,9 +21,10 @@
     "note": "2-3 호가 잔량 10% 상한(갱신 전 재사용 금지) · 2-5 5초 초과 호가 진입 금지 · 2-4 차익거래 양쪽 2초 동시성(1R에서 차익거래 미사용)."
   },
   "fx": {
-    "primary": "upbit KRW-USDT 1분봉 — 지금 시각 이전에 끝난 마지막 봉의 종가(trade_price)",
-    "fallback": "bithumb USDT_KRW 티커 closing_price",
-    "note": "3-4 / 회람 2번. 어느 봉을 썼는지 candle_kst 를 원장 스냅샷마다 기록한다."
+    "primary": "upbit KRW-USDT 1분봉 — 기준시각(ref_ms)에 해당하는 직전 완료 1분봉의 종가(trade_price)만 고정",
+    "fallback": "bithumb USDT_KRW 티커 closing_price (업비트 호출 장애 증빙 시에만)",
+    "grace_ms": 60000,
+    "note": "3-4 / 추가 회람 ③ (AURORA-COMMON-CLARIFICATION-20261229-v1). fx_candle_end_ms <= fx_ref_ms 인 직전 완료 봉만 채택하고 후속 봉·시각 소급·직전 회차 환율 대체는 금지. 수신이 기준시각 +60초 이내면 FINAL, 넘으면 PENDING_HOLD. 이 60초 유예는 호가 5초·차익거래 2초 제한에 적용하지 않는다."
   },
   "exchange": {
     "upbit_base_url": "https://api.upbit.com",

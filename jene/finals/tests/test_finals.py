@@ -470,6 +470,243 @@ class EnginePureTest(unittest.TestCase):
         self.assertEqual(state["meta"]["round_lock"], "STOP_NEW")
 
 
+class FxGraceTest(unittest.TestCase):
+    """회람 ③ USDT/KRW 환율 60초 수신 유예 — 고정 1분봉·FINAL/PROVISIONAL/PENDING_HOLD."""
+
+    def _rows(self, *specs):
+        out = []
+        for start_kst, price in specs:
+            dt = to_kst(start_kst)
+            out.append({"candle_date_time_kst": dt.strftime("%Y-%m-%dT%H:%M:%S"),
+                        "trade_price": price, "timestamp": ts_ms(dt)})
+        return out
+
+    def setUp(self):
+        self.ref_ms = ts_ms(T0)   # 2027-01-03 09:00:00 KST
+        self.rows = self._rows(("2027-01-03T08:58:00+09:00", 1340.0),
+                               ("2027-01-03T08:59:00+09:00", 1347.0),
+                               ("2027-01-03T09:00:00+09:00", 1355.0))
+
+    def test_only_previous_completed_candle_is_selected(self):
+        from market import build_upbit_fx, select_fx_candle
+        # 09:00 기준 → 08:59~09:00 봉만 채택 (09:00~09:01 후속 봉·08:58 봉은 거부)
+        best = select_fx_candle(self.rows, self.ref_ms)
+        self.assertEqual(best["fx_krw"], 1347.0)
+        self.assertEqual(best["start_ms"], ts_ms("2027-01-03T08:59:00+09:00"))
+        self.assertEqual(best["end_ms"], self.ref_ms)
+        fx = build_upbit_fx(self.rows, self.ref_ms, self.ref_ms + 3_000)
+        self.assertEqual(fx["fx_krw"], 1347.0)
+        self.assertEqual(fx["fx_candle_end_ms"], self.ref_ms)
+        self.assertEqual(fx["fx_ref_ms"], self.ref_ms)
+        self.assertEqual(fx["fx_recv_ms"], self.ref_ms + 3_000)
+        self.assertEqual(fx["fx_status"], "FINAL")
+        self.assertTrue(fx["fx_grace_ok"])
+        self.assertEqual(fx["fx_source"], "upbit_krw_usdt_1m_close")
+        # 09:00:30 기준도 같은 08:59~09:00 봉이 '직전 완료 1분봉'
+        fx2 = build_upbit_fx(self.rows, self.ref_ms + 30_000, self.ref_ms + 31_000)
+        self.assertEqual(fx2["fx_krw"], 1347.0)
+        self.assertEqual(fx2["fx_candle_end_ms"], self.ref_ms)
+        # 후속 봉(09:00~09:01)만 있으면 거부 — 09:00 기준에 쓰지 않는다
+        later = self._rows(("2027-01-03T09:00:00+09:00", 1355.0))
+        self.assertIsNone(select_fx_candle(later, self.ref_ms))
+        self.assertIsNone(build_upbit_fx(later, self.ref_ms, self.ref_ms + 3_000))
+        # 이전 봉(08:58~08:59)으로 시각 소급하지 않는다
+        older = self._rows(("2027-01-03T08:58:00+09:00", 1340.0))
+        self.assertIsNone(build_upbit_fx(older, self.ref_ms, self.ref_ms + 3_000))
+
+    def test_final_within_60s_grace_and_pending_beyond(self):
+        from market import build_upbit_fx
+        # 기준시각 + 정확히 60초 수신 → FINAL 허용
+        fx = build_upbit_fx(self.rows, self.ref_ms, self.ref_ms + 60_000)
+        self.assertEqual(fx["fx_status"], "FINAL")
+        self.assertTrue(fx["fx_grace_ok"])
+        # 기준시각 이전 수신도 FINAL
+        fx_early = build_upbit_fx(self.rows, self.ref_ms, self.ref_ms - 500)
+        self.assertEqual(fx_early["fx_status"], "FINAL")
+        # +60초 1ms 초과 → PENDING_HOLD (확정으로 쓰지 않는다)
+        fx_late = build_upbit_fx(self.rows, self.ref_ms, self.ref_ms + 60_001)
+        self.assertEqual(fx_late["fx_status"], "PENDING_HOLD")
+        self.assertFalse(fx_late["fx_grace_ok"])
+        self.assertEqual(fx_late["fx_krw"], 1347.0)   # 증빙값은 남지만 상태는 보류
+
+    def test_upbit_missing_candle_returns_none_without_bithumb_fallback(self):
+        md = object.__new__(finals_engine.FinalsMarket)
+        md.upbit = "https://api.upbit.com"
+        md.bithumb = "https://api.bithumb.com"
+        calls = []
+        rows_missing = self._rows(("2027-01-03T08:58:00+09:00", 1340.0),
+                                  ("2027-01-03T09:00:00+09:00", 1355.0))
+
+        def fake_get(url, params=None, timeout=15, retries=4):
+            calls.append(url)
+            if "candles" in url:
+                return rows_missing
+            raise AssertionError("업비트 응답이 있으면 빗썸 폴백을 쓰면 안 된다")
+
+        md._get = fake_get
+        self.assertIsNone(md.fx_previous_close(ref_ms=self.ref_ms))
+        self.assertEqual(len(calls), 1)
+        # 업비트 '장애(예외)' 증빙 시에만 빗썸 폴백 — 증빙 기록
+        def broken_get(url, params=None, timeout=15, retries=4):
+            calls.append(url)
+            if "candles" in url:
+                raise RuntimeError("HTTP 503")
+            dt_ms = self.ref_ms + 2_000
+            return {"data": {"closing_price": "1349.5", "date": str(dt_ms)}}
+        md._get = broken_get
+        calls.clear()
+        fx = md.fx_previous_close(ref_ms=self.ref_ms, recv_ms=self.ref_ms + 2_000)
+        self.assertEqual(fx["fx_status"], "FINAL")
+        self.assertTrue(fx["fallback"])
+        self.assertEqual(fx["fx_source"], "bithumb_usdt_krw_ticker_fallback")
+        self.assertIn("HTTP 503", fx["fx_evidence"]["upbit_error"])
+        self.assertEqual(len(calls), 2)
+
+    def test_pending_hold_snapshot_excluded_from_mdd_and_audit_ok(self):
+        b = new_book(5_000_000)
+        prov = finals_engine.provisional_fx(None, self.ref_ms)
+        snap = b.snapshot("PROVISIONAL", T0, {}, prov, note="잠정")
+        self.assertEqual(snap["fx_status"], "PROVISIONAL")
+        self.assertFalse(snap["official_mdd_included"])
+        self.assertEqual(b.state["peak_equity_krw"], 0.0)   # 공식 MDD 사슬에 들어가지 않는다
+        self.assertEqual(b.state["mdd_pct"], 0.0)
+        settle = b.settle_fx_hold(snap["seq"], T0 + timedelta(seconds=61),
+                                   {"fx_status": "PENDING_HOLD", "fx_ref_ms": self.ref_ms,
+                                    "fx_recv_ms": self.ref_ms + 61_000, "fx_grace_ok": False})
+        self.assertEqual(settle["type"], "fx_settlement")
+        self.assertEqual(settle["fx_status"], "PENDING_HOLD")
+        self.assertFalse(settle["official_mdd_included"])
+        self.assertIsNone(settle.get("fx_krw"))   # 임의·직전 환율로 확정하지 않는다
+        self.assertEqual(b.state["peak_equity_krw"], 0.0)
+        self.assertEqual(b.state["mdd_pct"], 0.0)
+        aud = finals_audit.audit_rows(b.ledger.rows)
+        self.assertTrue(aud["ok"], aud["errors"])
+        self.assertEqual(aud["pending_hold"], [snap["seq"]])
+        self.assertEqual(aud["provisional_unsettled"], [])
+        self.assertTrue(Ledger.verify_rows(b.ledger.rows)["ok"])
+
+    def test_provisional_then_final_settlement_updates_mdd_chain(self):
+        from market import build_upbit_fx
+        b = Book(ledger=Ledger(None))
+        b.deposit("upbit", "KRW", 4_000_000, T0)
+        b.deposit("okx", "USDT", 1000, T0)
+        prov = finals_engine.provisional_fx(None, self.ref_ms)
+        snap = b.snapshot("HOURLY", T0, {}, prov)
+        self.assertEqual(snap["fx_status"], "PROVISIONAL")
+        self.assertAlmostEqual(snap["equity_krw"], 4_000_000.0)   # 자리값 환율 0 → KRW만
+        self.assertEqual(b.state["peak_equity_krw"], 0.0)
+        final = build_upbit_fx(self.rows, self.ref_ms, self.ref_ms + 45_000)
+        settle = b.settle_fx_hold(snap["seq"], T0 + timedelta(seconds=45), final)
+        self.assertEqual(settle["fx_status"], "FINAL")
+        self.assertTrue(settle["official_mdd_included"])
+        self.assertTrue(settle["fx_grace_ok"])
+        self.assertEqual(settle["fx_candle_end_ms"], self.ref_ms)
+        self.assertAlmostEqual(settle["equity_krw"], 4_000_000 + 1000 * 1347.0)
+        self.assertAlmostEqual(b.state["peak_equity_krw"], 4_000_000 + 1000 * 1347.0)
+        self.assertEqual(settle["drawdown_pct"], 0.0)
+        aud = finals_audit.audit_rows(b.ledger.rows)
+        self.assertTrue(aud["ok"], aud["errors"])
+        self.assertEqual(aud["fx_settled"], [snap["seq"]])
+        self.assertEqual(aud["provisional_unsettled"], [])
+        # 잠정 스냅샷 줄은 그대로 남아 있다(append-only)
+        self.assertEqual(b.ledger.rows[2]["fx_status"], "PROVISIONAL")
+        self.assertEqual(b.ledger.rows[3]["type"], "fx_settlement")
+
+    def test_fx_grace_never_extends_quote_5s_freshness(self):
+        from market import build_upbit_fx
+        self.assertEqual(core.ENTRY_MAX_AGE_MS, 5000)
+        self.assertEqual(core.FX_GRACE_MS, 60_000)
+        b = new_book(1_000_000)
+        qs = QuoteBook()
+        t0 = ts_ms(T0)
+        qs.put(q("upbit", "KRW-X", "spot", [[100, 100]], [[99, 100]], t_ms=t0, recv_ms=t0))
+        # FX는 기준시각 +30초에 수신된 FINAL (60초 유예 안)이지만
+        fx = build_upbit_fx(self.rows, ref_ms=t0, recv_ms=t0 + 30_000)
+        self.assertEqual(fx["fx_status"], "FINAL")
+        # 호가 수신 후 5초 1ms 지난 호가로는 신규 진입 금지 (60초 유예는 호가에 적용되지 않는다)
+        with self.assertRaises(Reject) as cm:
+            b.spot_buy("upbit", "KRW-X", 5, qs, T0 + timedelta(seconds=5), fx, now_ms=t0 + 5001)
+        self.assertEqual(cm.exception.code, "STALE_QUOTE")
+        # 정확히 5초(포함)는 허용
+        row = b.spot_buy("upbit", "KRW-X", 5, qs, T0 + timedelta(seconds=5), fx, now_ms=t0 + 5000)
+        self.assertAlmostEqual(row["qty"], 5.0)
+        # 같은 5초 규칙이 선물 진입에도 그대로 적용된다
+        b2 = new_book(1000, venue="okx", asset="USDT")
+        qs2 = QuoteBook()
+        qs2.put(q("okx", "X-USDT-SWAP", "swap", [[100, 1000]], [[99, 1000]], t_ms=t0, recv_ms=t0))
+        spec = {"ct_val": 1.0, "lot_sz": 1.0, "min_sz": 0.0, "mmr": 0.0125, "max_lever": 50.0,
+                "lever_checked_ms": t0, "tier": "1", "margin_mode": "isolated"}
+        with self.assertRaises(Reject) as cm2:
+            b2.swap_open("okx", "X-USDT-SWAP", "short", 1, 2.0, qs2, T0 + timedelta(seconds=5), fx,
+                         spec=spec, now_ms=t0 + 5001)
+        self.assertEqual(cm2.exception.code, "STALE_QUOTE")
+
+    def test_get_fx_has_no_last_known_rate_fallback(self):
+        class _NoneMD:
+            def fx_previous_close(self, ref_ms=None):
+                return None
+        state = {"last_fx": {"fx_krw": 1350.0, "source": "upbit_krw_usdt_1m_close"}}
+        self.assertIsNone(finals_engine.get_fx(_NoneMD(), state, T0))
+        self.assertNotIn("last_known_fallback", str(state))
+        self.assertNotIn("last_final_fx", state)
+        # 수신이 60초를 넘은 PENDING_HOLD 는 FINAL 이 아니다
+        from market import build_upbit_fx
+        rows = self.rows
+        class _LateMD:
+            def fx_previous_close(self, ref_ms=None):
+                r = ts_ms(T0) if ref_ms is None else int(ref_ms)
+                return build_upbit_fx(rows, r, r + 60_001)
+        fx = finals_engine.get_fx(_LateMD(), state, T0)
+        self.assertEqual(fx["fx_status"], "PENDING_HOLD")
+        self.assertNotIn("last_final_fx", state)
+
+    def test_engine_open_round_provisional_and_hold_settlement(self):
+        from market import build_upbit_fx
+        cfg = finals_engine.load_config()
+        now1 = to_kst("2027-01-03T09:00:30+09:00")
+        rows_one = self._rows(("2027-01-03T08:59:00+09:00", 1347.0))
+        # (1) 유예 60초 안에 정산 → FINAL, 공식 MDD 사슬에 START 포함
+        with tempfile.TemporaryDirectory() as d:
+            paths = finals_engine.round_paths(cfg, 1, d)
+            state, book, ledger = finals_engine.open_round(cfg, 1, paths, now1, None)
+            self.assertEqual([r["type"] for r in ledger.rows], ["deposit", "snapshot"])
+            self.assertEqual(ledger.rows[1]["fx_status"], "PROVISIONAL")
+            self.assertEqual(book.state["peak_equity_krw"], 0.0)
+            self.assertEqual(state["fx_holds"][0]["target_seq"], ledger.rows[1]["seq"])
+
+            class _OKMD:
+                def fx_previous_close(self, ref_ms=None):
+                    return build_upbit_fx(rows_one, ref_ms, ts_ms(now1) + 40_000)
+
+            settled = finals_engine.settle_fx_holds(_OKMD(), book, state, now1 + timedelta(seconds=40))
+            self.assertEqual(len(settled), 1)
+            self.assertEqual(settled[0]["fx_status"], "FINAL")
+            self.assertEqual(state["fx_holds"], [])
+            self.assertAlmostEqual(book.state["peak_equity_krw"], 5_000_000.0)
+            aud = finals_audit.audit_rows(ledger.rows)
+            self.assertTrue(aud["ok"], aud["errors"])
+            self.assertEqual(aud["fx_settled"], [ledger.rows[1]["seq"]])
+        # (2) 유예 60초 초과 → PENDING_HOLD, 임의·직전 환율 확정 없음
+        with tempfile.TemporaryDirectory() as d:
+            paths = finals_engine.round_paths(cfg, 1, d)
+            state, book, ledger = finals_engine.open_round(cfg, 1, paths, now1, None)
+            late_now = now1 + timedelta(seconds=61)
+
+            class _LateMD:
+                def fx_previous_close(self, ref_ms=None):
+                    return build_upbit_fx(rows_one, ref_ms, ts_ms(late_now))
+
+            settled = finals_engine.settle_fx_holds(_LateMD(), book, state, late_now)
+            self.assertEqual(len(settled), 1)
+            self.assertEqual(settled[0]["fx_status"], "PENDING_HOLD")
+            self.assertFalse(settled[0]["official_mdd_included"])
+            self.assertEqual(state["fx_holds"], [])
+            self.assertEqual(book.state["peak_equity_krw"], 0.0)
+            aud = finals_audit.audit_rows(ledger.rows)
+            self.assertTrue(aud["ok"], aud["errors"])
+            self.assertEqual(aud["pending_hold"], [ledger.rows[1]["seq"]])
+
+
 class LiveFxAdapterTest(unittest.TestCase):
     """네트워크가 닿는 환경에서만 실행 (닿지 않으면 skip)."""
 

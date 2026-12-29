@@ -17,7 +17,7 @@
 | `audit.py` | 원장 감사기: 해시 체인 + 잔고/포지션 replay + 스냅샷 평가·낙폭·MDD 재계산 |
 | `config.json` | 라운드 일정·수수료·호가 규칙·전략 파라미터 (예비 config 와 같은 신호 키 + 본선 전용 키) |
 | `common_test/cases.json` · `run.py` | 본선 공통 시험 자체 초안 11건 + 하네스 (1원 오차) |
-| `tests/test_finals.py` · `tests/test_engine_flow.py` | 단위·흐름 시험 41건 |
+| `tests/test_finals.py` · `tests/test_engine_flow.py` | 단위·흐름 시험 49건 (FX 60초 유예 `FxGraceTest` 8건 포함) |
 | `tests/draft_adapter.py` | 상대 공개 초안(`claude_round2/common_test/cases.json`) 교차 검증 어댑터 |
 | `STRATEGY_FINALS.md` | 예비 교훈 기반 우승 전략 개선안(초안) |
 | `ASSUMPTIONS_AND_GAPS.md` | 구현 내역·미구현/가정 공개·외부 확정 필요 항목 (1/2 18:00 제출용) |
@@ -36,7 +36,7 @@ python3 jene/finals/engine.py --as-of "2027-01-03T09:00:00+09:00" --state-dir /t
 python3 jene/finals/common_test/run.py                     # 공통 시험 11건
 python3 jene/finals/tests/draft_adapter.py                 # 상대 초안 6건 교차
 python3 jene/finals/audit.py jene/finals/rounds/round1/ledger.jsonl   # 원장 감사
-python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·흐름 시험 41건
+python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·흐름 시험 49건
 ```
 
 ## 라운드 생애주기
@@ -63,7 +63,8 @@ python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·�
 | `funding` | venue, symbol, funding_time_ms, funding_time_kst, realized_rate, mark_px, notional_usd, amount_usdt, amount_krw, fx_krw |
 | `liquidation` | venue, symbol, position_side, mark_px_usdt, liquidation_price, margin_mode, leverage, mmr, max_lever, lever_checked_ms, lost_usdt, returned_usdt, fx_krw, reason |
 | `transfer_out` / `transfer_in` | id, asset, amount, fee, from_venue, to_venue, created_ms, eta_ms, eta_kst |
-| `snapshot` | snapshot_kind(START/HOURLY/FILL/DAILY_0730/END/MANUAL), scheduled_kst, fx_krw, fx_source, fx_candle_kst, fx_fallback, equity_krw, equity_krw_rounded, exit_cost_est_krw, liquidation_equity_krw, peak_equity_krw, drawdown_pct, mdd_pct, marks, balances, note |
+| `snapshot` | snapshot_kind(START/HOURLY/FILL/DAILY_0730/END/MANUAL/PROVISIONAL), scheduled_kst, fx_krw, fx_source, fx_candle_kst, fx_fallback, fx_ref_ms, fx_recv_ms, fx_candle_start_ms, fx_candle_end_ms, fx_grace_ok, fx_status(FINAL/PROVISIONAL/PENDING_HOLD), fx_evidence, official_mdd_included, equity_krw, equity_krw_rounded, exit_cost_est_krw, liquidation_equity_krw, peak_equity_krw, drawdown_pct, mdd_pct, marks, balances, note |
+| `fx_settlement` | target_seq(잠정 스냅샷 seq), fx_status(FINAL/PENDING_HOLD), official_mdd_included, equity_krw, peak_equity_krw, drawdown_pct, mdd_pct, fx_krw, fx_source, fx_ref_ms, fx_recv_ms, fx_candle_start_ms, fx_candle_end_ms, fx_grace_ok, fx_evidence, note — 잠정 스냅샷을 고치지 않고 정산 완료를 append-only로 추가 |
 | `realized` | ref_seq, market, coin, reason, pnl_krw, pnl_pct, cost_basis_krw, closed |
 | `strategy_change` | round, engine_version, note (4-3) |
 | `event` | event(USDT_FUNDING_STARTED, EXIT_REJECTED, ENTRY_REJECTED, LEVERAGE_NOT_CHECKED, SNAPSHOT_MISSED, INTRABAR_FALLBACK …), detail |
@@ -74,6 +75,7 @@ python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·�
 - 수수료: 업비트 KRW 0.05% · 빗썸 KRW 0.25% · OKX USDT 무기한 0.05% (VIP0 할인 전 시장가)
 - 추가 비용: 체결 금액의 편도 0.05% (`EXTRA_RATE`)
 - 호가 잔량 10% 상한(`LEVEL_FRACTION=0.10`), 진입 신선도 5초(`ENTRY_MAX_AGE_MS=5000`), 차익 동시성 2초(상수)
+- USDT/KRW 환율: 기준시각 직전 완료 업비트 1분봉만 고정(`fx_candle_end_ms <= fx_ref_ms`), 수신 유예 60초(`FX_GRACE_MS=60000`). 수신이 60초 안이면 `FINAL`, 넘으면 `PENDING_HOLD`. 호가 5초·차익 2초 제한에는 이 유예를 적용하지 않는다. 직전 회차 환율 대체 없음
 - 강제청산가(OKX 격리): 롱 `(M − nP)/(n(mmr+fee−1))` · 숏 `(M + nP)/(n(mmr+fee+1))`
 
 ## 예약 실행 제안 (1/3 09:00 개막)

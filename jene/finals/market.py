@@ -27,7 +27,71 @@ try:
 except Exception:  # pragma: no cover
     requests = None
 
-from core import make_quote, to_kst, iso_kst, KST
+from core import (make_quote, to_kst, iso_kst, ts_ms, KST, FX_GRACE_MS, FX_FINAL, FX_PENDING_HOLD)
+
+
+def fx_expected_bucket_end_ms(ref_ms: int) -> int:
+    """ref_ms 이하에서 '직전 완료 1분봉'이어야 하는 봉의 종료 시각(분 경계, ms)."""
+    return (int(ref_ms) // 60_000) * 60_000
+
+
+def select_fx_candle(rows: list[dict], ref_ms: int) -> dict | None:
+    """업비트 KRW-USDT 1분봉 중 ref_ms 기준 '직전 완료 1분봉'만 고른다.
+
+    예: ref 09:00 → 08:59~09:00 봉만 채택. 후속 봉(09:00~09:01), 더 이전 봉(08:58~08:59),
+    다른 분의 봉은 고르지 않는다(후속 분봉 선택·시각 소급 금지 — 회람 ③).
+    """
+    want_end = fx_expected_bucket_end_ms(ref_ms)
+    best = None
+    for r in rows or []:
+        txt = str(r.get("candle_date_time_kst") or "")
+        if not txt:
+            continue
+        try:
+            start = datetime.fromisoformat(txt).replace(tzinfo=KST)
+            px = float(r["trade_price"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        start_ms = int(round(start.timestamp() * 1000))
+        end_ms = start_ms + 60_000
+        if end_ms != want_end or px <= 0:
+            continue
+        if best is None or start_ms > best["start_ms"]:
+            best = {"start_ms": start_ms, "end_ms": end_ms, "fx_krw": px,
+                    "candle_ts_ms": int(r["timestamp"]) if r.get("timestamp") else None,
+                    "candle_date_time_kst": txt}
+    return best
+
+
+def build_upbit_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
+    """고정된 직전 완료 1분봉과 수신시각으로 환율 메타를 만든다.
+
+    수신시각이 기준시각 + FX_GRACE_MS(60초) 이내면 FINAL, 넘으면 PENDING_HOLD(확정 불가).
+    """
+    best = select_fx_candle(rows, ref_ms)
+    if best is None:
+        return None
+    ref_ms = int(ref_ms)
+    recv_ms = int(recv_ms)
+    grace_ok = recv_ms <= ref_ms + FX_GRACE_MS
+    return {
+        "fx_krw": best["fx_krw"],
+        "source": "upbit_krw_usdt_1m_close",
+        "fx_source": "upbit_krw_usdt_1m_close",
+        "candle_kst": iso_kst(datetime.fromtimestamp(best["start_ms"] / 1000.0, KST)),
+        "candle_ts_ms": best["candle_ts_ms"],
+        "candle_end_kst": iso_kst(datetime.fromtimestamp(best["end_ms"] / 1000.0, KST)),
+        "fx_ref_ms": ref_ms,
+        "fx_recv_ms": recv_ms,
+        "fx_candle_start_ms": best["start_ms"],
+        "fx_candle_end_ms": best["end_ms"],
+        "fx_grace_ok": grace_ok,
+        "fx_status": FX_FINAL if grace_ok else FX_PENDING_HOLD,
+        "fallback": False,
+        "fx_evidence": {"api": "upbit /v1/candles/minutes/1?market=KRW-USDT",
+                        "candle_date_time_kst": best["candle_date_time_kst"],
+                        "trade_price": best["fx_krw"], "timestamp": best["candle_ts_ms"]},
+    }
 
 
 class FinalsMarket:
@@ -325,41 +389,54 @@ class FinalsMarket:
         return out
 
     # ------------------------------------------------------------------
-    # 환율: 직전 완료 업비트 KRW-USDT 1분봉 종가 (장애 시 빗썸)  — 3-4 / 회람 2번
+    # 환율: 기준시각(ref_ms) 직전 완료 업비트 KRW-USDT 1분봉 종가 (장애 증빙 시에만 빗썸) — 3-4 / 회람 ③
     # ------------------------------------------------------------------
-    def fx_previous_close(self, now: datetime | None = None) -> dict | None:
-        now = to_kst(now) if now is not None else datetime.now(KST)
-        # 1순위: 업비트 KRW-USDT 1분봉 — now 이전에 '끝난' 마지막 봉의 종가
+    def fx_previous_close(self, now: datetime | None = None, ref_ms: int | None = None,
+                          recv_ms: int | None = None) -> dict | None:
+        """기준시각(ref_ms) 직전 완료 1분봉 종가만 고정해 쓴다 (회람 ③).
+
+        - ref_ms 생략 시 now(없으면 현재) 시각을 기준시각으로 쓴다.
+        - 예: ref 09:00 → 08:59~09:00 봉만 채택. 09:00~09:01 후속 봉·08:58~08:59 이전 봉은 거부.
+        - 수신시각(recv_ms)이 기준시각 + FX_GRACE_MS(60초) 이내면 fx_status=FINAL,
+          넘으면 fx_status=PENDING_HOLD(확정으로 쓰지 않음).
+        - 빗썸 USDT_KRW 티커 폴백은 업비트 호출 '장애(예외)' 증빙이 있을 때만 하고 fx_evidence 에 남긴다.
+        - 후속 분봉 선택·시각 소급·직전 회차 환율 대체는 하지 않는다.
+        """
+        ref = int(ref_ms) if ref_ms is not None else ts_ms(now if now is not None else datetime.now(KST))
+        upbit_error = None
         try:
-            rows = self._get(f"{self.upbit}/v1/candles/minutes/1", {"market": "KRW-USDT", "count": 3}, timeout=10,
-                             retries=2)
-            best = None
-            for r in rows:
-                txt = str(r.get("candle_date_time_kst") or "")
-                if not txt:
-                    continue
-                start = datetime.fromisoformat(txt).replace(tzinfo=KST)
-                end = start + timedelta(minutes=1)
-                if end <= now + timedelta(seconds=1) and (best is None or start > best[0]):
-                    best = (start, end, float(r["trade_price"]), r.get("timestamp"))
-            if best is not None and best[2] > 0:
-                return {"fx_krw": best[2], "source": "upbit_krw_usdt_1m_close",
-                        "candle_kst": iso_kst(best[0]), "candle_ts_ms": int(best[3]) if best[3] else None,
-                        "candle_end_kst": iso_kst(best[1]), "fallback": False}
-        except Exception:  # noqa: BLE001
-            pass
-        # 2순위: 빗썸 USDT_KRW 현재가(티커)
-        try:
-            d = self._get(f"{self.bithumb}/public/ticker/USDT_KRW", timeout=10, retries=2)
-            data = (d or {}).get("data") or {}
-            v = float(data.get("closing_price") or 0)
-            if v > 0:
-                dt_ms = int(data.get("date") or 0)
-                return {"fx_krw": v, "source": "bithumb_usdt_krw_ticker_fallback",
-                        "candle_kst": iso_kst(datetime.fromtimestamp(dt_ms / 1000.0, KST)) if dt_ms else None,
-                        "candle_ts_ms": dt_ms or None, "candle_end_kst": None, "fallback": True}
-        except Exception:  # noqa: BLE001
-            pass
+            rows = self._get(f"{self.upbit}/v1/candles/minutes/1", {"market": "KRW-USDT", "count": 5},
+                             timeout=10, retries=2)
+            got_recv = int(recv_ms) if recv_ms is not None else int(time.time() * 1000)
+            fx = build_upbit_fx(rows, ref, got_recv)
+            if fx is not None:
+                return fx
+            upbit_error = "no_completed_candle_for_ref"   # 응답은 왔으나 기준시각 직전 완료 봉이 아직 없음
+        except Exception as e:  # noqa: BLE001
+            upbit_error = f"{type(e).__name__}: {e}"
+        # 2순위: 빗썸 USDT_KRW 티커 — 업비트 '장애'(호출 예외) 증빙이 있을 때만
+        if upbit_error and not upbit_error.startswith("no_completed_candle"):
+            try:
+                d = self._get(f"{self.bithumb}/public/ticker/USDT_KRW", timeout=10, retries=2)
+                recv2 = int(recv_ms) if recv_ms is not None else int(time.time() * 1000)
+                data = (d or {}).get("data") or {}
+                v = float(data.get("closing_price") or 0)
+                if v > 0:
+                    grace_ok = recv2 <= ref + FX_GRACE_MS
+                    dt_ms = int(data.get("date") or 0)
+                    return {"fx_krw": v, "source": "bithumb_usdt_krw_ticker_fallback",
+                            "fx_source": "bithumb_usdt_krw_ticker_fallback",
+                            "candle_kst": iso_kst(datetime.fromtimestamp(dt_ms / 1000.0, KST)) if dt_ms else None,
+                            "candle_ts_ms": dt_ms or None, "candle_end_kst": None,
+                            "fx_ref_ms": ref, "fx_recv_ms": recv2,
+                            "fx_candle_start_ms": None, "fx_candle_end_ms": None,
+                            "fx_grace_ok": grace_ok,
+                            "fx_status": FX_FINAL if grace_ok else FX_PENDING_HOLD,
+                            "fallback": True,
+                            "fx_evidence": {"api": "bithumb /public/ticker/USDT_KRW", "upbit_error": upbit_error,
+                                            "date": dt_ms, "closing_price": v}}
+            except Exception as e:  # noqa: BLE001
+                upbit_error = f"{upbit_error} | bithumb: {type(e).__name__}: {e}"
         return None
 
     # ------------------------------------------------------------------

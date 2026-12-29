@@ -40,6 +40,7 @@ if str(HERE) not in sys.path:
 from core import (  # noqa: E402
     KST, Reject, QuoteBook, Ledger, Book, new_book_state, iso_kst, to_kst, ts_ms, floor_step,
     atomic_write_json, atomic_write_text, ENTRY_MAX_AGE_MS,
+    FX_GRACE_MS, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD,
 )
 import strategy as st  # noqa: E402
 from market import FinalsMarket  # noqa: E402
@@ -115,6 +116,8 @@ def new_state(cfg: dict, round_no: int, now: datetime) -> dict:
         "decision_note": "",
         "stats": {"realized_krw": 0.0, "closed": 0, "wins": 0, "losses": 0},
         "last_fx": None,
+        "last_final_fx": None,
+        "fx_holds": [],
     }
 
 
@@ -144,13 +147,20 @@ def open_round(cfg: dict, round_no: int, paths: dict, now: datetime, fx_info: di
         initial = float(cfg["rounds"][str(round_no)]["initial_krw"])
         book = Book(ledger=ledger, fee_rates=fee_rates(cfg), extra_rate=extra_rate(cfg))
         book.deposit("upbit", "KRW", initial, start, reason="ROUND_INIT: 본선 라운드 시작 전액 현금 500만원")
-        fx_meta = fx_info or {"fx_krw": 0.0, "source": "unavailable_at_init", "candle_kst": None}
-        book.snapshot("START", start, {}, fx_meta, scheduled_kst=iso_kst(start),
-                      note=f"START 스냅샷 (초기화 실행 시각 {iso_kst(now)})",
-                      extra={"initialized_at_kst": iso_kst(now)})
+        fx_meta = fx_info or provisional_fx(None, ts_ms(now), note="fx_unavailable_at_init")
+        start_row = book.snapshot("START", start, {}, fx_meta, scheduled_kst=iso_kst(start),
+                                  note=f"START 스냅샷 (초기화 실행 시각 {iso_kst(now)})",
+                                  extra={"initialized_at_kst": iso_kst(now)})
         state = new_state(cfg, round_no, now)
         state["book"] = book.state
         state["last_fx"] = fx_meta if fx_meta.get("fx_krw") else None
+        if fx_meta.get("fx_status") == FX_FINAL:
+            state["last_final_fx"] = {k: fx_meta.get(k) for k in (
+                "fx_krw", "fx_source", "fx_ref_ms", "fx_recv_ms", "fx_candle_start_ms", "fx_candle_end_ms", "fx_status")}
+        else:
+            # START 스냅샷도 확정 환율이 없으면 잠정(PROVISIONAL)로 두고 유예 60초 안에 정산한다
+            state["fx_holds"] = [{"ref_ms": int(fx_meta.get("fx_ref_ms") or ts_ms(now)),
+                                  "target_seq": int(start_row["seq"]), "kind": "START", "created_kst": iso_kst(now)}]
         save_state(paths, state)
         return state, book, ledger
     if state is None:
@@ -165,20 +175,95 @@ def save_state(paths: dict, state: dict) -> None:
 
 
 # --------------------------------------------------------------------------
-# 환율
+# 환율 (회람 ③ — 기준시각 직전 완료 1분봉 고정, 60초 수신 유예, 직전 환율 대체 금지)
 # --------------------------------------------------------------------------
-def get_fx(md: FinalsMarket, state: dict, now: datetime) -> dict | None:
-    fx = md.fx_previous_close(now)
-    if fx is None:
-        last = state.get("last_fx")
-        if last and last.get("fx_krw"):
-            fx = dict(last)
-            fx["source"] = str(last.get("source")) + "|last_known_fallback"
-            fx["fallback"] = True
-        else:
-            return None
-    state["last_fx"] = fx
+def provisional_fx(state: dict | None, ref_ms: int, note: str = "FX_AWAITING_FIXED_CANDLE") -> dict:
+    """고정 1분봉을 아직 받지 못했을 때의 잠정(PROVISIONAL) 환율 메타.
+
+    fx_krw 자리값은 직전 FINAL 환율(없으면 0)을 쓰되 fx_status=PROVISIONAL 로 표시해
+    절대 확정(FINAL) 값으로 쓰지 않는다. 공식 MDD 사슬에서는 제외된다.
+    """
+    last = (state or {}).get("last_final_fx") or {}
+    fx = float(last.get("fx_krw") or 0.0)
+    return {"fx_krw": fx, "source": "provisional_placeholder",
+            "fx_source": "provisional_placeholder:" + str(last.get("fx_source") or "none"),
+            "candle_kst": None, "candle_ts_ms": None, "candle_end_kst": None, "fallback": False,
+            "fx_ref_ms": int(ref_ms), "fx_recv_ms": None,
+            "fx_candle_start_ms": None, "fx_candle_end_ms": None,
+            "fx_grace_ok": False, "fx_status": FX_PROVISIONAL,
+            "fx_evidence": {"note": note, "placeheld_from_ref_ms": last.get("fx_ref_ms"),
+                            "placeheld_fx_krw": fx if fx > 0 else None}}
+
+
+def get_fx(md: FinalsMarket, state: dict, now: datetime, ref_ms: int | None = None) -> dict | None:
+    """기준시각 직전 완료 업비트 1분봉 환율만 반환한다. 직전 회차 환율(last_known) 대체는 없다.
+
+    반환된 fx_status 가 FINAL 이 아니면(유예 초과 PENDING_HOLD) 또는 None 이면 확정 환율이 없다.
+    """
+    ref = ts_ms(now) if ref_ms is None else int(ref_ms)
+    try:
+        fx = md.fx_previous_close(ref_ms=ref)
+    except Exception:  # noqa: BLE001
+        fx = None
+    if fx is not None and fx.get("fx_status") == FX_FINAL:
+        state["last_final_fx"] = {k: fx.get(k) for k in (
+            "fx_krw", "fx_source", "fx_ref_ms", "fx_recv_ms", "fx_candle_start_ms", "fx_candle_end_ms", "fx_status")}
     return fx
+
+
+def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
+    """이전 회차에서 잠정(PROVISIONAL) 스냅샷으로 남긴 환율 보류를 append-only 정산 줄로 마무리한다.
+
+    - 기준시각 + 60초 이내: 그 기준시각에 고정된 1분봉만 다시 조회해 받으면 FINAL 정산.
+    - 60초 초과: 임의·직전 환율로 확정하지 않고 PENDING_HOLD 정산(공식 MDD 제외).
+    """
+    holds = list(state.get("fx_holds") or [])
+    if not holds:
+        return []
+    now_ms = ts_ms(now)
+    out: list[dict] = []
+    remaining: list[dict] = []
+    for h in holds:
+        ref = int(h["ref_ms"])
+        target = int(h["target_seq"])
+        if now_ms <= ref + FX_GRACE_MS:
+            try:
+                fx = md.fx_previous_close(ref_ms=ref) if md is not None else None
+            except Exception:  # noqa: BLE001
+                fx = None
+            if fx is not None and fx.get("fx_status") == FX_FINAL:
+                row = book.settle_fx_hold(target, now, fx)
+                _event(book, now, "FX_SETTLED",
+                       f"잠정 스냅샷 seq {target} 환율 정산 FINAL (기준시각 {ref}ms, 수신 {fx.get('fx_recv_ms')}ms)",
+                       target_seq=target, fx_ref_ms=ref, fx_recv_ms=fx.get("fx_recv_ms"),
+                       fx_candle_end_ms=fx.get("fx_candle_end_ms"))
+                out.append(row)
+                continue
+            remaining.append(h)
+            continue
+        # 유예 60초 초과 — 고정 1분봉이 있더라도 늦게 받은 것은 확정에 쓰지 않는다(증빙만 남김)
+        late = None
+        if md is not None:
+            try:
+                late = md.fx_previous_close(ref_ms=ref)
+            except Exception:  # noqa: BLE001
+                late = None
+        pend: dict = {"fx_status": FX_PENDING_HOLD, "fx_ref_ms": ref, "fx_grace_ok": False}
+        if late:
+            for k in ("fx_krw", "source", "fx_source", "fx_recv_ms", "fx_candle_start_ms",
+                      "fx_candle_end_ms", "fx_evidence"):
+                pend[k] = late.get(k)
+            pend["fx_status"] = FX_PENDING_HOLD
+            pend["fx_grace_ok"] = False
+        row = book.settle_fx_hold(
+            target, now, pend,
+            note=f"FX_GRACE_EXPIRED: 기준시각 +{FX_GRACE_MS // 1000}초 안에 고정 1분봉을 받지 못해 잠정 보류(PENDING_HOLD)")
+        _event(book, now, "FX_PENDING_HOLD",
+               f"잠정 스냅샷 seq {target} 기준시각 {ref}ms 유예 60초 초과 — 임의·직전 환율로 확정하지 않고 보류",
+               target_seq=target, fx_ref_ms=ref)
+        out.append(row)
+    state["fx_holds"] = remaining
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -795,17 +880,50 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
     dry = bool(getattr(args, "dry_run", False))
 
     state_pre = load_state(paths["state"]) or {"last_fx": None}
-    fx_info = get_fx(md, state_pre, now)
+    fx_info = get_fx(md, state_pre, now)          # 기준시각=실행 시각, 직전 완료 1분봉 고정. 직전 회차 대체 없음.
     state, book, ledger = open_round(cfg, round_no, paths, now, fx_info)
     if dry:
         ledger.path = None
-    if fx_info is None:
-        print("[ERROR] USDT/KRW 환율을 가져오지 못했습니다 (업비트 1분봉·빗썸 폴백 모두 실패).", file=sys.stderr)
-        return 2
-    state["last_fx"] = fx_info
+
+    # 이전 회차의 잠정(PROVISIONAL) 스냅샷 환율 보류 정산 (append-only 줄)
+    settle_fx_holds(md, book, state, now)
+
     if state["meta"].get("status") == "ENDED":
         print(f"[ENDED] 라운드 {round_no} 종료 상태 (종료 {state['meta']['end_kst']}). 추가 처리 없음.")
         return 0
+
+    # ---- 회람 ③: 기준시각 직전 완료 1분봉이 60초 유예 안에 확보되지 않으면 거래·공식 평가를 보류한다 ----
+    if fx_info is None or fx_info.get("fx_status") != FX_FINAL:
+        ref_ms = ts_ms(now)
+        note = "fx_fetch_failed" if fx_info is None else f"fx_status={fx_info.get('fx_status')}"
+        prov = provisional_fx(state, ref_ms, note=note)
+        if fx_info is not None:
+            prov["fx_evidence"] = {**prov.get("fx_evidence", {}),
+                                   "late_fx_status": fx_info.get("fx_status"),
+                                   "late_fx_recv_ms": fx_info.get("fx_recv_ms"),
+                                   "late_fx_candle_end_ms": fx_info.get("fx_candle_end_ms"),
+                                   "late_fx_evidence": fx_info.get("fx_evidence")}
+        snap = book.snapshot("PROVISIONAL", now, {}, prov,
+                             note="환율 고정 1분봉 미확보 — 잠정 스냅샷 (공식 MDD·거래 제외)")
+        state.setdefault("fx_holds", []).append({"ref_ms": ref_ms, "target_seq": int(snap["seq"]),
+                                                 "kind": "PROVISIONAL", "created_kst": iso_kst(now)})
+        _event(book, now, "FX_PROVISIONAL",
+               f"기준시각 {ref_ms}ms 직전 완료 1분봉 미확보 — 잠정 스냅샷 seq {snap['seq']}, 거래·공식 스냅샷 보류",
+               target_seq=int(snap["seq"]), fx_ref_ms=ref_ms)
+        # 유예가 이미 지났으면(첫 수신이 +60초 밖) 같은 회차에서 PENDING_HOLD 로 닫는다
+        if ts_ms(now) > ref_ms + FX_GRACE_MS:
+            settle_fx_holds(md, book, state, now)
+        state["meta"]["last_run_kst"] = iso_kst(now)
+        state["meta"]["runs"] = int(state["meta"].get("runs", 0)) + 1
+        state["decision_note"] = "환율 보류(PROVISIONAL) — 신규 진입·청산·공식 스냅샷 중단"
+        placeholder_regime = {"regime": "UNKNOWN", "chg24_pct": 0.0, "chg3_pct": 0.0, "ma20_gap_pct": 0.0}
+        _write_outputs(cfg, paths, state, book, ledger, now, placeholder_regime, {}, prov, dry, state["decision_note"])
+        print(f"[{iso_kst(now)}] 본선 라운드 {round_no} | FX {prov['fx_status']} (기준시각 {iso_kst(datetime.fromtimestamp(ref_ms / 1000.0, KST))}) — 잠정 스냅샷 seq {snap['seq']} · 거래 보류")
+        return 0
+
+    state["last_fx"] = fx_info
+    state["last_final_fx"] = {k: fx_info.get(k) for k in (
+        "fx_krw", "fx_source", "fx_ref_ms", "fx_recv_ms", "fx_candle_start_ms", "fx_candle_end_ms", "fx_status")}
 
     # ---- 시장 데이터 ----
     markets = md.krw_markets()
@@ -940,7 +1058,8 @@ def _write_outputs(cfg: dict, paths: dict, state: dict, book: Book, ledger: Ledg
     dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
     state["last_valuation"] = {"ts_kst": iso_kst(now), "equity_krw": round(eq, 2), "cum_return_pct": round(cum, 3),
                                "drawdown_pct": round(dd, 4), "mdd_pct": round(float(book.state.get("mdd_pct", 0.0)), 4),
-                               "fx_krw": float(fx_info["fx_krw"])}
+                               "fx_krw": float(fx_info["fx_krw"]), "fx_status": fx_info.get("fx_status"),
+                               "fx_ref_ms": fx_info.get("fx_ref_ms"), "fx_recv_ms": fx_info.get("fx_recv_ms")}
     equity_row = {
         "ts_kst": iso_kst(now), "equity_krw": round(eq, 2),
         "cash_krw": round(book.asset_balance("upbit", "KRW"), 2),
@@ -964,7 +1083,8 @@ def _write_outputs(cfg: dict, paths: dict, state: dict, book: Book, ledger: Ledg
         w.writerow(equity_row)
     run_row = {"ts_kst": iso_kst(now), "round": state["meta"]["round"], "equity_krw": round(eq, 2),
                "cum_return_pct": round(cum, 3), "mdd_pct": round(float(book.state.get("mdd_pct", 0.0)), 4),
-               "fx_krw": float(fx_info["fx_krw"]), "fx_source": fx_info.get("source"),
+               "fx_krw": float(fx_info["fx_krw"]), "fx_source": fx_info.get("fx_source") or fx_info.get("source"),
+               "fx_status": fx_info.get("fx_status"), "fx_ref_ms": fx_info.get("fx_ref_ms"),
                "btc_regime": regime.get("regime"), "note": note, "ledger_rows": len(ledger.rows)}
     with open(paths["runs"], "a", encoding="utf-8") as f:
         f.write(json.dumps(run_row, ensure_ascii=False) + "\n")
@@ -982,7 +1102,7 @@ def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: di
         "",
         f"- MDD {book.state.get('mdd_pct', 0.0):.2f}% · 현재 낙폭 {dd:+.2f}% · 최고 평가 {book.state.get('peak_equity_krw', 0.0):,.0f}원",
         f"- BTC 국면 {regime.get('regime')} (24h {regime.get('chg24_pct'):+.2f}%, 3일 {regime.get('chg3_pct'):+.2f}%, 20일선 대비 {regime.get('ma20_gap_pct'):+.2f}%)",
-        f"- USDT/KRW {fx_info.get('fx_krw')} ({fx_info.get('source')}, 봉 {fx_info.get('candle_kst')})",
+        f"- USDT/KRW {fx_info.get('fx_krw')} ({fx_info.get('fx_source') or fx_info.get('source')}, 봉 {fx_info.get('candle_kst')}, 상태 {fx_info.get('fx_status')}, 수신 {fx_info.get('fx_recv_ms')})",
         f"- 원장 {len(ledger.rows)}줄 · 누적 수수료 {book.state['totals']['fees_krw'] + book.state['totals']['fees_usdt'] * float(fx_info['fx_krw']):,.0f}원 · 추가 비용 {book.state['totals']['extra_krw'] + book.state['totals']['extra_usdt'] * float(fx_info['fx_krw']):,.0f}원",
         f"- 상태 {meta['status']} · 실행 {meta.get('runs', 0)}회 · 이익락 {meta.get('round_lock')}",
         "",
