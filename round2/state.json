@@ -1,0 +1,92 @@
+{
+ "dry_run": true,
+ "book": {
+  "n": 2,
+  "prev": "8bff3eb784cd67cd9303e71d3e762831f24cf745b82bfa8c2ddf2c55ab28dba3",
+  "bal": {
+   "upbit": {
+    "KRW": 0.0576626006513834,
+    "USDT": 3708.2442
+   }
+  },
+  "transit": [],
+  "pos": {},
+  "used": {
+   "upbit|USDT|buy": {
+    "seq": null,
+    "ts": 1798553102475,
+    "lv": {
+     "1347.0": [
+      659298.67104363,
+      3708.2442
+     ]
+    }
+   }
+  },
+  "wiped": false
+ },
+ "bot": {
+  "round": 2,
+  "started": 1798553100050,
+  "end": 1798553520000,
+  "status": "running",
+  "goal_at": null,
+  "trade": null,
+  "hour": null,
+  "due": [],
+  "fx": {
+   "rate": 1347.0,
+   "source": "upbit KRW-USDT 1분봉 종가",
+   "fixed_close_kst": "2026-12-29T23:05:00.000+09:00",
+   "candle_start_kst": "2026-12-29T23:04:00.000+09:00",
+   "candle_close_kst": "2026-12-29T23:05:00.000+09:00",
+   "received_kst": "2026-12-29T23:05:02.295+09:00",
+   "received_ms": 1798553102295,
+   "raw": {
+    "market": "KRW-USDT",
+    "candle_date_time_utc": "2026-12-29T14:04:00",
+    "candle_date_time_kst": "2026-12-29T23:04:00",
+    "opening_price": 1347.0,
+    "high_price": 1347.0,
+    "low_price": 1346.0,
+    "trade_price": 1347.0,
+    "timestamp": 1798553097197,
+    "candle_acc_trade_price": 49757751.23746063,
+    "candle_acc_trade_volume": 36942.45496861,
+    "unit": 1
+   },
+   "status": "확정",
+   "basis_kst": "2026-12-29T23:05:03.250+09:00"
+  },
+  "marked": 1798553100050,
+  "closed": false,
+  "peak": 5000000.0,
+  "mdd": 0.0019980019749596956,
+  "live_peak": 5000000.0,
+  "live_mdd": 0.0019980019749596956,
+  "equity": 4990010,
+  "base": [
+   5000000.0,
+   0.0019980019749596956
+  ],
+  "base_held": [
+   5000000.0,
+   0.0019980019749596956
+  ],
+  "mdd_held": 0.0019980019749596956,
+  "held": 0,
+  "tail": [],
+  "wait": [],
+  "marks": 2,
+  "end_fx": null,
+  "over": null,
+  "by": {
+   "upbit": 4990010
+  },
+  "equity_at": 1798553103250,
+  "csv": 1798553103055,
+  "scan": null,
+  "orders": 0,
+  "strategy": "r2-v1"
+ }
+}
