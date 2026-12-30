@@ -31,6 +31,12 @@ from core import (make_quote, to_kst, iso_kst, ts_ms, KST, FX_GRACE_MS, FX_FINAL
                   FX_PROVISIONAL, FX_EVAL_FALLBACK_CANDLES, FX_EVAL_POLICY, fx_eval_window_end_ms)
 
 
+FX_PRIOR_SLOT_UPBIT = "prior_upbit"
+FX_PRIOR_SLOT_BITHUMB = "prior_bithumb_fallback"
+FX_PRIOR_FETCH_COUNT = 200          # 업비트 /v1/candles/minutes/1 최대 count
+FX_PRIOR_MAX_PAGES = 5              # 앞선 분봉을 찾을 때 최대 페이지(최대 1000분 거슬러 조회)
+
+
 def fx_expected_bucket_end_ms(ref_ms: int) -> int:
     """ref_ms 이하에서 '직전 완료 1분봉'이어야 하는 봉의 종료 시각(분 경계, ms)."""
     return (int(ref_ms) // 60_000) * 60_000
@@ -76,6 +82,7 @@ def build_upbit_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
         return None
     ref_ms = int(ref_ms)
     recv_ms = int(recv_ms)
+    bucket = fx_expected_bucket_end_ms(ref_ms)
     grace_ok = recv_ms <= ref_ms + FX_GRACE_MS
     return {
         "fx_krw": best["fx_krw"],
@@ -88,9 +95,12 @@ def build_upbit_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
         "fx_recv_ms": recv_ms,
         "fx_candle_start_ms": best["start_ms"],
         "fx_candle_end_ms": best["end_ms"],
+        "fx_primary_candle_start_ms": bucket - 60_000,
+        "fx_primary_candle_end_ms": bucket,
         "fx_candle_slot": "primary",
         "fx_candle_offset_min": 0,
         "fx_eval_exception_used": False,
+        "fx_prior_fallback_used": False,
         "fx_hold_deadline_ms": fx_eval_window_end_ms(ref_ms),
         "fx_grace_ok": grace_ok,
         "fx_status": FX_FINAL if grace_ok else FX_PENDING_HOLD,
@@ -99,6 +109,8 @@ def build_upbit_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
                         "candle_date_time_kst": best["candle_date_time_kst"],
                         "trade_price": best["fx_krw"], "timestamp": best["candle_ts_ms"],
                         "fx_candle_slot": "primary", "fx_candle_offset_min": 0,
+                        "fx_primary_candle_start_ms": bucket - 60_000,
+                        "fx_primary_candle_end_ms": bucket,
                         "fx_eval_rule": FX_EVAL_POLICY},
     }
 
@@ -118,6 +130,77 @@ def _parse_candle_row(r: dict):
     return {"start_ms": start_ms, "end_ms": start_ms + 60_000, "fx_krw": px,
             "candle_ts_ms": int(r["timestamp"]) if r.get("timestamp") else None,
             "candle_date_time_kst": txt}
+
+
+def select_prior_fx_candle(rows: list[dict], ref_ms: int) -> dict | None:
+    """'앞선 분봉' 선택 (2026-12-30 12:51 KST 주최자 확정 · 매매원칙 3-4).
+
+    앞선 분봉 = 원래 분봉보다 먼저 끝난 업비트 KRW-USDT 1분봉 가운데 가장 최근 것.
+    - 원래 분봉(primary)은 [bucket-60s, bucket] (bucket = floor(ref_ms, 분)).
+    - 앞선 분봉은 종료가 bucket-60s 이하인 봉(end_ms <= bucket - 60_000, 즉 원래 분봉이 시작되기 전에 끝난 봉)만 후보.
+      예: 09:00 기준 원래 분봉 08:59~09:00. 08:58~08:59 가 없으면 08:57~08:58, 08:57~08:58 도 없으면 그 앞의
+      가장 최근 봉을 고른다. 원래 분봉·뒤에 나온 봉(09:00~09:01 등)은 절대 고르지 않는다.
+    - 받는 기한은 없다(호출 측이 업비트 기록에서 언제든 다시 조회한다).
+    """
+    bucket = fx_expected_bucket_end_ms(ref_ms)
+    cutoff = bucket - 60_000
+    best = None
+    for r in rows or []:
+        c = _parse_candle_row(r)
+        if c is None or c["end_ms"] > cutoff:
+            continue
+        if best is None or c["start_ms"] > best["start_ms"]:
+            best = c
+    return best
+
+
+def build_prior_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
+    """업비트 기록의 앞선 분봉으로 환율 메타를 만든다 (2026-12-30 12:51 KST · 매매원칙 3-4).
+
+    - 매매 체결 환산과 평가 모두에서 원래 분봉(60초)·이어지는 5개를 못 받았을 때 쓰는 확정값이다.
+    - fx_candle_slot=prior_upbit, fx_candle_offset_min 은 원래 분봉 종료시각(bucket) 대비 음수 분 오프셋
+      (예: 09:00 의 08:58~08:59 봉 → -1, 08:57~08:58 봉 → -2), fx_prior_fallback_used=True.
+    - 받는 기한이 없으므로 fx_recv_ms 가 ref_ms 보다 늦어도 유효(FINAL)하며 fx_grace_ok 는 쓰지 않는다(False).
+    - 뒤에 나온 분봉·평가 5분 예외 분봉은 고르지 않는다(fx_eval_exception_used=False).
+    """
+    best = select_prior_fx_candle(rows, ref_ms)
+    if best is None:
+        return None
+    ref = int(ref_ms)
+    recv = int(recv_ms)
+    bucket = fx_expected_bucket_end_ms(ref)
+    off = int((best["end_ms"] - bucket) // 60_000)      # 음수(<= -1)
+    return {
+        "fx_krw": best["fx_krw"],
+        "source": "upbit_krw_usdt_1m_close_prior",
+        "fx_source": "upbit_krw_usdt_1m_close_prior",
+        "candle_kst": iso_kst(datetime.fromtimestamp(best["start_ms"] / 1000.0, KST)),
+        "candle_ts_ms": best["candle_ts_ms"],
+        "candle_end_kst": iso_kst(datetime.fromtimestamp(best["end_ms"] / 1000.0, KST)),
+        "fx_ref_ms": ref,
+        "fx_recv_ms": recv,
+        "fx_candle_start_ms": best["start_ms"],
+        "fx_candle_end_ms": best["end_ms"],
+        "fx_primary_candle_start_ms": bucket - 60_000,
+        "fx_primary_candle_end_ms": bucket,
+        "fx_candle_slot": FX_PRIOR_SLOT_UPBIT,
+        "fx_candle_offset_min": off,
+        "fx_eval_exception_used": False,
+        "fx_prior_fallback_used": True,
+        "fx_hold_deadline_ms": None,          # 받는 기한 없음
+        "fx_grace_ok": False,                 # 60초 유예 경로가 아니다(기한 없음)
+        "fx_status": FX_FINAL,
+        "fallback": False,
+        "fx_evidence": {"api": "upbit /v1/candles/minutes/1?market=KRW-USDT",
+                        "candle_date_time_kst": best["candle_date_time_kst"],
+                        "trade_price": best["fx_krw"], "timestamp": best["candle_ts_ms"],
+                        "fx_candle_slot": FX_PRIOR_SLOT_UPBIT, "fx_candle_offset_min": off,
+                        "fx_primary_candle_start_ms": bucket - 60_000,
+                        "fx_primary_candle_end_ms": bucket,
+                        "fx_prior_fallback_used": True, "fx_prior_no_deadline": True,
+                        "rule": "2026-12-30 12:51 KST 매매원칙 3-4: 원래 분봉보다 먼저 끝난 업비트 1분봉 중 가장 최근 것(업비트 기록 기준, 받는 기한 없음)",
+                        "fx_eval_rule": FX_EVAL_POLICY},
+    }
 
 
 def describe_eval_fx_candidates(rows: list[dict], ref_ms: int, recv_ms: int) -> list[dict]:
@@ -179,6 +262,7 @@ def build_eval_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
     ref_ms = int(ref_ms)
     recv_ms = int(recv_ms)
     k = int(best["fx_candle_offset_min"])
+    bucket = fx_expected_bucket_end_ms(ref_ms)
     slot = "primary" if k == 0 else "eval_fallback"
     src = "upbit_krw_usdt_1m_close" if k == 0 else "upbit_krw_usdt_1m_close_eval_fallback"
     return {
@@ -189,8 +273,11 @@ def build_eval_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
         "candle_end_kst": iso_kst(datetime.fromtimestamp(best["fx_candle_end_ms"] / 1000.0, KST)),
         "fx_ref_ms": ref_ms, "fx_recv_ms": recv_ms,
         "fx_candle_start_ms": best["fx_candle_start_ms"], "fx_candle_end_ms": best["fx_candle_end_ms"],
+        "fx_primary_candle_start_ms": bucket - 60_000,
+        "fx_primary_candle_end_ms": bucket,
         "fx_candle_slot": slot, "fx_candle_offset_min": k,
         "fx_eval_exception_used": bool(k >= 1),
+        "fx_prior_fallback_used": False,
         "fx_hold_deadline_ms": fx_eval_window_end_ms(ref_ms),
         "fx_grace_ok": True,
         "fx_status": FX_FINAL,
@@ -199,6 +286,8 @@ def build_eval_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
                         "candle_date_time_kst": best.get("candle_date_time_kst"),
                         "trade_price": best["fx_krw"], "timestamp": best.get("candle_ts_ms"),
                         "fx_candle_slot": slot, "fx_candle_offset_min": k,
+                        "fx_primary_candle_start_ms": bucket - 60_000,
+                        "fx_primary_candle_end_ms": bucket,
                         "candle_deadline_ms": best.get("deadline_ms"),
                         "fx_eval_rule": FX_EVAL_POLICY,
                         "eval_exception_2026_12_30_1106": (k >= 1),
@@ -510,7 +599,9 @@ class FinalsMarket:
         - ref_ms 생략 시 now(없으면 현재) 시각을 기준시각으로 쓴다.
         - 예: ref 09:00 → 08:59~09:00 봉만 채택. 09:00~09:01 후속 봉·08:58~08:59 이전 봉은 거부.
         - 수신시각(recv_ms)이 기준시각 + FX_GRACE_MS(60초) 이내면 fx_status=FINAL,
-          넘으면 fx_status=PENDING_HOLD(확정으로 쓰지 않음).
+          넘으면 fx_status=PENDING_HOLD(원래 분봉으로는 확정 불가 — 2026-12-30 12:51 KST부터
+          엔진은 이때 원래 분봉을 기다리지 않고 fx_prior_close 로 업비트 기록의 '앞선 분봉'을
+          조회해 확정한다. 이 메서드 자체는 원래 분봉(60초)만 판정한다).
         - 빗썸 USDT_KRW 티커 폴백은 업비트 호출 '장애(예외)' 증빙이 있을 때만 하고 fx_evidence 에 남긴다.
         - 후속 분봉 선택·시각 소급·직전 회차 환율 대체는 하지 않는다.
         """
@@ -547,6 +638,79 @@ class FinalsMarket:
                             "fallback": True,
                             "fx_evidence": {"api": "bithumb /public/ticker/USDT_KRW", "upbit_error": upbit_error,
                                             "date": dt_ms, "closing_price": v}}
+            except Exception as e:  # noqa: BLE001
+                upbit_error = f"{upbit_error} | bithumb: {type(e).__name__}: {e}"
+        return None
+
+    def fx_prior_close(self, ref_ms: int | None = None, recv_ms: int | None = None,
+                       now: datetime | None = None) -> dict | None:
+        """'앞선 분봉'을 업비트 기록에서 다시 조회해 환율 메타를 만든다 (2026-12-30 12:51 KST · 매매원칙 3-4).
+
+        - 원래 분봉(기준시각 직전 완료 1분봉, end == floor(ref_ms, 분))을 60초 안에 받지 못했을 때
+          매매 체결 환산과 평가(5개 모두 미수신)에 쓰는 확정값.
+        - 앞선 분봉 = 원래 분봉보다 먼저 끝난 업비트 KRW-USDT 1분봉 가운데 가장 최근 것.
+          각자 마지막으로 받은 값(로컬 캐시·직전 FINAL)이 아니라 업비트 기록(/v1/candles/minutes/1)을
+          기준으로 매번 조회한다. 받는 기한은 없다(recv_ms 가 ref_ms 보다 한참 늦어도 그대로 쓴다).
+        - 원래 분봉·뒤에 나온 분봉(09:00~09:01 등)·평가 5분 예외 분봉은 고르지 않는다.
+        - 응답이 왔는데 앞선 봉이 첫 페이지에 없으면 `to` 로 최대 FX_PRIOR_MAX_PAGES 페이지까지 거슬러 찾는다.
+        - 업비트 호출이 '예외'로 실패(장애 증빙)한 경우에만 빗썸 USDT_KRW 티커로 대체하고 증빙을 남긴다
+          (기존 '업비트 장애 증빙 시 빗썸' 규칙 그대로, fallback=True · fx_candle_slot=prior_bithumb_fallback).
+        - 앞선 분봉을 끝내 찾지 못하면 None(호출 측이 다음 회차에 다시 시도한다 — 기한 없음).
+        """
+        ref = int(ref_ms) if ref_ms is not None else ts_ms(now if now is not None else datetime.now(KST))
+        recv = int(recv_ms) if recv_ms is not None else int(time.time() * 1000)
+        upbit_error = None
+        rows_all: list[dict] = []
+        try:
+            to_param: str | None = None
+            for _page in range(FX_PRIOR_MAX_PAGES):
+                params: dict[str, Any] = {"market": "KRW-USDT", "count": FX_PRIOR_FETCH_COUNT}
+                if to_param is not None:
+                    params["to"] = to_param
+                rows = self._get(f"{self.upbit}/v1/candles/minutes/1", params, timeout=10, retries=2)
+                if not isinstance(rows, list) or not rows:
+                    break
+                rows_all.extend(rows)
+                fx = build_prior_fx(rows_all, ref, recv)
+                if fx is not None:
+                    return fx
+                parsed = [c for c in (_parse_candle_row(r) for r in rows) if c is not None]
+                if not parsed:
+                    break
+                earliest = min(c["start_ms"] for c in parsed)
+                # 가장 이른 봉의 시작 시각을 to 로 넘겨 그보다 앞선 봉 목록을 이어 받는다(중복은 선택에서 무해).
+                to_param = iso_kst(datetime.fromtimestamp(earliest / 1000.0, KST))
+        except Exception as e:  # noqa: BLE001
+            upbit_error = f"{type(e).__name__}: {e}"
+        # 업비트 '장애(예외)' 증빙이 있을 때만 빗썸 USDT_KRW 티커 폴백 (기존 규칙 그대로)
+        if upbit_error:
+            try:
+                d = self._get(f"{self.bithumb}/public/ticker/USDT_KRW", timeout=10, retries=2)
+                recv2 = int(recv_ms) if recv_ms is not None else int(time.time() * 1000)
+                data = (d or {}).get("data") or {}
+                v = float(data.get("closing_price") or 0)
+                if v > 0:
+                    dt_ms = int(data.get("date") or 0)
+                    bucket = fx_expected_bucket_end_ms(ref)
+                    return {"fx_krw": v, "source": "bithumb_usdt_krw_ticker_fallback",
+                            "fx_source": "bithumb_usdt_krw_ticker_fallback",
+                            "candle_kst": iso_kst(datetime.fromtimestamp(dt_ms / 1000.0, KST)) if dt_ms else None,
+                            "candle_ts_ms": dt_ms or None, "candle_end_kst": None,
+                            "fx_ref_ms": ref, "fx_recv_ms": recv2,
+                            "fx_candle_start_ms": None, "fx_candle_end_ms": None,
+                            "fx_primary_candle_start_ms": bucket - 60_000,
+                            "fx_primary_candle_end_ms": bucket,
+                            "fx_candle_slot": FX_PRIOR_SLOT_BITHUMB,
+                            "fx_candle_offset_min": None,
+                            "fx_eval_exception_used": False, "fx_prior_fallback_used": True,
+                            "fx_hold_deadline_ms": None, "fx_grace_ok": False,
+                            "fx_status": FX_FINAL, "fallback": True,
+                            "fx_evidence": {"api": "bithumb /public/ticker/USDT_KRW",
+                                            "upbit_error": upbit_error,
+                                            "date": dt_ms, "closing_price": v,
+                                            "fx_prior_fallback_used": True,
+                                            "fx_prior_no_deadline": True,
+                                            "rule": "업비트 장애 증빙 시 빗썸 폴백(기존 규칙) · 앞선 분봉에도 받는 기한 없음"}}
             except Exception as e:  # noqa: BLE001
                 upbit_error = f"{upbit_error} | bithumb: {type(e).__name__}: {e}"
         return None

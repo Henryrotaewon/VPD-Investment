@@ -26,6 +26,10 @@ Jene 본선 엔진 — 계산 커널 (회계·호가 체결·원장·MDD)  · PA
         평가의 5분 예외(주최자 확정 2026-12-30 11:06 KST, 매매원칙 3-4): 평가만 원래 분봉을 60초 안에 못 받으면
         이어지는 1분봉 5개(각 봉 종료 뒤 60초, 최대 +360초) 중 가장 빠른 유효 수신 분봉으로 확정하고 어느 분봉을 썼는지
         원장에 적는다. 매매 체결·펀딩·강제청산 환산에는 이 예외·기준시각 뒤 분봉을 절대 쓰지 않는다(validate_trade_fx).
+        주최자 확정 2026-12-30 12:51 KST(매매원칙 3-4 재변경): 분봉이 없어도 보류(PENDING_HOLD)하지 않고 금액을 확정한다.
+        매매 체결은 원래 분봉을 60초 안에 못 받으면 '앞선 분봉'(원래 분봉보다 먼저 끝난 업비트 KRW-USDT 1분봉 가운데
+        가장 최근 것, 업비트 기록 기준, 받는 기한 없음)의 종가를 쓰고, 평가는 원래 분봉 → 이어지는 5개 → 앞선 분봉 순서로
+        확정한다. 뒤에 나온 분봉은 지금처럼 쓸 수 없다(fx_candle_slot=prior_upbit·fx_candle_offset_min<0·fx_prior_fallback_used).
 
 숫자 규칙: 중간 계산은 반올림하지 않는다(부동소수 그대로). 계약 수는 주문 단위(lotSz)로 내림(절사).
 원장·평가 표시만 원 단위로 반올림한다(원 단위 오차 ≤ 1원).
@@ -58,16 +62,21 @@ FX_GRACE_MS = 60_000       # 회람 ③ USDT/KRW 고정 1분봉 수신·정산 �
 FX_FINAL = "FINAL"
 FX_PROVISIONAL = "PROVISIONAL"
 FX_PENDING_HOLD = "PENDING_HOLD"
-FX_CARRY_LAST_FINAL = "CARRY_LAST_FINAL"   # 매매 체결 환산 전용: 직전 FINAL 환율 캐리(뒤 분봉·평가 예외 미사용)
+FX_CARRY_LAST_FINAL = "CARRY_LAST_FINAL"   # (구버전 원장 호환) 12:51 변경 전 직전 FINAL 환율 캐리 표시 — 새로 생성하지 않는다
 # 2026-12-30 11:06 KST 주최자 확정(매매원칙 3-4 평가의 5분 예외): 평가에 한해 원래 분봉을 60초 안에
 # 못 받으면 이어지는 1분봉 5개를 쓴다. 다섯 번째 봉 종료 뒤 60초(기준시각 + 360초)가 전체 기한이다.
 FX_EVAL_FALLBACK_CANDLES = 5
 FX_EVAL_WINDOW_MS = (FX_EVAL_FALLBACK_CANDLES + 1) * FX_GRACE_MS   # ref(분 경계) + 360초
 FX_EVAL_POLICY = "5min_eval_fallback_v1"
+# 2026-12-30 12:51 KST 주최자 확정(매매원칙 3-4 재변경): 앞선 분봉(원래 분봉보다 먼저 끝난 업비트 1분봉 중 가장 최근,
+# 업비트 기록 기준·받는 기한 없음)으로 매매 체결·평가를 확정한다. fx_candle_slot 이 아래 슬롯이면 앞선 분봉이다.
+FX_PRIOR_SLOTS = ("prior_upbit", "prior_bithumb_fallback")
+FX_PRIOR_POLICY = "prior_upbit_candle_v1"
 FX_META_KEYS = ("fx_krw", "source", "fx_source", "candle_kst", "candle_ts_ms", "candle_end_kst",
                 "fallback", "fx_ref_ms", "fx_recv_ms", "fx_candle_start_ms", "fx_candle_end_ms",
-                "fx_candle_slot", "fx_candle_offset_min", "fx_eval_exception_used", "fx_hold_deadline_ms",
-                "fx_grace_ok", "fx_status", "fx_evidence")
+                "fx_primary_candle_start_ms", "fx_primary_candle_end_ms",
+                "fx_candle_slot", "fx_candle_offset_min", "fx_eval_exception_used", "fx_prior_fallback_used",
+                "fx_hold_deadline_ms", "fx_grace_ok", "fx_status", "fx_evidence")
 
 
 def fx_eval_window_end_ms(ref_ms: int) -> int:
@@ -76,8 +85,25 @@ def fx_eval_window_end_ms(ref_ms: int) -> int:
     return max(int(ref_ms) + FX_GRACE_MS, bucket + FX_EVAL_WINDOW_MS)
 
 
+def is_prior_fx(fx_info) -> bool:
+    """앞선 분봉(2026-12-30 12:51 KST · 매매원칙 3-4)으로 확정된 환율 메타인가."""
+    if not isinstance(fx_info, dict):
+        return False
+    if fx_info.get("fx_prior_fallback_used") is True:
+        return True
+    if fx_info.get("fx_candle_slot") in FX_PRIOR_SLOTS:
+        return True
+    off = fx_info.get("fx_candle_offset_min")
+    return off is not None and int(off) < 0
+
+
 def validate_trade_fx(fx_info) -> None:
-    """매매 체결 환산에는 평가의 5분 예외(후속 분봉)를 절대 쓰지 못하게 강제한다."""
+    """매매 체결 환산에는 평가의 5분 예외(뒤 분봉)를 절대 쓰지 못하게 강제한다.
+
+    2026-12-30 12:51 KST 주최자 확정(매매원칙 3-4): 원래 분봉(offset 0)을 60초 안에 못 받으면
+    '앞선 분봉'(원래 분봉보다 먼저 끝난 업비트 1분봉 중 가장 최근, offset<0 · slot=prior_upbit)을
+    쓰는 것은 허용한다. 뒤에 나온 분봉(offset>0 · eval_fallback · 원래 분봉 종료 이후 완료 봉)은 계속 거부한다.
+    """
     if not isinstance(fx_info, dict):
         return
     if fx_info.get("fx_eval_exception_used") is True or fx_info.get("fx_candle_slot") == "eval_fallback":
@@ -85,13 +111,27 @@ def validate_trade_fx(fx_info) -> None:
                      {"fx_candle_slot": fx_info.get("fx_candle_slot"),
                       "fx_candle_offset_min": fx_info.get("fx_candle_offset_min")})
     off = fx_info.get("fx_candle_offset_min")
-    if off is not None and int(off) != 0:
+    slot = fx_info.get("fx_candle_slot")
+    if off is not None and int(off) > 0:
         raise Reject("LATER_CANDLE_FORBIDDEN_FOR_TRADE", {"fx_candle_offset_min": off})
+    if off is not None and int(off) < 0:
+        if slot not in FX_PRIOR_SLOTS or fx_info.get("fx_prior_fallback_used") is not True:
+            raise Reject("PRIOR_CANDLE_SLOT_REQUIRED",
+                         {"fx_candle_slot": slot, "fx_candle_offset_min": off})
     end = fx_info.get("fx_candle_end_ms")
     ref = fx_info.get("fx_ref_ms")
-    if end is not None and ref is not None and int(end) > int(ref):
-        raise Reject("LATER_CANDLE_FORBIDDEN_FOR_TRADE",
-                     {"fx_candle_end_ms": end, "fx_ref_ms": ref})
+    if end is not None and ref is not None:
+        bucket = (int(ref) // 60_000) * 60_000
+        # 원래 분봉의 종료(분 경계) 이후에 끝난 봉은 '뒤에 나온 분봉'이다 — 매매 환산 금지
+        if int(end) > bucket:
+            raise Reject("LATER_CANDLE_FORBIDDEN_FOR_TRADE",
+                         {"fx_candle_end_ms": end, "fx_ref_ms": ref, "primary_bucket_ms": bucket})
+        if off is not None and int(off) < 0 and int(end) != bucket + int(off) * 60_000:
+            raise Reject("PRIOR_CANDLE_OFFSET_MISMATCH",
+                         {"fx_candle_end_ms": end, "fx_ref_ms": ref, "fx_candle_offset_min": off})
+        if slot == "prior_upbit" and int(end) > bucket - 60_000:
+            raise Reject("PRIOR_CANDLE_NOT_BEFORE_PRIMARY",
+                         {"fx_candle_end_ms": end, "primary_bucket_ms": bucket})
 
 
 def _trade_fx_fields(fx_info) -> dict:
@@ -104,9 +144,12 @@ def _trade_fx_fields(fx_info) -> dict:
             "fx_recv_ms": fx_info.get("fx_recv_ms"),
             "fx_candle_start_ms": fx_info.get("fx_candle_start_ms"),
             "fx_candle_end_ms": fx_info.get("fx_candle_end_ms"),
+            "fx_primary_candle_start_ms": fx_info.get("fx_primary_candle_start_ms"),
+            "fx_primary_candle_end_ms": fx_info.get("fx_primary_candle_end_ms"),
             "fx_candle_slot": fx_info.get("fx_candle_slot"),
             "fx_candle_offset_min": fx_info.get("fx_candle_offset_min"),
             "fx_eval_exception_used": bool(fx_info.get("fx_eval_exception_used") or False),
+            "fx_prior_fallback_used": bool(fx_info.get("fx_prior_fallback_used") or False),
             "fx_status": fx_info.get("fx_status") or FX_FINAL,
             "fx_evidence": fx_info.get("fx_evidence"),
         })
@@ -1114,8 +1157,11 @@ class Book:
             fx_candle_kst=meta.get("candle_kst"), fx_fallback=meta.get("fallback"),
             fx_ref_ms=meta.get("fx_ref_ms"), fx_recv_ms=meta.get("fx_recv_ms"),
             fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
+            fx_primary_candle_start_ms=meta.get("fx_primary_candle_start_ms"),
+            fx_primary_candle_end_ms=meta.get("fx_primary_candle_end_ms"),
             fx_candle_slot=meta.get("fx_candle_slot"), fx_candle_offset_min=meta.get("fx_candle_offset_min"),
             fx_eval_exception_used=bool(meta.get("fx_eval_exception_used") or False),
+            fx_prior_fallback_used=bool(meta.get("fx_prior_fallback_used") or False),
             fx_hold_deadline_ms=meta.get("fx_hold_deadline_ms"),
             fx_grace_ok=meta.get("fx_grace_ok"), fx_status=fx_status, fx_evidence=meta.get("fx_evidence"),
             official_mdd_included=True,   # 잠정·보류 포함 순위용 MDD 편입(주최자 확정 2026-12-30 00:16 KST)
@@ -1168,7 +1214,15 @@ class Book:
             self.state["mdd_pct"] = mdd_all
             self.state["last_equity_krw"] = eq
             off = meta.get("fx_candle_offset_min")
-            slot = meta.get("fx_candle_slot") or ("eval_fallback" if off not in (None, 0) else "primary")
+            slot = meta.get("fx_candle_slot") or (
+                "eval_fallback" if (off is not None and int(off) > 0) else
+                ("prior_upbit" if is_prior_fx(meta) else "primary"))
+            if is_prior_fx(meta):
+                def_note = "잠정 스냅샷 환율 정산 완료 (FINAL · 앞선 분봉 — 2026-12-30 12:51 KST)"
+            elif off not in (None, 0):
+                def_note = "잠정 스냅샷 환율 정산 완료 (FINAL · 평가 5분 예외)"
+            else:
+                def_note = "잠정 스냅샷 환율 정산 완료 (FINAL)"
             return self._row(
                 "fx_settlement", now, target_seq=int(target_seq), fx_status=FX_FINAL,
                 official_mdd_included=True, equity_krw=round(eq, 6), equity_krw_rounded=int(round(eq)),
@@ -1176,12 +1230,15 @@ class Book:
                 fx_krw=meta.get("fx_krw"), fx_source=meta.get("fx_source") or meta.get("source"),
                 fx_ref_ms=meta.get("fx_ref_ms"), fx_recv_ms=meta.get("fx_recv_ms"),
                 fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
+                fx_primary_candle_start_ms=meta.get("fx_primary_candle_start_ms"),
+                fx_primary_candle_end_ms=meta.get("fx_primary_candle_end_ms"),
                 fx_candle_slot=slot, fx_candle_offset_min=off,
                 fx_eval_exception_used=bool(meta.get("fx_eval_exception_used") or False),
+                fx_prior_fallback_used=bool(meta.get("fx_prior_fallback_used") or is_prior_fx(meta)),
                 fx_hold_deadline_ms=meta.get("fx_hold_deadline_ms"),
                 fx_grace_ok=meta.get("fx_grace_ok"), fx_evidence=meta.get("fx_evidence"),
                 fx_eval_policy=FX_EVAL_POLICY,
-                note=note or ("잠정 스냅샷 환율 정산 완료 (FINAL · 평가 5분 예외)" if off not in (None, 0) else "잠정 스냅샷 환율 정산 완료 (FINAL)"))
+                note=note or def_note)
         # PENDING_HOLD — 잠정 스냅샷의 평가금액(그 줄의 자리값 환율)을 그대로 순위용 MDD에 포함한다.
         # 늦게 받은 1분봉(meta)은 증빙으로만 남기고 평가에 소급 적용하지 않는다.
         eq = snapshot_equity(target.get("balances") or {}, target.get("marks") or {},
@@ -1233,6 +1290,7 @@ __all__ = [
     "KST", "FEE_RATES", "EXTRA_RATE", "LEVEL_FRACTION", "ENTRY_MAX_AGE_MS", "ARB_SIMULTANEITY_MS",
     "FX_GRACE_MS", "FX_FINAL", "FX_PROVISIONAL", "FX_PENDING_HOLD", "FX_CARRY_LAST_FINAL",
     "FX_EVAL_FALLBACK_CANDLES", "FX_EVAL_WINDOW_MS", "FX_EVAL_POLICY", "FX_META_KEYS",
+    "FX_PRIOR_SLOTS", "FX_PRIOR_POLICY", "is_prior_fx",
     "fx_eval_window_end_ms", "validate_trade_fx", "snapshot_equity", "arb_pair_check",
     "Reject", "to_kst", "iso_kst", "ts_ms", "floor_step", "fmt_px", "atomic_write_text",
     "atomic_write_json", "make_quote", "QuoteBook", "Ledger", "canonical", "row_hash",

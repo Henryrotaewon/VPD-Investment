@@ -42,6 +42,7 @@ from core import (  # noqa: E402
     atomic_write_json, atomic_write_text, ENTRY_MAX_AGE_MS,
     FX_GRACE_MS, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD, FX_CARRY_LAST_FINAL,
     FX_EVAL_FALLBACK_CANDLES, FX_EVAL_WINDOW_MS, FX_EVAL_POLICY, FX_META_KEYS, fx_eval_window_end_ms,
+    FX_PRIOR_POLICY, FX_PRIOR_SLOTS, is_prior_fx,
 )
 import strategy as st  # noqa: E402
 from market import FinalsMarket  # noqa: E402
@@ -199,6 +200,8 @@ def provisional_fx(state: dict | None, ref_ms: int, note: str = "FX_AWAITING_FIX
     fx_krw 자리값은 직전 FINAL 환율(없으면 0)을 쓰되 fx_status=PROVISIONAL 로 표시해
     절대 확정(FINAL) 값으로 쓰지 않는다. 다만 잠정 평가금액도 순위용 MDD 사슬에 포함된다
     (주최자 확정 2026-12-30 00:16 KST — 원장에는 보류 표시 fx_status=PROVISIONAL 유지).
+    평가 5분 대기(PROVISIONAL)는 2026-12-30 12:51 KST 변경으로 ‘확정 전 잠정’일 뿐 보류로 남지 않는다
+    (원래 분봉 → 이어지는 5개 → 앞선 분봉 순서로 반드시 FINAL 확정).
     """
     last = (state or {}).get("last_final_fx") or (state or {}).get("last_eval_fx") or {}
     fx = float(last.get("fx_krw") or 0.0)
@@ -207,7 +210,10 @@ def provisional_fx(state: dict | None, ref_ms: int, note: str = "FX_AWAITING_FIX
             "candle_kst": None, "candle_ts_ms": None, "candle_end_kst": None, "fallback": False,
             "fx_ref_ms": int(ref_ms), "fx_recv_ms": None,
             "fx_candle_start_ms": None, "fx_candle_end_ms": None,
+            "fx_primary_candle_start_ms": (int(ref_ms) // 60_000) * 60_000 - 60_000,
+            "fx_primary_candle_end_ms": (int(ref_ms) // 60_000) * 60_000,
             "fx_candle_slot": None, "fx_candle_offset_min": None, "fx_eval_exception_used": False,
+            "fx_prior_fallback_used": False,
             "fx_hold_deadline_ms": fx_eval_window_end_ms(ref_ms),
             "fx_grace_ok": False, "fx_status": FX_PROVISIONAL,
             "fx_evidence": {"note": note, "placeheld_from_ref_ms": last.get("fx_ref_ms"),
@@ -227,7 +233,9 @@ def _with_fx_slot_defaults(fx: dict | None, ref: int | None = None) -> dict | No
     fx.setdefault("fx_eval_exception_used", False)
     if fx.get("fx_ref_ms") is None and ref is not None:
         fx["fx_ref_ms"] = int(ref)
-    if fx.get("fx_hold_deadline_ms") is None and fx.get("fx_ref_ms") is not None:
+    # 앞선 분봉은 받는 기한이 없다(fx_hold_deadline_ms=None 유지) — 5분 기한을 붙이지 않는다.
+    if (fx.get("fx_hold_deadline_ms") is None and fx.get("fx_ref_ms") is not None
+            and not fx.get("fx_prior_fallback_used")):
         fx["fx_hold_deadline_ms"] = fx_eval_window_end_ms(fx["fx_ref_ms"])
     if fx.get("fx_source") is None:
         fx["fx_source"] = fx.get("source")
@@ -235,10 +243,12 @@ def _with_fx_slot_defaults(fx: dict | None, ref: int | None = None) -> dict | No
 
 
 def get_fx(md: FinalsMarket, state: dict, now: datetime, ref_ms: int | None = None) -> dict | None:
-    """기준시각 직전 완료 업비트 1분봉 환율만 반환한다(매매 체결·원래 분봉 전용, 직전 회차 대체 없음).
+    """기준시각 직전 완료 업비트 1분봉(원래 분봉, offset 0) 환율만 반환한다(60초 유예 판정).
 
-    반환된 fx_status 가 FINAL 이 아니면(유예 초과 PENDING_HOLD) 또는 None 이면 원래 분봉을 확보하지 못한 것이다.
-    평가는 이 경우에도 5분 예외(이어지는 1분봉 5개)를 받을 수 있고, 매매 체결 환산은 더 늦은 분봉을 쓰지 않는다.
+    반환된 fx_status 가 FINAL 이 아니면(유예 초과 PENDING_HOLD) 또는 None 이면 원래 분봉을 60초 안에
+    받지 못한 것이다. 그때는 2026-12-30 11:06·12:51 KST 확정(매매원칙 3-4)에 따라:
+    - 평가는 이어지는 1분봉 5개(k=1..5)를 먼저 보고, 모두 못 받으면 업비트 기록의 앞선 분봉으로 확정한다.
+    - 매매 체결 환산은 trade_fx_for 가 md.fx_prior_close 로 업비트 기록의 앞선 분봉을 조회해 즉시 확정한다.
     """
     ref = ts_ms(now) if ref_ms is None else int(ref_ms)
     try:
@@ -254,9 +264,11 @@ def get_fx(md: FinalsMarket, state: dict, now: datetime, ref_ms: int | None = No
 def _remember_final_eval_fx(state: dict, fx_meta: dict) -> None:
     """평가가 FINAL 로 확정되면 직전 평가 환율로 기억한다.
 
-    - last_eval_fx: 원래 분봉·평가 5분 예외 분봉 모두(평가 참고용).
-    - last_final_fx: 원래 분봉(offset 0)으로 확인된 FINAL 만. 매매 체결 환산 캐리의 재료이므로
-      평가 5분 예외 분봉은 절대 여기에 넣지 않는다(매매 환산에 평가 예외를 간접 사용 금지).
+    - last_eval_fx: 원래 분봉·평가 5분 예외·앞선 분봉 모두(평가 참고용).
+    - last_final_fx: 원래 분봉(offset 0)·앞선 분봉(업비트 기록)처럼 매매 체결 환산에도 쓸 수 있는
+      FINAL 만. 평가 5분 예외 분봉(k>=1)은 평가 예외를 매매에 간접 사용하지 않도록 넣지 않는다.
+      (2026-12-30 12:51 KST 이후 이 값은 잠정 스냅샷의 자리값으로만 쓰이고,
+       매매 체결 환산은 md.fx_prior_close 로 업비트 기록을 매번 다시 조회한다.)
     """
     meta = {k: fx_meta.get(k) for k in FX_META_KEYS}
     state["last_eval_fx"] = meta
@@ -265,45 +277,46 @@ def _remember_final_eval_fx(state: dict, fx_meta: dict) -> None:
         state["last_final_fx"] = meta
 
 
-def trade_fx_for(state: dict, primary: dict | None, now: datetime) -> tuple[dict, bool]:
-    """매매 체결 환산 전용 환율. 평가의 5분 예외(후속 분봉)는 절대 쓰지 않는다.
+def trade_fx_for(state: dict, primary: dict | None, now: datetime, md=None) -> tuple[dict, bool]:
+    """매매 체결 환산 전용 환율 (2026-12-30 12:51 KST 주최자 확정 · 매매원칙 3-4).
 
-    1) 이번 회차 원래 분봉(offset 0)이 60초 안에 FINAL 로 있으면 그것을 쓴다.
-    2) 없으면 직전 FINAL 환율을 '캐리(뒤 분봉·평가 예외 미사용)'로 표시해 체결 환산에만 쓴다.
-    3) 직전 FINAL 도 없으면 자리값(PROVISIONAL)을 쓰고 반환 플래그 False(신규 진입 보류용).
+    1) 이번 회차 원래 분봉(offset 0)을 60초 안에 FINAL 로 받았으면 그것을 쓴다.
+    2) 못 받았으면 **업비트 기록에서 앞선 분봉**을 조회한다 — 원래 분봉보다 먼저 끝난 업비트 KRW-USDT
+       1분봉 가운데 가장 최근 것의 종가(받는 기한 없음). 각자 마지막으로 받은 값(로컬 캐리)은 쓰지 않는다.
+       fx_candle_slot=prior_upbit · fx_candle_offset_min<0 · fx_prior_fallback_used=True 로 기록된다.
+    3) 앞선 분봉도 얻지 못하면(업비트·빗썸 모두 실패 등) 자리값(PROVISIONAL)을 쓰고 False(신규 진입 보류,
+       보유 청산·강제청산 확인은 계속).
+    뒤에 나온 분봉(k>=1)·평가 5분 예외 분봉은 절대 쓰지 않는다.
     """
     now_ms = ts_ms(now)
-    if primary is not None and primary.get("fx_status") == FX_FINAL and not primary.get("fx_eval_exception_used"):
+    if (primary is not None and primary.get("fx_status") == FX_FINAL
+            and not primary.get("fx_eval_exception_used") and not primary.get("fx_prior_fallback_used")):
         fx = _with_fx_slot_defaults(primary, now_ms)
         return fx, True
-    last = (state or {}).get("last_final_fx") or {}
-    if last.get("fx_krw"):
-        cend = last.get("fx_candle_end_ms")
-        if cend is not None and int(cend) > now_ms:
-            cend = None
-        carry = {"fx_krw": float(last["fx_krw"]), "source": "carry_last_final_fx",
-                 "fx_source": "carry_last_final_fx:" + str(last.get("fx_source") or last.get("source") or "none"),
-                 "candle_kst": None, "candle_ts_ms": None, "candle_end_kst": None, "fallback": False,
-                 "fx_ref_ms": now_ms, "fx_recv_ms": now_ms,
-                 "fx_candle_start_ms": last.get("fx_candle_start_ms") if cend is not None else None,
-                 "fx_candle_end_ms": cend,
-                 "fx_candle_slot": "carry_last_final", "fx_candle_offset_min": 0,
-                 "fx_eval_exception_used": False, "fx_hold_deadline_ms": fx_eval_window_end_ms(now_ms),
-                 "fx_grace_ok": False, "fx_status": FX_CARRY_LAST_FINAL,
-                 "fx_evidence": {"carry_of_ref_ms": last.get("fx_ref_ms"),
-                                 "carry_of_source": last.get("fx_source") or last.get("source"),
-                                 "carry_of_candle_slot": last.get("fx_candle_slot"),
-                                 "carry_of_candle_offset_min": last.get("fx_candle_offset_min"),
-                                 "carry_of_candle_end_ms": last.get("fx_candle_end_ms"),
-                                 "later_candle_used_for_trade": False,
-                                 "eval_exception_used_for_trade": False,
-                                 "note": "원래 분봉 미확보 시 매매 체결 환산만 직전 FINAL 캐리 — 기준시각 뒤 분봉·평가 5분 예외 미사용"}}
-        return carry, True
+    prior = None
+    if md is not None and hasattr(md, "fx_prior_close"):
+        try:
+            prior = md.fx_prior_close(ref_ms=now_ms, recv_ms=now_ms)
+        except Exception:  # noqa: BLE001
+            prior = None
+    if prior is not None and prior.get("fx_krw"):
+        return _with_fx_slot_defaults(prior, now_ms), True
     prov = provisional_fx(state, now_ms, note="no_confirmed_fx_for_trade")
     prov["fx_candle_slot"] = "placeholder"
     prov["fx_candle_offset_min"] = 0
     prov["fx_eval_exception_used"] = False
     return prov, False
+
+
+def _prior_fx_meta(md, ref_ms: int, recv_ms: int) -> dict | None:
+    """업비트 기록의 앞선 분봉 조회(2026-12-30 12:51 KST). md에 fx_prior_close 가 없으면 None."""
+    if md is None or not hasattr(md, "fx_prior_close"):
+        return None
+    try:
+        fx = md.fx_prior_close(ref_ms=int(ref_ms), recv_ms=int(recv_ms))
+    except Exception:  # noqa: BLE001
+        return None
+    return fx if (isinstance(fx, dict) and fx.get("fx_krw")) else None
 
 
 def fx_for_boundary(md, fx_info: dict | None, boundary: datetime, now: datetime,
@@ -390,7 +403,7 @@ def _provisional_summary(ledger: Ledger, book: Book | None = None) -> list[dict]
 
     이 스냅샷들의 평가금액도 순위용 MDD에 포함된다(official_mdd_included=True).
     조용히 사라지지 않도록 상태·브리핑·원장에 그대로 명시 공개한다. FINAL 정산이 붙은 잠정 스냅샷은
-    정산 줄 seq 와 편입 여부를 함께 적는다.
+    정산 줄 seq 와 편입 여부를 함께 적는다(2026-12-30 12:51 KST 변경으로 PENDING_HOLD 없이 반드시 FINAL 정산).
     """
     settles: dict[int, dict] = {}
     for r in ledger.rows:
@@ -418,13 +431,15 @@ def _provisional_summary(ledger: Ledger, book: Book | None = None) -> list[dict]
 def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
     """잠정(PROVISIONAL) 스냅샷의 평가 환율을 append-only 정산 줄로 마무리한다.
 
-    2026-12-30 11:06 KST 주최자 확정(매매원칙 3-4 평가의 5분 예외):
+    2026-12-30 11:06 KST 주최자 확정(매매원칙 3-4 평가의 5분 예외) + 12:51 KST 변경(보류 없이 확정):
     - 원래 분봉(k=0)을 기준시각 + 60초 안에 받으면 그 종가로 FINAL.
     - 못 받으면 이어지는 1분봉 5개(k=1..5) 가운데 시간이 가장 빠른 유효 수신 분봉으로 바로 확정.
       각 봉은 끝난 뒤 60초까지 받을 수 있다(다섯 번째 봉 = 기준 분 경계 + 360초까지).
     - 확정 전에 원래 분봉이 들어오면 원래 분봉을 먼저 쓰고(k 최소 우선), 확정 후에는 바꾸지 않는다(목록에서 제거).
-    - k=0..5 모두 기한 안에 못 받았을 때만 PENDING_HOLD. 잠정 평가금액은 그대로 순위용 MDD에 포함.
-    - 구버전 md(fx_eval_candles 없음)는 종전 60초 규칙으로 동작한다.
+    - k=0..5 모두 기한 안에 못 받으면(기한 경과) **보류하지 않고** 업비트 기록의 앞선 분봉(원래 분봉보다 먼저 끝난
+      1분봉 중 가장 최근, 받는 기한 없음)으로 FINAL 확정한다(fx_candle_slot=prior_upbit·offset<0·fx_prior_fallback_used).
+    - 앞선 분봉도 아직 얻지 못하면(업비트·빗썸 장애 등) 기한이 없으므로 보류를 닫지 않고 다음 회차에 다시 시도한다.
+    - 구버전 md(fx_eval_candles/fx_prior_close 없음)는 종전 60초 규칙으로 동작한다.
     """
     holds = list(state.get("fx_holds") or [])
     if not holds:
@@ -457,11 +472,44 @@ def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
                        fx_candle_offset_min=cand.get("fx_candle_offset_min"),
                        fx_candle_slot=cand.get("fx_candle_slot"),
                        fx_eval_exception_used=bool(cand.get("fx_eval_exception_used")),
+                       fx_prior_fallback_used=bool(cand.get("fx_prior_fallback_used")),
                        eval_rule=FX_EVAL_POLICY)
                 _remember_final_eval_fx(state, cand)
                 out.append(row)
                 continue
             if now_ms > deadline:
+                # 2026-12-30 12:51 KST: k=0..5 모두 못 받아도 보류하지 않고 업비트 기록의 앞선 분봉으로 확정
+                prior = _prior_fx_meta(md, ref, now_ms)
+                if prior is not None:
+                    row = book.settle_fx_hold(
+                        target, now, prior,
+                        note=(f"잠정 스냅샷 seq {target} 평가 환율 FINAL 확정 — 5분 예외 5개 모두 미수신 → "
+                              f"업비트 기록의 앞선 분봉 offset {prior.get('fx_candle_offset_min')} "
+                              f"({prior.get('fx_candle_slot')}) 종가(받는 기한 없음 · 2026-12-30 12:51 KST)"))
+                    _event(book, now, "FX_PRIOR_SETTLED",
+                           f"잠정 스냅샷 seq {target} 기준시각 {ref}ms — 원래 분봉·이어지는 5개 모두 못 받아 "
+                           f"보류하지 않고 업비트 기록의 앞선 분봉으로 FINAL 확정: offset {prior.get('fx_candle_offset_min')} "
+                           f"({prior.get('fx_candle_slot')}), 봉 {prior.get('fx_candle_start_ms')}~{prior.get('fx_candle_end_ms')}ms "
+                           f"(원래 분봉 {prior.get('fx_primary_candle_start_ms')}~{prior.get('fx_primary_candle_end_ms')}ms), "
+                           f"수신 {prior.get('fx_recv_ms')}ms, fx {prior.get('fx_krw')}",
+                           target_seq=target, fx_ref_ms=ref, fx_recv_ms=prior.get("fx_recv_ms"),
+                           fx_krw=prior.get("fx_krw"),
+                           fx_candle_start_ms=prior.get("fx_candle_start_ms"),
+                           fx_candle_end_ms=prior.get("fx_candle_end_ms"),
+                           fx_primary_candle_start_ms=prior.get("fx_primary_candle_start_ms"),
+                           fx_primary_candle_end_ms=prior.get("fx_primary_candle_end_ms"),
+                           fx_candle_offset_min=prior.get("fx_candle_offset_min"),
+                           fx_candle_slot=prior.get("fx_candle_slot"),
+                           fx_prior_fallback_used=True, deadline_ms=deadline,
+                           eval_candidates_checked=len(cands), upbit_error=err, prior_rule=FX_PRIOR_POLICY)
+                    _remember_final_eval_fx(state, prior)
+                    out.append(row)
+                    continue
+                if hasattr(md, "fx_prior_close"):
+                    # 앞선 분봉도 아직 얻지 못함(업비트·빗썸 장애 등) — 받는 기한이 없으므로 보류를 닫지 않고 다음 회차에 재시도
+                    remaining.append(h)
+                    continue
+                # 구버전 md(fx_prior_close 없음): 종전 PENDING_HOLD
                 pend: dict = {"fx_status": FX_PENDING_HOLD, "fx_ref_ms": ref, "fx_grace_ok": False,
                               "source": "pending_hold_no_eval_candle", "fx_source": "pending_hold_no_eval_candle",
                               "fx_eval_policy": FX_EVAL_POLICY, "fx_hold_deadline_ms": deadline,
@@ -1176,10 +1224,11 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
         print(f"[ENDED] 라운드 {round_no} 종료 상태 (종료 {state['meta']['end_kst']}). 추가 처리 없음.")
         return 0
 
-    # ---- 2026-12-30 11:06 KST: 원래 분봉 미확보 시 평가만 5분 예외로 기다리고, 매매·청산 확인은 멈추지 않는다 ----
+    # ---- 2026-12-30 11:06 KST + 12:51 KST: 원래 분봉 미확보 시 평가만 5분 예외로 기다리고(그 뒤 앞선 분봉),
+    #      매매 체결 환산은 원래 분봉(60초) → 업비트 기록의 앞선 분봉으로 즉시 확정한다(보류 없음) ----
     eval_primary_ok = (fx_primary is not None and fx_primary.get("fx_status") == FX_FINAL
                        and not fx_primary.get("fx_eval_exception_used"))
-    trade_fx, trade_fx_ok = trade_fx_for(state, fx_primary, now)
+    trade_fx, trade_fx_ok = trade_fx_for(state, fx_primary, now, md=md)
     prov_for_eval: dict | None = None
     if eval_primary_ok:
         state["last_fx"] = fx_primary
@@ -1199,16 +1248,31 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
         prov_for_eval = prov
         val_fx = prov
         state["last_fx"] = prov
-        if trade_fx_ok:
-            _event(book, now, "FX_TRADE_CARRY",
-                   f"평가 환율 5분 예외 감시(PROVISIONAL) 중 — 매매 체결 환산은 직전 FINAL 환율 "
-                   f"{trade_fx.get('fx_krw')} 캐리(기준시각 이후 분봉·평가 예외 미사용). 매매·청산 확인 계속",
+        if trade_fx_ok and is_prior_fx(trade_fx):
+            _event(book, now, "FX_TRADE_PRIOR",
+                   f"평가 환율 5분 예외 감시(PROVISIONAL) 중 — 매매 체결 환산은 업비트 기록의 앞선 분봉 "
+                   f"offset {trade_fx.get('fx_candle_offset_min')} ({trade_fx.get('fx_candle_slot')}) "
+                   f"{trade_fx.get('fx_candle_start_ms')}~{trade_fx.get('fx_candle_end_ms')}ms 종가 "
+                   f"{trade_fx.get('fx_krw')} 사용(원래 분봉 미수신·받는 기한 없음, 뒤 분봉·평가 예외 미사용). "
+                   f"매매·청산 확인 계속",
                    fx_ref_ms=ref_ms, fx_krw=trade_fx.get("fx_krw"),
-                   carry_of_ref_ms=(trade_fx.get("fx_evidence") or {}).get("carry_of_ref_ms"),
+                   fx_candle_start_ms=trade_fx.get("fx_candle_start_ms"),
+                   fx_candle_end_ms=trade_fx.get("fx_candle_end_ms"),
+                   fx_primary_candle_start_ms=trade_fx.get("fx_primary_candle_start_ms"),
+                   fx_primary_candle_end_ms=trade_fx.get("fx_primary_candle_end_ms"),
+                   fx_candle_offset_min=trade_fx.get("fx_candle_offset_min"),
+                   fx_candle_slot=trade_fx.get("fx_candle_slot"), fx_prior_fallback_used=True,
+                   later_candle_used_for_trade=False, eval_exception_used_for_trade=False)
+        elif trade_fx_ok:
+            _event(book, now, "FX_TRADE_PRIMARY",
+                   f"평가 환율 5분 예외 감시(PROVISIONAL) 중 — 매매 체결 환산은 원래 분봉 "
+                   f"({trade_fx.get('fx_candle_slot')}) 종가 {trade_fx.get('fx_krw')} 사용",
+                   fx_ref_ms=ref_ms, fx_krw=trade_fx.get("fx_krw"),
+                   fx_candle_slot=trade_fx.get("fx_candle_slot"),
                    later_candle_used_for_trade=False, eval_exception_used_for_trade=False)
         else:
-            _event(book, now, "FX_TRADE_NO_CARRY",
-                   "직전 FINAL 환율도 없어 신규 진입은 보류하되 보유 포지션 청산·강제청산 확인은 계속",
+            _event(book, now, "FX_TRADE_NO_FX",
+                   "업비트 기록의 앞선 분봉도 얻지 못해 신규 진입은 보류하되 보유 포지션 청산·강제청산 확인은 계속",
                    fx_ref_ms=ref_ms)
 
     # ---- 시장 데이터 ----
@@ -1399,8 +1463,9 @@ def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: di
         f"**누적수익률 {cum:+.2f}% · 평가금액 {eq:,.0f}원 (시작 {meta['initial_krw']:,.0f}원)**",
         "",
         f"- MDD {book.state.get('mdd_pct', 0.0):.2f}% · 현재 낙폭 {dd:+.2f}% · 최고 평가 {book.state.get('peak_equity_krw', 0.0):,.0f}원",
-        f"- MDD 기준: 공식(FINAL) 스냅샷·FINAL 정산과 잠정(PROVISIONAL)·보류(PENDING_HOLD) 평가금액을 모두 포함(주최자 확정 2026-12-30 00:16 KST) · 잠정/보류 "
-        f"{len(state.get('provisional_snapshots') or [])}건은 원장에 fx_status 보류 표시를 유지한 채 아래에 명시 공개(순위용 MDD 포함)",
+        f"- MDD 기준: 공식(FINAL) 스냅샷·FINAL 정산과 잠정(PROVISIONAL)·구버전 보류(PENDING_HOLD) 평가금액을 모두 포함(주최자 확정 2026-12-30 00:16 KST) · "
+        f"2026-12-30 12:51 KST 변경: 잠정은 보류 없이 원래 분봉 → 이어지는 5개 → 업비트 기록의 앞선 분봉으로 확정 · 잠정/미정산 "
+        f"{len(state.get('provisional_snapshots') or [])}건은 원장에 잠정 표시를 유지한 채 아래에 명시 공개(순위용 MDD 포함)",
         *[f"  - 잠정/보류 seq {p['seq']} [{p['snapshot_kind']}] {p['ts_kst']} fx_status {p['fx_status']} "
           f"평가 {p.get('equity_krw')}원(scheduled {p.get('scheduled_kst')}) → 정산 {p.get('settlement_status') or '미정산'} · 순위 MDD 포함"
           for p in (state.get('provisional_snapshots') or [])],

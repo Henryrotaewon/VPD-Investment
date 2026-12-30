@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-2026-12-30 11:06 KST 주최자 확정(매매원칙 3-4 · 평가의 5분 예외) 시험.
+2026-12-30 11:06 KST 주최자 확정(매매원칙 3-4 · 평가의 5분 예외) + 12:51 KST 변경(보류 없이 앞선 분봉으로 확정) 시험.
 
 - 평가에 한해 원래 분봉(k=0)을 60초 안에 못 받으면 이어지는 1분봉 5개(k=1..5) 중 시간이 가장 빠른
   유효 수신 분봉으로 바로 확정하고, 확정 전 원래 분봉이 오면 원래 분봉을 먼저 쓴다. 확정 후 불변.
-- 다섯 번째 봉 종료 뒤 60초(기준시각 + 360초)까지 어느 것도 못 받았을 때만 PENDING_HOLD(MDD 포함).
-- 매매 체결 환산에는 이 예외·기준시각 이후 분봉을 절대 쓰지 못하게 코드·감사로 강제한다.
+- 다섯 번째 봉 종료 뒤 60초(기준시각 + 360초)까지 어느 것도 못 받았을 때만 → 12:51 KST부터는 보류하지 않고
+  업비트 기록의 앞선 분봉(원래 분봉보다 먼저 끝난 1분봉 중 가장 최근, 받는 기한 없음)으로 FINAL 확정.
+- 매매 체결 환산에는 이 예외·기준시각 이후 분봉을 절대 쓰지 못하게 코드·감사로 강제하고,
+  원래 분봉을 60초 안에 못 받으면 업비트 기록의 앞선 분봉으로 확정한다(로컬 마지막 수신값 캐리 금지).
 - 평가 FX를 기다리는 5분 동안에도 매매·청산 확인이 멈추지 않는지 실제 run_cycle 흐름으로 시험한다.
 """
 from __future__ import annotations
@@ -28,8 +30,8 @@ from core import (Book, Ledger, QuoteBook, Reject, make_quote, iso_kst, to_kst, 
                   FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD, FX_CARRY_LAST_FINAL)
 import audit as finals_audit  # noqa: E402
 import engine as E  # noqa: E402
-from market import (build_upbit_fx, build_eval_fx, select_eval_fx_candle,  # noqa: E402
-                    describe_eval_fx_candidates, fx_expected_bucket_end_ms)
+from market import (build_upbit_fx, build_eval_fx, build_prior_fx, select_eval_fx_candle,  # noqa: E402
+                    describe_eval_fx_candidates, select_prior_fx_candle, fx_expected_bucket_end_ms)
 import strategy as st  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
@@ -48,7 +50,7 @@ def _rows(*specs):
 
 
 class FakeEvalMD:
-    """fx_previous_close(원래 분봉) + fx_eval_candles(평가 5분 예외) 가짜 어댑터."""
+    """fx_previous_close(원래 분봉) + fx_eval_candles(평가 5분 예외) + fx_prior_close(앞선 분봉) 가짜 어댑터."""
 
     def __init__(self, rows):
         self.rows = rows
@@ -63,6 +65,11 @@ class FakeEvalMD:
         rc = int(recv_ms) if recv_ms is not None else (self.recv_ms if self.recv_ms is not None else int(ref_ms))
         return (build_eval_fx(self.rows, int(ref_ms), rc),
                 describe_eval_fx_candidates(self.rows, int(ref_ms), rc), None)
+
+    def fx_prior_close(self, ref_ms=None, recv_ms=None):
+        r = int(ref_ms)
+        rc = int(recv_ms) if recv_ms is not None else (self.recv_ms if self.recv_ms is not None else r)
+        return build_prior_fx(self.rows, r, rc)
 
 
 def _book_with_provisional():
@@ -102,21 +109,30 @@ class FxFiveMinEvalTest(unittest.TestCase):
                 "lever_checked_ms": ts_ms(T0), "tier": "1", "margin_mode": "isolated"}
         b.swap_open("okx", "X-USDT-SWAP", "short", 1, 2.0, qs, T0, fx0, spec=spec, now_ms=ts_ms(T0))
         state = {"last_final_fx": {k: fx0.get(k) for k in core.FX_META_KEYS}, "meta": {"last_run_kst": iso_kst(T0)}}
-        # 평가 대기 상태: 원래 분봉 미확보 → PROVISIONAL + 보류, 매매 환산은 직전 FINAL 캐리
+        # 평가 대기 상태: 원래 분봉 미확보 → PROVISIONAL + 보류, 매매 환산은 업비트 기록의 앞선 분봉으로 확정
         val_fx = E.provisional_fx(state, ts_ms(T_wait), note="wait")
         snap = b.snapshot("PROVISIONAL", T_wait, {"okx:X-USDT-SWAP": 100.0}, val_fx)
         state["fx_holds"] = [E._hold_entry(ts_ms(T_wait), snap["seq"], "PROVISIONAL", T_wait)]
-        trade_fx, ok = E.trade_fx_for(state, None, T_wait)
+        # 로컬 last_final_fx 는 1347 이지만, 업비트 기록의 앞선 분봉은 08:58~08:59=1345 → 업비트 기록을 쓴다
+        md_prior = FakeEvalMD(_rows(("2027-01-03T08:58:00+09:00", 1345.0)))
+        trade_fx, ok = E.trade_fx_for(state, None, T_wait, md=md_prior)
         self.assertTrue(ok)
-        self.assertEqual(trade_fx["fx_status"], FX_CARRY_LAST_FINAL)
+        self.assertEqual(trade_fx["fx_status"], FX_FINAL)
+        self.assertEqual(trade_fx["fx_candle_slot"], "prior_upbit")
+        self.assertTrue(trade_fx["fx_prior_fallback_used"])
+        self.assertEqual(trade_fx["fx_candle_offset_min"],
+                         (ts_ms("2027-01-03T08:59:00+09:00") - (ts_ms(T_wait) // MIN) * MIN) // MIN)
+        self.assertAlmostEqual(trade_fx["fx_krw"], 1345.0)
         md = PerpCheckFakeMD(300.0, ts_ms(T_wait))   # 숏 2배 진입 100 → 강제청산 확실히 발동
         marks = {}
         done = E._manage_perps(cfg, md, b, state, T_wait, trade_fx, marks, QuoteBook(), eval_fx=val_fx)
         liq = [r for r in done if r.get("type") == "liquidation"]
         self.assertEqual(len(liq), 1)
-        self.assertEqual(liq[0]["fx_status"], FX_CARRY_LAST_FINAL)
+        self.assertEqual(liq[0]["fx_status"], FX_FINAL)
+        self.assertEqual(liq[0]["fx_candle_slot"], "prior_upbit")
+        self.assertTrue(liq[0]["fx_prior_fallback_used"])
         self.assertFalse(liq[0]["fx_eval_exception_used"])
-        self.assertAlmostEqual(liq[0]["fx_krw"], 1347.0)
+        self.assertAlmostEqual(liq[0]["fx_krw"], 1345.0)
         self.assertEqual(b.state["positions"], {})
         fill_snaps = [r for r in b.ledger.rows if r.get("type") == "snapshot" and r.get("snapshot_kind") == "FILL"]
         self.assertEqual(len(fill_snaps), 1)
@@ -253,9 +269,10 @@ class FxFiveMinEvalTest(unittest.TestCase):
         aud = finals_audit.audit_rows(b.ledger.rows)
         self.assertTrue(aud["ok"], aud["errors"])
 
-    # ⑤ k=5 종료 + 60초(09:06:00) 경계값과 PENDING_HOLD·MDD 포함
-    def test_05_k5_boundary_and_pending_hold_only_after_window(self):
-        rows_k5 = _rows(("2027-01-03T09:04:00+09:00", 1370.0))
+    # ⑤ k=5 종료 + 60초(09:06:00) 경계값과 12:51 변경: 기한 경과 후에는 보류 없이 업비트 기록의 앞선 분봉으로 FINAL 확정
+    def test_05_k5_boundary_then_prior_candle_final_without_hold(self):
+        rows_k5 = _rows(("2027-01-03T08:58:00+09:00", 1340.0),
+                        ("2027-01-03T09:04:00+09:00", 1370.0))
         # 09:05:59.999 수신 → k=5 유효
         fx1 = build_eval_fx(rows_k5, R, R + 6 * MIN - 1)
         self.assertEqual(fx1["fx_candle_offset_min"], 5)
@@ -276,32 +293,38 @@ class FxFiveMinEvalTest(unittest.TestCase):
         self.assertEqual(aud1["pending_hold"], [])
         # 09:06:00.001 → k=5 마감 1ms 초과: 후보 없음
         self.assertIsNone(build_eval_fx(rows_k5, R, R + 6 * MIN + 1))
-        # 기한 정각(09:06:00)에 아직 아무 봉도 없으면 바로 보류하지 않고 대기 유지
+        # 기한 정각(09:06:00)에 아직 아무 봉도 없으면 대기 유지
         b2, state2, snap2 = _book_with_provisional()
         out_mid = E.settle_fx_holds(FakeEvalMD([]), b2, state2, T_REF + timedelta(seconds=360))
         self.assertEqual(out_mid, [])
         self.assertEqual(len(state2["fx_holds"]), 1)
-        # 09:06:00.001 에도 k=0..5 모두 미수신 → 그때만 PENDING_HOLD, 잠정 평가금액은 순위용 MDD 포함
+        # 09:06:00.001 → k=0..5 모두 미수신. 12:51 KST부터는 PENDING_HOLD 가 아니라
+        # 업비트 기록의 앞선 분봉(08:58~08:59, offset -1, 1340)으로 FINAL 확정한다.
         now_late = T_REF + timedelta(seconds=360, milliseconds=1)
         out2 = E.settle_fx_holds(FakeEvalMD(rows_k5), b2, state2, now_late)
         self.assertEqual(len(out2), 1)
         s = out2[0]
-        self.assertEqual(s["fx_status"], FX_PENDING_HOLD)
+        self.assertEqual(s["fx_status"], FX_FINAL)
         self.assertTrue(s["official_mdd_included"])
-        self.assertAlmostEqual(s["fx_krw"], 1340.0)                         # 자리값 그대로
-        self.assertAlmostEqual(s["equity_krw"], 4_000_000 + 1000 * 1340.0)  # 잠정 평가금액 그대로
-        self.assertEqual(s["fx_eval_policy"], core.FX_EVAL_POLICY)
-        self.assertEqual(s["fx_hold_deadline_ms"], R + 6 * MIN)
-        self.assertFalse(s["fx_evidence"]["late_candle_applied"])
-        self.assertTrue(s["fx_evidence"]["late_candle_evidence"]["eval_candidates_checked"])
+        self.assertEqual(s["fx_candle_slot"], "prior_upbit")
+        self.assertEqual(s["fx_candle_offset_min"], -1)
+        self.assertTrue(s["fx_prior_fallback_used"])
+        self.assertFalse(s["fx_eval_exception_used"])
+        self.assertEqual(s["fx_candle_start_ms"], R - 2 * MIN)      # 08:58~08:59 봉
+        self.assertEqual(s["fx_candle_end_ms"], R - MIN)
+        self.assertEqual(s["fx_primary_candle_end_ms"], R)
+        self.assertEqual(s["fx_recv_ms"], ts_ms(now_late))
+        self.assertAlmostEqual(s["fx_krw"], 1340.0)
+        self.assertAlmostEqual(s["equity_krw"], 4_000_000 + 1000 * 1340.0)   # 확정 환율로 재계산
         self.assertEqual(state2["fx_holds"], [])
         aud2 = finals_audit.audit_rows(b2.ledger.rows)
         self.assertTrue(aud2["ok"], aud2["errors"])
-        self.assertEqual(aud2["pending_hold"], [snap2["seq"]])
-        self.assertEqual(aud2["pending_hold_count"], 1)
+        self.assertEqual(aud2["pending_hold"], [])
+        self.assertEqual(aud2["pending_hold_count"], 0)
         self.assertEqual(aud2["provisional_unsettled"], [])
-        self.assertTrue(aud2["held_snapshots"][0]["official_mdd_included"])
-        self.assertEqual(aud2["held_snapshots"][0]["settlement"]["fx_status"], FX_PENDING_HOLD)
+        self.assertEqual(aud2["fx_prior_settled"], [snap2["seq"]])
+        self.assertEqual(aud2["held_snapshots"][0]["settlement"]["fx_status"], FX_FINAL)
+        self.assertEqual(aud2["held_snapshots"][0]["settlement"]["fx_candle_slot"], "prior_upbit")
 
     # ⑥ 매매 체결 환산은 뒤에 나온 분봉(k>=1)·평가 예외를 절대 채택하지 않는다
     def test_06_trade_conversion_rejects_eval_fallback_and_later_candle(self):
@@ -348,24 +371,41 @@ class FxFiveMinEvalTest(unittest.TestCase):
             b2.swap_open("okx", "X-USDT-SWAP", "short", 1, 2.0, qs2, T_REF + timedelta(seconds=75), fx_fb,
                          spec=spec, now_ms=R + 75_000)
         self.assertEqual(cm5.exception.code, "EVAL_FX_EXCEPTION_FORBIDDEN_FOR_TRADE")
-        # 직전 FINAL 캐리(원래 분봉 offset 0, 기준시각 이전 종료)는 매매 체결 환산으로 허용된다
-        state = {"last_final_fx": {"fx_krw": 1347.0, "fx_source": "test", "fx_ref_ms": R - MIN,
+        # 12:51 KST: 원래 분봉(09:00~09:01, ref 09:01:15)을 못 받았으면 업비트 기록의 앞선 분봉으로 매매 환산.
+        # 로컬에 마지막으로 받은 값(last_final_fx 9999)이 아니라 업비트 기록(08:59~09:00=1347)을 쓴다.
+        state = {"last_final_fx": {"fx_krw": 9999.0, "fx_source": "local_last_received", "fx_ref_ms": R - MIN,
                                    "fx_candle_start_ms": R - 2 * MIN, "fx_candle_end_ms": R - MIN,
                                    "fx_candle_slot": "primary", "fx_candle_offset_min": 0,
                                    "fx_eval_exception_used": False}}
-        carry, ok = E.trade_fx_for(state, None, T_REF + timedelta(seconds=75))
+        md_prior = FakeEvalMD(_rows(("2027-01-03T08:58:00+09:00", 1340.0),
+                                    ("2027-01-03T08:59:00+09:00", 1347.0)))
+        prior, ok = E.trade_fx_for(state, None, T_REF + timedelta(seconds=75), md=md_prior)
         self.assertTrue(ok)
-        self.assertEqual(carry["fx_status"], FX_CARRY_LAST_FINAL)
-        self.assertEqual(carry["fx_candle_offset_min"], 0)
-        self.assertFalse(carry["fx_eval_exception_used"])
-        self.assertLessEqual(carry["fx_candle_end_ms"], carry["fx_ref_ms"])
+        self.assertEqual(prior["fx_status"], FX_FINAL)
+        self.assertEqual(prior["fx_candle_slot"], "prior_upbit")
+        self.assertEqual(prior["fx_candle_offset_min"], -1)
+        self.assertTrue(prior["fx_prior_fallback_used"])
+        self.assertFalse(prior["fx_eval_exception_used"])
+        self.assertEqual(prior["fx_candle_start_ms"], R - MIN)      # 08:59~09:00 봉
+        self.assertEqual(prior["fx_candle_end_ms"], R)
+        self.assertEqual(prior["fx_primary_candle_end_ms"], R + MIN)   # 원래 분봉 09:00~09:01
+        self.assertAlmostEqual(prior["fx_krw"], 1347.0)
+        self.assertEqual(prior["fx_recv_ms"], ts_ms(T_REF + timedelta(seconds=75)))
         qs.put(make_quote("upbit", "KRW-X", "spot", [[100.0, 1_000_000]], [[99.9, 1_000_000]],
                           R + 75_000, R + 75_000, seq=2))
-        row = b.spot_buy("upbit", "KRW-X", 1.0, qs, T_REF + timedelta(seconds=75), carry, now_ms=R + 75_000)
-        self.assertEqual(row["fx_status"], FX_CARRY_LAST_FINAL)
+        row = b.spot_buy("upbit", "KRW-X", 1.0, qs, T_REF + timedelta(seconds=75), prior, now_ms=R + 75_000)
+        self.assertEqual(row["fx_status"], FX_FINAL)
+        self.assertEqual(row["fx_candle_slot"], "prior_upbit")
+        self.assertEqual(row["fx_candle_offset_min"], -1)
+        self.assertTrue(row["fx_prior_fallback_used"])
         self.assertFalse(row["fx_eval_exception_used"])
         self.assertTrue(row["fx_trade_later_candle_forbidden"])
         self.assertAlmostEqual(row["fx_krw"], 1347.0)
+        # 앞선 분봉 슬롯 표시 없이 음수 offset 만 넘기면 거부한다
+        with self.assertRaises(Reject) as cm6:
+            core.validate_trade_fx({"fx_krw": 1347.0, "fx_ref_ms": R, "fx_candle_end_ms": R - MIN,
+                                    "fx_candle_slot": "primary", "fx_candle_offset_min": -1})
+        self.assertEqual(cm6.exception.code, "PRIOR_CANDLE_SLOT_REQUIRED")
         aud = finals_audit.audit_rows(b.ledger.rows)
         self.assertTrue(aud["ok"], aud["errors"])
 
@@ -464,15 +504,19 @@ class FxFiveMinEvalTest(unittest.TestCase):
             self.assertEqual(len(sell_x), 1, [r.get("reason") for r in trades1])
             self.assertEqual(len(buy_y), 1, [r.get("reason") for r in trades1])
             for tr in sell_x + buy_y:
-                self.assertEqual(tr["fx_status"], FX_CARRY_LAST_FINAL)
-                self.assertTrue(str(tr["fx_source"]).startswith("carry_last_final_fx:"))
+                # 12:51 KST: 매매 체결 환산은 업비트 기록의 앞선 분봉(08:59~09:00=1347, offset -60)으로 즉시 확정
+                self.assertEqual(tr["fx_status"], FX_FINAL)
+                self.assertEqual(tr["fx_candle_slot"], "prior_upbit")
+                self.assertEqual(tr["fx_source"], "upbit_krw_usdt_1m_close_prior")
+                self.assertTrue(tr["fx_prior_fallback_used"])
                 self.assertFalse(tr["fx_eval_exception_used"])
-                self.assertEqual(tr["fx_candle_offset_min"], 0)
-                self.assertEqual(tr["fx_candle_slot"], "carry_last_final")
+                self.assertEqual(tr["fx_candle_offset_min"], -60)
+                self.assertEqual(tr["fx_candle_start_ms"], ts_ms("2027-01-03T08:59:00+09:00"))
+                self.assertEqual(tr["fx_candle_end_ms"], ts_ms("2027-01-03T09:00:00+09:00"))
                 self.assertLessEqual(tr["fx_candle_end_ms"], tr["fx_ref_ms"])
                 self.assertAlmostEqual(tr["fx_krw"], 1347.0)
             events1 = [r.get("event") for r in rows1 if r.get("type") == "event"]
-            self.assertIn("FX_TRADE_CARRY", events1)
+            self.assertIn("FX_TRADE_PRIOR", events1)
             self.assertIn("FX_PROVISIONAL", events1)
             prov_snaps1 = [r for r in rows1 if r.get("type") == "snapshot" and r.get("fx_status") == FX_PROVISIONAL]
             self.assertGreaterEqual(len(prov_snaps1), 2)   # 평가 PROVISIONAL + FILL/HOURLY
@@ -528,12 +572,16 @@ class FxFiveMinEvalTest(unittest.TestCase):
                 self.assertEqual(h["settlement"]["fx_status"], FX_FINAL)
                 self.assertEqual(h["settlement"]["fx_candle_offset_min"], 1)
             self.assertTrue(Ledger.verify_rows(rows2)["ok"])
-            # 매매 체결 줄에는 평가 예외·후속 분봉이 섞이지 않았다
+            # 매매 체결 줄에는 평가 예외·후속 분봉이 섞이지 않았다(앞선 분봉은 허용, offset 은 음수 또는 0)
             for tr in [r for r in rows2 if r.get("type") in ("trade", "funding", "liquidation")]:
                 self.assertFalse(tr.get("fx_eval_exception_used") is True)
                 if tr.get("fx_candle_offset_min") is not None:
-                    self.assertEqual(int(tr["fx_candle_offset_min"]), 0)
-                if tr.get("fx_candle_end_ms") is not None and tr.get("fx_ref_ms") is not None:
+                    self.assertLessEqual(int(tr["fx_candle_offset_min"]), 0)
+                if tr.get("fx_candle_slot") == "prior_upbit":
+                    self.assertTrue(tr.get("fx_prior_fallback_used"))
+                    self.assertLessEqual(int(tr["fx_candle_end_ms"]),
+                                         (int(tr["fx_ref_ms"]) // 60_000) * 60_000 - 60_000)
+                elif tr.get("fx_candle_end_ms") is not None and tr.get("fx_ref_ms") is not None:
                     self.assertLessEqual(int(tr["fx_candle_end_ms"]), int(tr["fx_ref_ms"]))
 
 
@@ -575,6 +623,10 @@ class CycleFakeMD:
         rc = int(recv_ms) if recv_ms is not None else int(self.recv_ms)
         return (build_eval_fx(self.rows, int(ref_ms), rc),
                 describe_eval_fx_candidates(self.rows, int(ref_ms), rc), None)
+
+    def fx_prior_close(self, ref_ms=None, recv_ms=None):
+        rc = int(recv_ms) if recv_ms is not None else int(self.recv_ms)
+        return build_prior_fx(self.rows, int(ref_ms), rc)
 
     # --- Upbit ---
     def krw_markets(self):

@@ -17,7 +17,7 @@
   "mdd": {
     "snapshot_points": ["START", "HOURLY", "FILL", "DAILY_0730", "END"],
     "provisional_and_pending_hold_included": true,
-    "note": "주최자 확정 2026-12-30 00:16 KST(매매원칙 6-5): 60초 유예를 넘어 잠정 보류(PENDING_HOLD)된 평가금액과 잠정(PROVISIONAL) 스냅샷의 평가금액도 순위용 MDD에 포함(official_mdd_included=true). 원장의 보류 표시(fx_status)는 유지하고 늦은 1분봉은 증빙으로만 쓰며 평가에 소급 적용하지 않는다."
+    "note": "주최자 확정 2026-12-30 00:16 KST(매매원칙 6-5): 잠정 보류(PENDING_HOLD)·잠정(PROVISIONAL) 스냅샷의 평가금액도 순위용 MDD에 포함(official_mdd_included=true). 2026-12-30 12:51 KST 변경으로 환율 분봉이 없어도 보류하지 않고 원래 분봉 → 이어지는 5개 → 업비트 기록의 앞선 분봉 순서로 FINAL 확정하므로 잠정 스냅샷은 순위용 MDD 사슬에 들어간 뒤 확정 환율 값으로 교체된다(확정 전까지 잠정 평가금액도 순위용 MDD에 포함)."
   },
   "audit": {
     "cross_audit_trigger": "누적수익률이 하루 ±15%p 초과로 급등·급락할 때에만 교차 감사 (매매원칙 5-2·5-3, 주최자 결정 2026-12-29 23:27 KST). 일일 순번 교차 감사 로테이션은 폐지.",
@@ -42,11 +42,14 @@
     "eval_five_min_exception_enabled": true,
     "eval_fallback_candles": 5,
     "eval_window_ms": 360000,
-    "eval_fallback_rule": "평가에 한해(2026-12-30 11:06 KST 주최자 확정, 매매원칙 3-4): 원래 분봉(k=0, offset 0)을 기준시각 +60초 안에 받으면 그 종가. 못 받으면 이어지는 1분봉 5개(k=1..5) 가운데 시간이 가장 빠른 유효 수신 분봉의 종가로 바로 확정(각 봉은 끝난 뒤 60초까지 수신 허용, 다섯 번째 봉 종료 +60초 = 기준 분 경계 +360초). 확정 전 원래 분봉이 들어오면 원래 분봉을 먼저 쓰고, 확정 뒤에는 바꾸지 않는다. 5개를 모두 기한 안에 못 받았을 때만 PENDING_HOLD(잠정 평가금액은 순위용 MDD 포함). 어느 분봉을 썼는지 원장에 기록(fx_candle_start_ms·fx_candle_end_ms·fx_candle_slot=primary/eval_fallback·fx_candle_offset_min 0~5·fx_eval_exception_used·fx_ref_ms·fx_recv_ms·fx_evidence).",
-    "trade_conversion": "매매 체결·펀딩·강제청산 환산에는 평가 5분 예외를 절대 쓰지 않는다(뒤에 나온 분봉 금지, core.validate_trade_fx·audit 강제). 원래 분봉(offset 0)이 없으면 직전 원래 분봉 FINAL만 'carry_last_final' 캐리(기준시각 이전 종료·offset 0·fx_eval_exception_used=false)로 표시해 환산하고, 평가 FX 대기 5분 동안에도 매매·청산·강제청산 확인은 멈추지 않는다(비차단).",
-    "non_blocking": "평가 PROVISIONAL 스냅샷·보류는 append-only로 남기고 엔진 루프는 sleep 없이 즉시 계속된다. 체결 직후 FILL 스냅샷도 PROVISIONAL 이면 보류 목록에 자동 등록되어 이후 도착한 유효 분봉으로 정산된다.",
-    "note": "3-4 / 추가 회람 ③ (AURORA-COMMON-CLARIFICATION-20261229-v1) + 2026-12-30 11:06 KST 주최자 확정 평가 5분 예외. 원래 분봉은 fx_candle_end_ms <= fx_ref_ms 인 직전 완료 봉만 채택하고 후속 봉·시각 소급·직전 회차 환율 대체는 금지(매매 체결 환산). 수신이 기준시각 +60초 이내면 FINAL, 넘으면 원래 분봉으로는 확정 불가 → 평가는 이어지는 1분봉 5개로 5분 예외 감시, 매매는 더 늦은 분봉 없이 직전 FINAL 캐리로 비차단 진행. 이 60초 유예는 호가 5초·차익거래 2초 제한에 적용하지 않는다. 매시 정각·매일 07:30·종료 09:00 스케줄 스냅샷은 예정 시각 +60초 이내 실행이면 그 예정 시각을 ref_ms로 직전 완료 1분봉 고정(fx_ref_basis=scheduled), 그 봉이 아직 없으면 PROVISIONAL+5분 예외 보류, 60초를 넘긴 실행은 실제 실행 시각 기준으로 평가하고 지연 사실(fx_ref_basis=actual_run_delayed·scheduled_lag_ms)을 원장에 남긴다. 공식 공통시험 v3는 60초 기준 그대로이며 재실행하지 않는다."
+    "prior_candle_enabled": true,
+    "prior_candle_rule": "2026-12-30 12:51 KST 주최자 확정(매매원칙 3-4 재변경) — 분봉이 없어도 보류하지 않고 금액을 확정한다. 앞선 분봉 = 원래 분봉보다 먼저 끝난 업비트 KRW-USDT 1분봉 가운데 가장 최근 것의 종가(end_ms <= 기준 분 경계 - 60000). 각자 마지막으로 받은 값이 아니라 업비트 기록(/v1/candles/minutes/1, count 200, 필요 시 to 로 최대 5페이지 거슬러 조회)을 기준으로 하며 받는 기한은 없다. 예: 09:00 에서 08:59~09:00(원래 분봉)을 못 받았고 08:58~08:59 도 업비트에 없으면 08:57~08:58 을 쓴다. 원장 기록: fx_candle_start_ms·fx_candle_end_ms·fx_primary_candle_start_ms·fx_primary_candle_end_ms·fx_candle_slot=prior_upbit·fx_candle_offset_min(-1 이하 = (봉 종료-기준 분 경계)/60000)·fx_prior_fallback_used=true·fx_ref_ms·fx_recv_ms·fx_evidence — 라운드 종료 뒤 업비트 기록과 대조한다.",
+    "eval_fallback_rule": "평가(2026-12-30 11:06 KST + 12:51 KST): 원래 분봉(k=0, offset 0)을 기준시각 +60초 안에 받으면 그 종가. 못 받으면 이어지는 1분봉 5개(k=1..5) 가운데 시간이 가장 빠른 유효 수신 분봉의 종가로 바로 확정(각 봉은 끝난 뒤 60초까지 수신 허용, 다섯 번째 봉 종료 +60초 = 기준 분 경계 +360초). 확정 전 원래 분봉이 들어오면 원래 분봉을 먼저 쓰고, 확정 뒤에는 바꾸지 않는다. 5개를 모두 기한 안에 못 받으면 보류(PENDING_HOLD)하지 않고 업비트 기록의 앞선 분봉 종가로 FINAL 확정한다(fx_candle_slot=prior_upbit·fx_candle_offset_min<=-1·fx_prior_fallback_used=true, 받는 기한 없음). 앞선 분봉도 아직 얻지 못하면(업비트·빗썸 장애) 보류를 닫지 않고 다음 회차에 다시 시도한다. 잠정(PROVISIONAL) 평가금액은 순위용 MDD에 포함된다.",
+    "trade_conversion": "매매 체결·펀딩·강제청산 환산에는 평가 5분 예외(뒤에 나온 분봉 k>=1)를 절대 쓰지 않는다(core.validate_trade_fx·audit 강제). 원래 분봉(offset 0)을 60초 안에 못 받으면 업비트 기록의 앞선 분봉(원래 분봉보다 먼저 끝난 1분봉 중 가장 최근, 받는 기한 없음, fx_candle_slot=prior_upbit·offset<0·fx_prior_fallback_used=true)의 종가로 즉시 확정한다 — 각자 마지막으로 받은 값(로컬 캐리 CARRY_LAST_FINAL)은 쓰지 않는다(구버전 원장 호환 상수만 유지). 앞선 분봉조차 얻지 못하면 자리값(PROVISIONAL)으로 신규 진입만 보류하고 보유 청산·강제청산 확인은 계속한다(비차단).",
+    "non_blocking": "평가 PROVISIONAL 스냅샷은 append-only로 남기고 엔진 루프는 sleep 없이 즉시 계속된다. 5분 창 동안 매매·청산·강제청산 확인은 원래 분봉 또는 업비트 기록의 앞선 분봉으로 환산해 그대로 진행한다. 체결 직후 FILL 스냅샷도 PROVISIONAL 이면 감시 목록에 자동 등록되어 k=1..5 또는 앞선 분봉으로 FINAL 정산된다.",
+    "note": "매매원칙 3-4 (2026-12-29 추가) + 2026-12-30 11:06 KST 평가 5분 예외 + 2026-12-30 12:51 KST 변경(보류 없이 확정 · 앞선 분봉). 업비트 응답이 예외로 실패(장애 증빙)한 경우에만 빗썸 USDT_KRW 티커로 대체한다(기존 규칙 그대로). 이 60초 유예는 호가 5초·차익거래 2초 제한에 적용하지 않는다. 매시 정각·매일 07:30·종료 09:00 스케줄 스냅샷은 예정 시각 +60초 이내 실행이면 그 예정 시각을 ref_ms로 직전 완료 1분봉 고정(fx_ref_basis=scheduled), 그 봉이 아직 없으면 PROVISIONAL+5분 예외 감시 후 k=1..5 → 앞선 분봉 순서로 확정, 60초를 넘긴 실행은 실제 실행 시각 기준으로 평가하고 지연 사실(fx_ref_basis=actual_run_delayed·scheduled_lag_ms)을 원장에 남긴다. 공식 공통시험 v3는 60초 기준 그대로이며 재실행·재작성하지 않는다(이 변경의 영향을 받지 않음)."
   },
+
   "exchange": {
     "upbit_base_url": "https://api.upbit.com",
     "bithumb_base_url": "https://api.bithumb.com",
