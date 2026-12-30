@@ -113,7 +113,16 @@ def usdt_krw(target_end=None):
     try:
         return _last_completed_1m_close("https://api.upbit.com", target_end)
     except ValueError:
-        return _prior_candle_close(target_end)  # 앞선 분봉 종가로 확정, 뒤 분봉 금지
+        # 60초가 지난 뒤에만 앞선 분봉 사용
+        import time as _t
+        deadline = now().replace(second=0, microsecond=0).timestamp() + 60
+        while _t.time() < deadline:
+            _t.sleep(5)
+            try:
+                return _last_completed_1m_close("https://api.upbit.com", target_end)
+            except Exception:
+                continue
+        return _prior_candle_close(target_end)
     except Exception:
         return _last_completed_1m_close("https://api.bithumb.com", target_end)
 
@@ -220,6 +229,9 @@ def equity(st, fx=None):
 
 
 def record_equity(st, fx=None):
+    if fx is None:
+        try: fx, _src = usdt_krw_eval()
+        except Exception: fx = st.get("last_fx")
     eq = equity(st, fx)
     st["peak_equity"] = max(st["peak_equity"], eq)
     if st["peak_equity"] > 0:
@@ -632,6 +644,48 @@ def selftest():
     return all(p for _, p in results)
 
 
+def usdt_krw_eval(target_end=None):
+    """평가 전용 환율 (2026-12-30 11:06 결정): 원래 분봉을 60초 안에 받으면
+    그 종가, 못 받으면 이어지는 1분봉 5개 중 가장 빠른 분봉 종가로 확정.
+    5개 모두 못 받았을 때만 보류. 매매 체결 환산에는 사용 금지."""
+    try:
+        return _last_completed_1m_close("https://api.upbit.com", target_end), "original"
+    except Exception:
+        pass  # 이어지는 5개 확인 후 앞선 분봉
+    candles = get("https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10")
+    now_kst = now().replace(tzinfo=None)
+    base = target_end or now_kst.replace(second=0, microsecond=0)
+    cands = []
+    for c in candles:
+        start = datetime.fromisoformat(c["candle_date_time_kst"])
+        end = start + timedelta(minutes=1)
+        if base < end <= base + timedelta(minutes=5) and end <= now_kst:
+            cands.append((end, float(c["trade_price"])))
+    if cands:
+        end, px = min(cands)
+        log_event({"type": "fx_eval_fallback", "candle_end": end.isoformat(), "rate": px})
+        return px, f"fallback_{end.isoformat()}"
+    return _prior_candle_close(target_end), "prior_candle"
+
+
+def _prior_candle_close(target_end=None):
+    """원래 분봉보다 먼저 끝난 업비트 1분봉 중 가장 최근 종가 (2026-12-30 12:51)."""
+    candles = get("https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10")
+    now_kst = now().replace(tzinfo=None)
+    base = target_end or now_kst.replace(second=0, microsecond=0)
+    cands = []
+    for c in candles:
+        start = datetime.fromisoformat(c["candle_date_time_kst"])
+        end = start + timedelta(minutes=1)
+        if end < base:
+            cands.append((end, float(c["trade_price"])))
+    if not cands:
+        raise ValueError("no prior candle")
+    end, px = max(cands)
+    log_event({"type": "fx_prior_candle", "candle_end": end.isoformat(), "rate": px})
+    return px
+
+
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(0 if selftest() else 1)
@@ -670,44 +724,3 @@ if __name__ == "__main__":
                           "cum_return_pct": (eq / START_KRW - 1) * 100},
                          ensure_ascii=False))
 
-
-def usdt_krw_eval(target_end=None):
-    """평가 전용 환율 (2026-12-30 11:06 결정): 원래 분봉을 60초 안에 받으면
-    그 종가, 못 받으면 이어지는 1분봉 5개 중 가장 빠른 분봉 종가로 확정.
-    5개 모두 못 받았을 때만 보류. 매매 체결 환산에는 사용 금지."""
-    try:
-        return usdt_krw(target_end), "original"
-    except Exception:
-        pass
-    candles = get("https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10")
-    now_kst = now().replace(tzinfo=None)
-    base = target_end or now_kst.replace(second=0, microsecond=0)
-    cands = []
-    for c in candles:
-        start = datetime.fromisoformat(c["candle_date_time_kst"])
-        end = start + timedelta(minutes=1)
-        if base < end <= base + timedelta(minutes=5) and end <= now_kst:
-            cands.append((end, float(c["trade_price"])))
-    if cands:
-        end, px = min(cands)
-        log_event({"type": "fx_eval_fallback", "candle_end": end.isoformat(), "rate": px})
-        return px, f"fallback_{end.isoformat()}"
-    return _prior_candle_close(target_end), "prior_candle"
-
-
-def _prior_candle_close(target_end=None):
-    """원래 분봉보다 먼저 끝난 업비트 1분봉 중 가장 최근 종가 (2026-12-30 12:51)."""
-    candles = get("https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10")
-    now_kst = now().replace(tzinfo=None)
-    base = target_end or now_kst.replace(second=0, microsecond=0)
-    cands = []
-    for c in candles:
-        start = datetime.fromisoformat(c["candle_date_time_kst"])
-        end = start + timedelta(minutes=1)
-        if end < base:
-            cands.append((end, float(c["trade_price"])))
-    if not cands:
-        raise ValueError("no prior candle")
-    end, px = max(cands)
-    log_event({"type": "fx_prior_candle", "candle_end": end.isoformat(), "rate": px})
-    return px
