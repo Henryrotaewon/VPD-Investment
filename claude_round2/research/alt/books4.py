@@ -33,7 +33,7 @@ def tick(v):
     if v == "c":
         d, t = get(H["c"] + "ticker_new/KRW?additional_data=false"); return {x["target_currency"].upper(): (x["timestamp"], round(t), [[float(y["price"]), float(y["qty"])] for y in x["best_asks"]], [[float(y["price"]), float(y["qty"])] for y in x["best_bids"]]) for x in d["tickers"]}
     d, t = get(H["x"] + "tickers"); return {x["symbol"][:-4].upper(): (0, round(t), [[float(x["bestAskPrice"]), 0.]] if x.get("bestAskPrice") else [], [[float(x["bestBidPrice"]), 0.]] if x.get("bestBidPrice") else []) for x in d["data"] if x["symbol"].endswith("_krw")}
-put("wal", dict(t=time.time() * 1000, markets={v: sorted(a) for v, a in A.items()}, w=wallets()))
+WL = wallets(); put("wal", dict(t=time.time() * 1000, markets={v: sorted(a) for v, a in A.items()}, w=WL)); RATE = {z["currency"]: min((float(n["withdraw_rate"] or 0) for n in z["networks"]), default=0.) for z in WL["bf"]} if isinstance(WL.get("bf"), list) else {}      # 빗썸은 많은 코인에 출금액의 1%를 받는다
 n = 0; err = Counter(); last = lasth = 0; seen = {}; hot = {}; hits = Counter(); V = "ubcx"; msg = {}
 def pairs(B):
     for m in N:
@@ -72,7 +72,9 @@ while time.time() < end:
         if any(v in "cx" and (v, m) not in full for v in (a, z)) or not p[2] or not q[3]: continue
         ask, bid = p[2][0][0], q[3][0][0]; net = bid * (1 - COST[z]) / (ask * (1 + COST[a])) - 1
         if net <= 0: continue
-        hot[m] = time.time(); hits[a + z] += 1; sig = (ask, p[2][0][1], bid, q[3][0][1]); k = (m, a, z)
+        hits[a + z] += 1; gain = net - (RATE.get(m, .01) if a == "b" else 0.)
+        if gain > .001 and min(p[2][0][0] * p[2][0][1], q[3][0][0] * q[3][0][1]) > 1e5: hot[m] = time.time()      # 출금 수수료를 빼고도 남고 10만원어치는 보이는 것만 호가창을 계속 본다
+        sig = (ask, p[2][0][1], bid, q[3][0][1]); k = (m, a, z)
         if seen.get(k) == sig: continue
         seen[k] = sig; lim = bid * (1 - COST[z]) / (1 + COST[a]); fl = ask * (1 + COST[a]) / (1 - COST[z])
         put("ev", dict(t=round(now), m=m, d=a + z, net=round(net, 6), ta=p[0], ra=p[1], tb=q[0], rb=q[1], a=[x for x in p[2] if x[0] < lim], b=[x for x in q[3] if x[0] > fl]))

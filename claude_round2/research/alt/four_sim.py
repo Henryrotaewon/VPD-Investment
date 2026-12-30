@@ -9,6 +9,8 @@ E = sorted(lines("ev"), key=lambda e: e["t"]); HOT = defaultdict(list)
 for h in lines("hot"):
     for m, q in h["q"].items():
         for v, y in q.items(): HOT[m, v].append((h["t"], y[2], y[3]))
+for e in E:                                                          # 격차가 있던 순간의 호가창도 파는 데 쓴다
+    HOT[e["m"], e["d"][1]].append((e["t"], [], e["b"]))
 for k in HOT: HOT[k].sort(key=lambda y: y[0])
 HT = {k: [y[0] for y in v] for k, v in HOT.items()}; TOP.sort(key=lambda x: x["t"]); TT = [x["t"] for x in TOP]; TEND = TT[-1]; SEG = [t for a, t in zip(TT, TT[1:]) if t - a > 120_000]      # 기록이 끊긴 곳
 def mid(m, v, t):
@@ -26,7 +28,10 @@ def out(m, v, t, q):
             if x > 0: got += x * p; q -= x; seen[p] = (z, used + x)
             last = last or p
         last = HOT[k][i][2][0][0] if HOT[k][i][2] else last; i += 1
-    if last is None: return None
+    if last is None or (q > q0 * .05 and i >= len(HT.get(k, []))):      # 호가창 기록이 없으면 30초마다 받은 최우선 매수호가에서 0.3% 아래로 판다
+        i = bisect_left(TT, t); w = next((TOP[j]["q"][m][v][0] for j in range(i, min(i + 6, len(TT))) if v in TOP[j]["q"].get(m, {})), None)
+        if w is None: return None
+        got += q * w * .997; q = 0.; last = w
     return (got + q * last * .95) * (1 - CO[v]), q / q0
 def trades(thr, cap=1e6, strict=True):
     """1분마다 (코인, 방향)별로 살 수 있는 만큼(cap까지) 사서 15분 뒤 판다."""

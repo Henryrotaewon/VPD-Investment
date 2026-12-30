@@ -36,10 +36,10 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
-      - run: python3 claude_round2/research/alt/books4.py b0 600
+      - run: python3 claude_round2/research/alt/books4.py b0 1200
       - uses: actions/upload-artifact@v4
         with: {name: four_0, path: b0, retention-days: 30}
-      - run: python3 claude_round2/research/alt/books4.py b1 3000 || true
+      - run: python3 claude_round2/research/alt/books4.py b1 2400 || true
       - uses: actions/upload-artifact@v4
         with: {name: four_1, path: b1, retention-days: 30}
       - run: python3 claude_round2/research/alt/books4.py b2 3600 || true
