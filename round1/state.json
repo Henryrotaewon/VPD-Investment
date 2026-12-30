@@ -1,0 +1,160 @@
+{
+ "dry_run": true,
+ "book": {
+  "n": 2,
+  "prev": "3f0cb113491eb147ac104c61097fc27606f46d17c4e7da13f3962ffd2a8bd08b",
+  "bal": {
+   "upbit": {
+    "KRW": 0.07187679968774319,
+    "USDT": 3710.9992
+   }
+  },
+  "transit": [],
+  "pos": {},
+  "used": {
+   "upbit|USDT|buy": {
+    "seq": null,
+    "ts": 1798631403225,
+    "lv": {
+     "1346.0": [
+      1308048.74599022,
+      3710.9992
+     ]
+    }
+   }
+  },
+  "wiped": false
+ },
+ "bot": {
+  "round": 1,
+  "started": 1798631400000,
+  "end": 1798633200000,
+  "status": "running",
+  "goal_at": null,
+  "trade": null,
+  "hour": null,
+  "due": [],
+  "fx": {
+   "rate": 1345.0,
+   "source": "upbit KRW-USDT 1분봉 종가",
+   "used": "원래 분봉",
+   "fixed_close_kst": "2026-12-30T20:50:00.000+09:00",
+   "candle_start_kst": "2026-12-30T20:49:00.000+09:00",
+   "candle_close_kst": "2026-12-30T20:50:00.000+09:00",
+   "received_kst": "2026-12-30T20:50:02.286+09:00",
+   "received_ms": 1798631402286,
+   "raw": {
+    "market": "KRW-USDT",
+    "candle_date_time_utc": "2026-12-30T11:49:00",
+    "candle_date_time_kst": "2026-12-30T20:49:00",
+    "opening_price": 1345.0,
+    "high_price": 1346.0,
+    "low_price": 1345.0,
+    "trade_price": 1345.0,
+    "timestamp": 1798631398219,
+    "candle_acc_trade_price": 31357729.54179847,
+    "candle_acc_trade_volume": 23297.35198098,
+    "unit": 1
+   },
+   "status": "확정",
+   "basis_kst": "2026-12-30T20:50:03.976+09:00"
+  },
+  "marked": 1798631400000,
+  "closed": false,
+  "peak": 5000000.0,
+  "mdd": 0.002739459609439776,
+  "live_peak": 5000000.0,
+  "live_mdd": 0.002739459609439776,
+  "equity": 4986303,
+  "base": [
+   5000000.0,
+   0.002739459609439776
+  ],
+  "tail": [],
+  "wait": [],
+  "fills": [],
+  "marks": 2,
+  "end_fx": null,
+  "over": null,
+  "late": null,
+  "snap": {},
+  "end_at": null,
+  "unconfirmed": null,
+  "by": {
+   "upbit": 4986303
+  },
+  "equity_at": 1798631403976,
+  "csv": 1798631403057,
+  "scan": null,
+  "orders": 0,
+  "strategy": "r2-v1",
+  "desk": {
+   "top": 1798631340000,
+   "done": {
+    "1798631400000": {
+     "rate": 1345.0,
+     "source": "upbit KRW-USDT 1분봉 종가",
+     "used": "원래 분봉",
+     "fixed_close_kst": "2026-12-30T20:50:00.000+09:00",
+     "candle_start_kst": "2026-12-30T20:49:00.000+09:00",
+     "candle_close_kst": "2026-12-30T20:50:00.000+09:00",
+     "received_kst": "2026-12-30T20:50:02.286+09:00",
+     "received_ms": 1798631402286,
+     "raw": {
+      "market": "KRW-USDT",
+      "candle_date_time_utc": "2026-12-30T11:49:00",
+      "candle_date_time_kst": "2026-12-30T20:49:00",
+      "opening_price": 1345.0,
+      "high_price": 1346.0,
+      "low_price": 1345.0,
+      "trade_price": 1345.0,
+      "timestamp": 1798631398219,
+      "candle_acc_trade_price": 31357729.54179847,
+      "candle_acc_trade_volume": 23297.35198098,
+      "unit": 1
+     }
+    }
+   },
+   "alts": {},
+   "prev": {
+    "1798631400000": {
+     "rate": 1346.0,
+     "source": "upbit KRW-USDT 1분봉 종가",
+     "used": "앞선 분봉 (원래보다 1분 앞)",
+     "fixed_close_kst": "2026-12-30T20:50:00.000+09:00",
+     "candle_start_kst": "2026-12-30T20:48:00.000+09:00",
+     "candle_close_kst": "2026-12-30T20:49:00.000+09:00",
+     "received_kst": "2026-12-30T20:50:02.286+09:00",
+     "received_ms": 1798631402286,
+     "raw": {
+      "market": "KRW-USDT",
+      "candle_date_time_utc": "2026-12-30T11:48:00",
+      "candle_date_time_kst": "2026-12-30T20:48:00",
+      "opening_price": 1346.0,
+      "high_price": 1346.0,
+      "low_price": 1345.0,
+      "trade_price": 1346.0,
+      "timestamp": 1798631338722,
+      "candle_acc_trade_price": 36052399.10087919,
+      "candle_acc_trade_volume": 26793.98510284,
+      "unit": 1
+     },
+     "earlier": 1,
+     "candles_seen_utc": [
+      "2026-12-30T11:48:00",
+      "2026-12-30T11:49:00"
+     ],
+     "record_reached_utc": "2026-12-30T11:49:00"
+    }
+   },
+   "tries": {}
+  },
+  "known": [
+   {
+    "rate": 1345.0,
+    "source": "upbit KRW-USDT 1분봉 종가",
+    "candle_close_kst": "2026-12-30T20:50:00.000+09:00"
+   }
+  ]
+ }
+}
