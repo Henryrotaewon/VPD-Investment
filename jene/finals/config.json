@@ -237,6 +237,14 @@
       "note": "본선 신규: BTC BULL 국면에서만 강한 현물 후보를 OKX 무기한 롱으로(2배, 확신 시 3배). 펀딩 8h 요율 0.03% 초과(롱이 너무 많이 내는 자리)는 제외."
     }
   },
+  "entry_guards": {
+    "note": "2026-12-30 감사 피드백 1~2번 안전 가드 — false 면 해당 신규 진입을 끈다(보수적 기본값: 키가 없어도 끔). 두 항목 모두 tests/test_audit_fixes_20261230.py 5종 시험을 통과해 true(정상 가동)로 둔다.",
+    "quote_5s_order_time_verified": true,
+    "perp_ctval_unit_verified": true,
+    "verified_by": "jene/finals/tests/test_audit_fixes_20261230.py (2026-12-30)",
+    "quote_5s_rule": "신규 진입 주문 직전에 호가를 다시 받고, 주문하는 순간의 실제 시각(clock) 기준으로 quote_ts_ms·quote_recv_ms 모두 0 <= age <= 5000ms 일 때만 체결한다(현물·선물·증거금용 USDT 매수 공통).",
+    "ctval_rule": "market.okx_quote 가 OKX books 잔량(계약 수) × ctVal 을 코인 수로 변환해 넘긴다. ctVal 을 OKX instruments 에서 확인할 수 없으면 선물 신규 진입을 하지 않는다(CTVAL_UNAVAILABLE). 보유분 청산은 포지션에 저장된 ct_val 을 사용한다."
+  },
   "paths": {
     "vpd_latest": "../data/vpd_latest.json",
     "vpd_all": "../data/vpd_all_latest.csv",

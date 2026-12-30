@@ -49,11 +49,36 @@ import json
 import math
 import os
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 KST = timezone(timedelta(hours=9))
+
+# 주입 가능한 시계(주문 시점 시각, ms) — 2026-12-30 감사 피드백 2번 보완.
+# 시험에서는 core.set_clock(lambda: ...) 로 실제 주문 시점을 고정할 수 있다.
+_CLOCK = [time.time]
+_CLOCK_INJECTED = [False]
+
+
+def set_clock(fn=None) -> None:
+    """주문 시점 시계를 주입한다(None 이면 실제 time.time 으로 되돌림)."""
+    _CLOCK[0] = fn if fn is not None else time.time
+    _CLOCK_INJECTED[0] = fn is not None
+
+
+def clock_injected() -> bool:
+    return bool(_CLOCK_INJECTED[0])
+
+
+def get_clock():
+    return _CLOCK[0]
+
+
+def clock_ms() -> int:
+    """현재 시계의 ms 시각(주문 시점)."""
+    return int(_CLOCK[0]() * 1000)
 
 # 3-1 확정 수수료표 (일반계정 VIP0 시장가 + 국내 원화마켓 무료 신청 할인, 주최자 확정 2026-12-28 · 국내 할인 요율 2026-12-30 15:48 KST 변경)
 # 국내 4사 확정: 업비트 0.05% · 빗썸 0.04% · 코인원 0% · 디지털엑스(구 코빗) 0% (공통 추가 비용 편도 0.05%는 네 곳 모두 별도).
@@ -204,6 +229,16 @@ VENUES = ("upbit", "bithumb", "okx")
 EPS = 1e-9
 
 
+def _walk_reject_detail(res: dict, **base) -> dict:
+    """호가 체결 거절의 상세(기본 + 주문 시점·나이 근거)를 만든다 — STALE_QUOTE 등 거부 사유 추적용."""
+    d = dict(base)
+    for k in ("quote_id", "quote_ts_ms", "quote_recv_ms", "order_ts_ms", "filled_at_ms",
+              "age_ms", "age_ts_ms", "age_recv_ms", "requested"):
+        if res.get(k) is not None:
+            d[k] = res.get(k)
+    return d
+
+
 class Reject(Exception):
     """규칙(음수 잔고·잔량 10% 상한·신선도·배율 등)으로 거래를 실행하지 않는다."""
 
@@ -335,14 +370,22 @@ class QuoteBook:
             return {"ok": False, "reject": "NO_QUOTE", "filled": 0.0, "notional": 0.0, "vwap": 0.0,
                     "levels": [], "partial": True, "requested": float(qty)}
         # 나이: 거래소 발행시각(ts)과 수신시각(recv) 중 이른 시각 기준 → 둘 다 5초 이내여야 통과.
+        # 나이: 주문하는 순간의 실제 시각(now_ms=order_ts_ms) 기준으로 발행시각(ts)·수신시각(recv)을 각각 계산.
         age_ts = int(now_ms) - int(q["ts_ms"])
         age_recv = int(now_ms) - int(q["recv_ms"])
         age = max(age_ts, age_recv)
         base = {"quote_id": q["quote_id"], "quote_ts_ms": q["ts_ms"], "quote_recv_ms": q["recv_ms"],
+                "order_ts_ms": int(now_ms), "filled_at_ms": int(now_ms),
                 "age_ms": age, "age_ts_ms": age_ts, "age_recv_ms": age_recv, "requested": float(qty)}
-        if is_entry and age > int(max_age_ms):
-            return {"ok": False, "reject": "STALE_QUOTE", "filled": 0.0, "notional": 0.0, "vwap": 0.0,
-                    "levels": [], "partial": True, **base}
+        if is_entry:
+            # 감사 피드백 2번: 신규 진입은 발행시각·수신시각 모두 0 <= 나이 <= 5초(5초 포함)여야 한다.
+            # 음수 나이(발행·수신 시각이 주문 시점보다 미래)는 오래된 호가·시계 오류를 숨기므로 거절한다.
+            if age_ts < 0 or age_recv < 0:
+                return {"ok": False, "reject": "QUOTE_TIMESTAMP_IN_FUTURE", "filled": 0.0, "notional": 0.0,
+                        "vwap": 0.0, "levels": [], "partial": True, **base}
+            if age > int(max_age_ms):
+                return {"ok": False, "reject": "STALE_QUOTE", "filled": 0.0, "notional": 0.0, "vwap": 0.0,
+                        "levels": [], "partial": True, **base}
         if qty <= 0:
             return {"ok": False, "reject": "ZERO_QTY", "filled": 0.0, "notional": 0.0, "vwap": 0.0,
                     "levels": [], "partial": True, **base}
@@ -674,7 +717,8 @@ class Book:
         res = qs.walk(venue, symbol, "buy", q, now_ms, is_entry=is_entry, max_age_ms=max_age_ms)
         if not res.get("ok"):
             self._restore_quote(qs, venue, symbol, usage_before)
-            raise Reject(res.get("reject") or "NO_FILL", {"venue": venue, "symbol": symbol, "qty": q})
+            raise Reject(res.get("reject") or "NO_FILL",
+                         _walk_reject_detail(res, venue=venue, symbol=symbol, qty=q))
         notional = res["notional"]
         fee_rate = self.fee_rates[venue]
         fee = notional * fee_rate
@@ -695,6 +739,7 @@ class Book:
             fee=round(fee, 8), fee_rate=fee_rate, extra_cost=round(extra_cost, 8), extra_rate=self.extra_rate,
             total_cost=total, levels=res["levels"], partial=bool(res["partial"]),
             quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
+            order_ts_ms=res["order_ts_ms"], filled_at_ms=res["filled_at_ms"],
             age_ms=res["age_ms"], age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
             fx_krw=fx, reason=reason, note=note, **_trade_fx_fields(fx_info),
             balances_after=self.balances_view(), **(extra or {}))
@@ -719,7 +764,8 @@ class Book:
         res = qs.walk(venue, symbol, "sell", q, now_ms, is_entry=is_entry, max_age_ms=max_age_ms)
         if not res.get("ok"):
             self._restore_quote(qs, venue, symbol, usage_before)
-            raise Reject(res.get("reject") or "NO_FILL", {"venue": venue, "symbol": symbol, "qty": q})
+            raise Reject(res.get("reject") or "NO_FILL",
+                         _walk_reject_detail(res, venue=venue, symbol=symbol, qty=q))
         notional = res["notional"]
         fee_rate = self.fee_rates[venue]
         fee = notional * fee_rate
@@ -736,6 +782,7 @@ class Book:
             fee=round(fee, 8), fee_rate=fee_rate, extra_cost=round(extra_cost, 8), extra_rate=self.extra_rate,
             proceeds=proceeds, levels=res["levels"], partial=bool(res["partial"]),
             quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
+            order_ts_ms=res["order_ts_ms"], filled_at_ms=res["filled_at_ms"],
             age_ms=res["age_ms"], age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
             fx_krw=fx, reason=reason, note=note, **_trade_fx_fields(fx_info),
             balances_after=self.balances_view(), **(extra or {}))
@@ -785,7 +832,8 @@ class Book:
         res = qs.walk(venue, inst, book_side, size_coin, now_ms, is_entry=True, max_age_ms=max_age_ms)
         if not res.get("ok"):
             self._restore_quote(qs, venue, inst, usage_before)
-            raise Reject(res.get("reject") or "NO_FILL", {"inst": inst, "contracts": c})
+            raise Reject(res.get("reject") or "NO_FILL",
+                         _walk_reject_detail(res, inst=inst, contracts=c))
         # 부분 체결: 실제로 소화된 코인 수량만 포지션으로 잡는다 (10% 상한 때문에 모자랄 수 있음).
         filled_coin = float(res["filled"])
         c = round(filled_coin / ct_val, 12)
@@ -842,6 +890,7 @@ class Book:
             leverage=lev, max_lever=max_lever, lever_checked_ms=checked_ms, mmr=mmr, tier=spec.get("tier"),
             liquidation_price=liq, levels=res["levels"], partial=bool(res["partial"]),
             quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
+            order_ts_ms=res["order_ts_ms"], filled_at_ms=res["filled_at_ms"],
             age_ms=res["age_ms"], age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
             fx_krw=fx, reason=reason, note=note, **_trade_fx_fields(fx_info),
             balances_after=self.balances_view(), **(extra or {}))
@@ -878,7 +927,8 @@ class Book:
         res = qs.walk(venue, inst, book_side, size, now_ms, is_entry=is_entry, max_age_ms=max_age_ms)
         if not res.get("ok"):
             self._restore_quote(qs, venue, inst, usage_before)
-            raise Reject(res.get("reject") or "NO_FILL", {"inst": inst, "contracts": c})
+            raise Reject(res.get("reject") or "NO_FILL",
+                         _walk_reject_detail(res, inst=inst, contracts=c))
         # 부분 체결: 실제 소화된 수량만큼만 청산한다.
         filled_coin = float(res["filled"])
         c = round(filled_coin / ct_val, 12)
@@ -937,7 +987,8 @@ class Book:
             realized_krw=round(realized * fx, 4), fraction=round(frac, 8), closed=closed,
             leverage=pos["leverage"], liquidation_price=pos["liq_px_usdt"], level_checked_ms=pos["lever_checked_ms"],
             levels=res["levels"], partial=bool(res["partial"]), quote_id=res["quote_id"],
-            quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"], age_ms=res["age_ms"],
+            quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
+            order_ts_ms=res["order_ts_ms"], filled_at_ms=res["filled_at_ms"], age_ms=res["age_ms"],
             age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
             fx_krw=fx, reason=reason, note=note, **_trade_fx_fields(fx_info),
             balances_after=self.balances_view(), **(extra or {}))
@@ -1554,6 +1605,7 @@ __all__ = [
     "FX_PRIOR_SLOTS", "FX_PRIOR_POLICY", "is_prior_fx",
     "fx_eval_window_end_ms", "validate_trade_fx", "snapshot_equity", "arb_pair_check",
     "Reject", "to_kst", "iso_kst", "ts_ms", "floor_step", "fmt_px", "atomic_write_text",
+    "set_clock", "get_clock", "clock_ms", "clock_injected", "ENTRY_MAX_AGE_MS",
     "atomic_write_json", "make_quote", "QuoteBook", "Ledger", "canonical", "row_hash",
     "Book", "new_book_state", "perp_liquidation_price",
 ]

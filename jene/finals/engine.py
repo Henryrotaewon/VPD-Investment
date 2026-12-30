@@ -29,6 +29,7 @@ import csv
 import json
 import math
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -43,7 +44,8 @@ from core import (  # noqa: E402
     FX_GRACE_MS, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD, FX_CARRY_LAST_FINAL,
     FX_EVAL_FALLBACK_CANDLES, FX_EVAL_WINDOW_MS, FX_EVAL_POLICY, FX_META_KEYS, fx_eval_window_end_ms,
     FX_PRIOR_POLICY, FX_PRIOR_SLOTS, FX_PLACEHOLDER_SLOT, FX_TRADE_SETTLEMENT, trade_fx_krw_exposure,
-    is_prior_fx, resolve_withdrawal_fee,
+    is_prior_fx, resolve_withdrawal_fee, set_clock as set_core_clock, clock_ms as core_clock_ms,
+    get_clock as get_core_clock, clock_injected as core_clock_injected, _trade_fx_fields,
 )
 import strategy as st  # noqa: E402
 from market import FinalsMarket  # noqa: E402
@@ -53,6 +55,66 @@ DEFAULT_CONFIG = HERE / "config.json"
 DEFAULT_ROUNDS_DIR = HERE / "rounds"
 EQUITY_HEADER = ["ts_kst", "equity_krw", "cash_krw", "invested_krw", "cum_return_pct", "drawdown_pct",
                  "mdd_pct", "positions", "perp_positions", "fx_krw", "btc_regime", "note"]
+
+
+# --------------------------------------------------------------------------
+# 주문 시점 시계 · 진입 안전 가드 (2026-12-30 감사 피드백 1~2번 보완)
+# --------------------------------------------------------------------------
+_ORDER_CLOCK = None      # 시험 주입용 callable () -> 시각 ms. None 이면 now + 실제 경과(monotonic) 시계.
+
+
+def set_order_clock(fn=None) -> None:
+    """주문 시점 시계를 주입한다(None 이면 now + monotonic 경과 시계로 돌림).
+
+    시험에서 실행 시작 40초 뒤 주문 같은 상황을 만들 때 쓴다: set_order_clock(lambda: ts_ms(T0)+40_000).
+    """
+    global _ORDER_CLOCK
+    _ORDER_CLOCK = fn
+
+
+def _make_order_clock(now: datetime):
+    """now(회차 시작)를 기준으로 실제 경과 시간을 더해 돌려주는 주문 시점 시계(ms)를 만든다.
+
+    - run_cycle 에서는 회차 시작에 한 번 만들어 모든 주문 단계에 넘긴다: 회차 시작 40초 뒤 주문 → 40초 뒤 시각.
+    - `set_order_clock` 이 주입되면 그 시계를 쓴다(시험).
+    - 회차 시작 시각(now)을 그대로 다시 쓰는 버그를 없앴다 — 호가 나이는 항상 "주문하는 순간" 기준으로 잰다.
+    """
+    base_ms = ts_ms(now)
+    t0 = time.monotonic()
+
+    def _clk() -> int:
+        if _ORDER_CLOCK is not None:
+            return int(_ORDER_CLOCK())
+        if core_clock_injected():
+            return int(core_clock_ms())
+        return base_ms + int((time.monotonic() - t0) * 1000)
+
+    return _clk
+
+
+def _entry_guard_ok(cfg: dict, kind: str) -> tuple[bool, str]:
+    """신규 진입 안전 가드. config.entry_guards 가 없거나 false 면 해당 신규 진입을 끈다(보수적 기본값).
+
+    - kind='spot' : quote_5s_order_time_verified (피드백 2번 — 주문 시점 5초 확인 검증)
+    - kind='perp' : 위 + perp_ctval_unit_verified (피드백 1번 — ctVal 코인 수 단위 검증)
+    이번 수정·시험(5종)을 통과한 최종 커밋은 config 에서 둘 다 true 로 정상 가동한다.
+    """
+    g = cfg.get("entry_guards") or {}
+    if not bool(g.get("quote_5s_order_time_verified", False)):
+        return False, "QUOTE_5S_ORDER_TIME_UNVERIFIED"
+    if kind == "perp" and not bool(g.get("perp_ctval_unit_verified", False)):
+        return False, "PERP_CTVAL_UNIT_UNVERIFIED"
+    return True, "OK"
+
+
+def _okx_quote(md, inst: str, ct_val: float | None = None):
+    """OKX 호가 조회. 청산 등에서는 포지션에 저장된 ct_val 폴백을 넘긴다(구형 가짜 어댑터 TypeError 호환)."""
+    if ct_val is not None:
+        try:
+            return md.okx_quote(inst, ct_val=ct_val)
+        except TypeError:
+            return md.okx_quote(inst)
+    return md.okx_quote(inst)
 
 
 # --------------------------------------------------------------------------
@@ -122,6 +184,9 @@ def new_state(cfg: dict, round_no: int, now: datetime) -> dict:
         "last_final_fx": None,
         "fx_holds": [],
         "fx_trade_holds": [],
+        # 펀딩 조회 실패 중 청산 등으로 정산하지 못한 구간 — 조회 복구 후 실제 정산 시각·요율로 backfill (피드백 3번)
+        "pending_funding_settlements": [],
+        "funding_backfill_done": [],
     }
 
 
@@ -797,42 +862,251 @@ def settle_fx_trade_holds(md, book: Book, state: dict, now: datetime) -> list[di
 # --------------------------------------------------------------------------
 # 선물 포지션 관리
 # --------------------------------------------------------------------------
+# 펀딩 미정산 구간 저장·사후 정산 (감사 피드백 3번 — 청산 후 조회 복구 시 실제 시각·요율로 backfill)
+# --------------------------------------------------------------------------
+def _funding_history_rows(hist) -> list[tuple[int, float]] | None:
+    """OKX funding-rate-history 응답 → [(fundingTime ms, realizedRate)] 정렬 목록. 조회 실패(None)면 None."""
+    if hist is None:
+        return None
+    out: list[tuple[int, float]] = []
+    for x in hist:
+        try:
+            ft = int(x.get("fundingTime") or 0)
+            rate = float(x.get("realizedRate") or x.get("fundingRate") or 0.0)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if ft > 0:
+            out.append((ft, rate))
+    out.sort()
+    return out
+
+
+def _funding_dedupe_key(venue: str, inst: str, ft_ms: int, position_id: str, target: str) -> str:
+    return f"{venue}|{inst}|{int(ft_ms)}|{position_id}|{target}"
+
+
+def _funding_px_at(md, inst: str, ft_ms: int, fallback_px: float) -> float:
+    """펀딩 정산 시각의 가격: fundingTime 이하 마지막 OKX 1분봉 종가(없으면 fallback)."""
+    try:
+        mins = md.okx_candles(inst, "1m", 60) or []
+    except Exception:  # noqa: BLE001
+        mins = []
+    cs = [c["c"] for c in mins if int(c.get("ts", 0)) <= int(ft_ms)]
+    return float(cs[-1]) if cs else float(fallback_px)
+
+
+def _merge_pending_funding(state: dict, pos: dict, closed_qty_coin: float, remaining_qty_coin: float,
+                           from_ms: int, to_ms: int, now: datetime, close_row: dict | None = None,
+                           reason: str = "") -> dict | None:
+    """청산(전량·부분)으로 정산하지 못한 펀딩 구간을 state.pending_funding_settlements 에 저장한다.
+
+    청산을 막지 않는다. 같은 position_id·from_ms 구간이 이미 있으면(부분 청산 누적) 합친다.
+    """
+    from_ms = int(from_ms)
+    to_ms = int(to_ms)
+    if to_ms <= from_ms:
+        return None
+    q = state.setdefault("pending_funding_settlements", [])
+    venue = pos.get("venue", "okx")
+    inst = pos["inst_id"]
+    opened = int(pos.get("opened_ms") or 0)
+    pid = f"{venue}:{inst}:{opened}"
+    closed_qty = round(float(closed_qty_coin), 12)
+    remaining_qty = round(max(0.0, float(remaining_qty_coin)), 12)
+    seq = int(close_row["seq"]) if close_row is not None and close_row.get("seq") is not None else None
+    for e in q:
+        if (e.get("position_id") == pid and int(e.get("from_ms", -1)) == from_ms
+                and e.get("status") == "PENDING_FUNDING_BACKFILL"):
+            e["closed_qty_coin"] = round(float(e.get("closed_qty_coin", 0.0)) + closed_qty, 12)
+            e["remaining_qty_coin"] = remaining_qty
+            e["to_ms"] = max(int(e.get("to_ms", 0)), to_ms)
+            e["close_ms"] = e["to_ms"]
+            e["close_seqs"] = list(e.get("close_seqs") or []) + ([seq] if seq is not None else [])
+            e["reason"] = reason or e.get("reason")
+            e["updated_kst"] = iso_kst(now)
+            return e
+    entry = {
+        "id": f"pf:{pid}:{from_ms}-{to_ms}",
+        "position_id": pid, "venue": venue, "symbol": inst, "coin": pos.get("coin"),
+        "side": pos.get("side"), "opened_ms": opened,
+        "from_ms": from_ms, "to_ms": to_ms, "close_ms": to_ms, "last_settled_ms": from_ms,
+        "closed_qty_coin": closed_qty, "remaining_qty_coin": remaining_qty,
+        "ct_val": pos.get("ct_val"), "entry_px_usdt": pos.get("entry_px_usdt"),
+        "mark_px_usdt": pos.get("mark_px_usdt"), "leverage": pos.get("leverage"),
+        "mmr": pos.get("mmr"), "max_lever": pos.get("max_lever"),
+        "lever_checked_ms": pos.get("lever_checked_ms"), "margin_mode": pos.get("margin_mode"),
+        "reason": reason, "close_seqs": ([seq] if seq is not None else []),
+        "created_kst": iso_kst(now), "settled_times": [], "attempts": 0,
+        "status": "PENDING_FUNDING_BACKFILL",
+    }
+    q.append(entry)
+    return entry
+
+
+def _append_funding_backfill(book: Book, state: dict, rec: dict, ft_ms: int, rate: float, px: float,
+                             qty_coin: float, target: str, now: datetime, fx_info: dict, dedupe_key: str) -> dict:
+    """펀딩 실제 정산 시각·요율을 원장에 append(FUNDING_BACKFILL — 기존 funding 스키마 호환).
+
+    target='closed_portion' → 이미 청산된 몫이라 OKX USDT 지갑에 직접 반영(audit 도 같은 규칙).
+    target='open_remainder' → 아직 보유 중인 포지션의 funding_usdt 에 반영.
+    """
+    venue = rec.get("venue") or "okx"
+    inst = rec["symbol"]
+    side = rec.get("side", "long")
+    sign = -1.0 if side == "short" else 1.0
+    amount = -sign * float(qty_coin) * float(px) * float(rate)
+    fx = float(fx_info["fx_krw"]) if isinstance(fx_info, dict) else float(fx_info)
+    key = f"{venue}:{inst}"
+    actual_target = target
+    if actual_target == "open_remainder":
+        pos = book.state["positions"].get(key)
+        if pos is not None and int(pos.get("opened_ms") or 0) == int(rec.get("opened_ms") or 0):
+            pos["funding_usdt"] = float(pos.get("funding_usdt", 0.0)) + amount
+            pos["last_funding_ms"] = max(int(pos.get("last_funding_ms") or 0), int(ft_ms))
+        else:
+            actual_target = "closed_portion"
+    if actual_target == "closed_portion":
+        book._add_asset(venue, "USDT", amount)
+    book.state["totals"]["funding_usdt"] = float(book.state["totals"].get("funding_usdt", 0.0)) + amount
+    book.state["totals"]["funding_krw"] = float(book.state["totals"].get("funding_krw", 0.0)) + amount * fx
+    ft_kst = datetime.fromtimestamp(int(ft_ms) / 1000.0, KST)
+    return book._row(
+        "funding", now, venue=venue, symbol=inst, coin=rec.get("coin"), position_side=side,
+        funding_time_ms=int(ft_ms), funding_time_kst=iso_kst(ft_kst),
+        realized_rate=float(rate), mark_px=float(px), notional_usd=float(qty_coin) * float(px),
+        qty_coin=float(qty_coin), amount_usdt=round(amount, 10), amount_krw=round(amount * fx, 6),
+        fx_krw=fx, funding_backfill=True, backfill_kind="FUNDING_BACKFILL", funding_target=actual_target,
+        post_close=(actual_target == "closed_portion"), dedupe_key=dedupe_key,
+        position_id=rec.get("position_id"), opened_ms=rec.get("opened_ms"), close_seqs=rec.get("close_seqs") or [],
+        note=("펀딩 내역 조회 실패 중 청산 — 조회 복구 후 실제 정산 시각(fundingTime)·요율(realizedRate)로 "
+              "사후 정산(FUNDING_BACKFILL)"),
+        **_trade_fx_fields(fx_info), balances_after=book.balances_view())
+
+
+def _settle_pending_funding(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict,
+                            marks: dict | None = None) -> list[dict]:
+    """state.pending_funding_settlements 의 미정산 구간을 조회 복구 시 실제 시각·요율로 backfill한다.
+
+    - 조회 실패(history None)면 큐를 유지하고 다음 회차에 다시 시도(중복 방지 키는 state·원장에 보관).
+    - 조회가 되면 (from_ms, to_ms] 의 각 fundingTime 에 대해 실제 realizedRate 로 원장에 append.
+    - 히스토리 최이전 시각이 from_ms 이하이면 구간 전체가 확인된 것이므로 큐에서 제거한다.
+    """
+    q = state.get("pending_funding_settlements")
+    if not q:
+        return []
+    done: list[dict] = []
+    hist_cache: dict[str, list | None] = {}
+    ledger_keys = set()
+    if book.ledger is not None:
+        for r in book.ledger.rows:
+            if r.get("type") == "funding" and r.get("dedupe_key"):
+                ledger_keys.add(r["dedupe_key"])
+    state_keys = state.setdefault("funding_backfill_done", [])
+    done_keys = set(state_keys)
+    keep: list[dict] = []
+    for rec in q:
+        inst = rec.get("symbol")
+        venue = rec.get("venue") or "okx"
+        if inst not in hist_cache:
+            try:
+                hist_cache[inst] = md.okx_funding_history(inst, limit=100)
+            except Exception:  # noqa: BLE001
+                hist_cache[inst] = None
+        rows = _funding_history_rows(hist_cache[inst])
+        if rows is None:
+            rec["last_attempt_kst"] = iso_kst(now)
+            rec["attempts"] = int(rec.get("attempts", 0)) + 1
+            keep.append(rec)
+            continue
+        from_ms = int(rec.get("from_ms", 0))
+        to_ms = int(rec.get("to_ms", 0))
+        pid = rec.get("position_id") or f"{venue}:{inst}:{rec.get('opened_ms', 0)}"
+        settled_times = [int(x) for x in (rec.get("settled_times") or [])]
+        closed_qty = float(rec.get("closed_qty_coin", 0.0))
+        remain_qty = float(rec.get("remaining_qty_coin", 0.0))
+        pos_key = f"{venue}:{inst}"
+        pos_now = book.state["positions"].get(pos_key)
+        pos_still = (pos_now is not None
+                     and int(pos_now.get("opened_ms") or 0) == int(rec.get("opened_ms") or 0))
+        for ft, rate in rows:
+            if not (from_ms < ft <= to_ms) or ft in settled_times:
+                continue
+            fb_px = (rec.get("mark_px_usdt") or rec.get("entry_px_usdt")
+                     or ((marks or {}).get(pos_key)) or 1.0)
+            px = _funding_px_at(md, inst, ft, float(fb_px))
+            if closed_qty > 0:
+                dk = _funding_dedupe_key(venue, inst, ft, pid, "closed_portion")
+                if dk not in done_keys and dk not in ledger_keys:
+                    done.append(_append_funding_backfill(book, state, rec, ft, rate, px, closed_qty,
+                                                         "closed_portion", now, fx_info, dk))
+                    done_keys.add(dk)
+                    ledger_keys.add(dk)
+                    state_keys.append(dk)
+            if remain_qty > 0 and pos_still:
+                dk = _funding_dedupe_key(venue, inst, ft, pid, "open_remainder")
+                if dk not in done_keys and dk not in ledger_keys:
+                    done.append(_append_funding_backfill(book, state, rec, ft, rate, px, remain_qty,
+                                                         "open_remainder", now, fx_info, dk))
+                    done_keys.add(dk)
+                    ledger_keys.add(dk)
+                    state_keys.append(dk)
+            settled_times.append(ft)
+            rec["last_settled_ms"] = max(int(rec.get("last_settled_ms", 0)), ft)
+        rec["settled_times"] = sorted(set(settled_times))
+        earliest = rows[0][0] if rows else None
+        covered = (earliest is not None and earliest <= from_ms)
+        if covered:
+            rec["status"] = "COMPLETED_BACKFILL"
+            rec["completed_kst"] = iso_kst(now)
+            continue
+        rec["last_attempt_kst"] = iso_kst(now)
+        rec["attempts"] = int(rec.get("attempts", 0)) + 1
+        keep.append(rec)
+    state["pending_funding_settlements"] = keep
+    return done
+
+
 def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict,
-                  marks: dict, qs: QuoteBook, eval_fx: dict | None = None) -> list[dict]:
+                  marks: dict, qs: QuoteBook, eval_fx: dict | None = None, clock=None) -> list[dict]:
     pk = cfg["perp"]
     sfx = eval_fx if eval_fx is not None else fx_info   # 평가 스냅샷=FILL용, 체결 환산=fx_info(매매 전용)
     done: list[dict] = []
-    if not pk.get("enabled") or not book.state["positions"]:
+    if not pk.get("enabled"):
+        return done
+    clock = clock or _make_order_clock(now)
+    # 청산 후 미정산 펀딩 구간이 있으면 조회 복구 시 먼저 backfill (포지션이 없어도 실행)
+    done += _settle_pending_funding(cfg, md, book, state, now, fx_info, marks)
+    if not book.state["positions"]:
         return done
     now_ms = ts_ms(now)
     prev = state["meta"].get("last_run_kst")
     prev_ms = ts_ms(prev) if prev else now_ms - 3600_000
 
-    # (1) 표시가격·호가
+    # (1) 표시가격·호가 (청산 경로: API ctVal 을 못 얻으면 포지션에 저장된 ct_val 로 코인 수 변환)
     for key, pos in list(book.state["positions"].items()):
         inst = pos["inst_id"]
         mk = md.okx_mark_price(inst)
         if mk is None:
             mk = pos.get("mark_px_usdt") or pos["entry_px_usdt"]
         marks[key] = float(mk)
-        q = md.okx_quote(inst)
+        q = _okx_quote(md, inst, ct_val=pos.get("ct_val"))
         if q:
             qs.put(q)
 
     # (2) 펀딩 정산 — OKX funding-rate-history 의 realizedRate · 정산 시각(fundingTime)
     for key, pos in list(book.state["positions"].items()):
         inst = pos["inst_id"]
-        hist = md.okx_funding_history(inst, limit=20) or []
+        try:
+            hist = md.okx_funding_history(inst, limit=20)
+        except Exception:  # noqa: BLE001
+            hist = None
         last = int(pos.get("last_funding_ms") or pos.get("opened_ms") or 0)
-        items = []
-        for x in hist:
-            try:
-                ft = int(x.get("fundingTime") or 0)
-                rate = float(x.get("realizedRate") or x.get("fundingRate") or 0.0)
-            except (TypeError, ValueError):
-                continue
-            if last < ft <= now_ms:
-                items.append((ft, rate))
+        if hist is None:
+            _event(book, now, "FUNDING_HISTORY_FAILED",
+                   f"{inst} 펀딩 내역 조회 실패 — 정산 보류(포지션 유지, last_funding_ms {last} 그대로). "
+                   f"청산 시 미정산 구간을 state.pending_funding_settlements 에 저장해 조회 복구 후 backfill 한다")
+            continue
+        items = [(ft, rate) for ft, rate in (_funding_history_rows(hist) or []) if last < ft <= now_ms]
         for ft, rate in sorted(items):
             px = float(marks.get(key) or pos["entry_px_usdt"])
             mins = md.okx_candles(inst, "1m", 60) or []
@@ -844,12 +1118,36 @@ def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
             done.append(row)
 
     # (3) 강제청산 판정 (OKX 마크가격)
+    pre_liq = {k: dict(v) for k, v in book.state["positions"].items()}
     liq_rows = book.check_liquidation({k: v for k, v in marks.items() if k.startswith("okx:")}, now, fx_info)
     for r in liq_rows:
         done.append(r)
+        p_l = pre_liq.get(f"{r.get('venue', 'okx')}:{r.get('symbol')}") or {}
+        if p_l:
+            _merge_pending_funding(state, p_l, float(r.get("qty") or 0.0), 0.0,
+                                   int(p_l.get("last_funding_ms") or p_l.get("opened_ms") or 0),
+                                   now_ms, now, close_row=r, reason="LIQUIDATION")
         _snap(book, "FILL", now, marks, sfx, note=f"강제청산 {r.get('symbol')}")
 
-    # (4) 손절·익절·트레일링 (OKX 1분봉 종가 확인 → 실제 호가로 청산)
+    # (4) 손절·익절·트레일링 (OKX 1분봉 종가 확인 → 주문 직전 새 호가로 청산)
+    def _close_pos(key: str, pos: dict, contracts: float, reason: str, note: str = "", extra: dict | None = None):
+        """청산 주문: 주문 직전 호가 재조회(ct_val 폴백) → 실제 주문 시각(clock) 기준 나이 기록 → 미정산 펀딩 구간 저장."""
+        inst, venue = pos["inst_id"], pos["venue"]
+        q = _okx_quote(md, inst, ct_val=pos.get("ct_val"))
+        if q:
+            qs.put(q)
+        else:
+            _event(book, now, "QUOTE_REFRESH_FAILED", f"{inst} 청산 직전 호가 재조회 실패 — 기존 호가로 계속")
+        order_ms = int(clock())
+        row = book.swap_close(venue, inst, contracts, qs, now, fx_info, reason=reason, now_ms=order_ms,
+                              is_entry=False, note=note, extra=extra)
+        last_f = int(pos.get("last_funding_ms") or pos.get("opened_ms") or 0)
+        closed_qty = float(row.get("qty", 0.0))
+        remain_qty = 0.0 if row.get("closed") else float(pos.get("size_coin", 0.0))
+        _merge_pending_funding(state, pos, closed_qty, remain_qty, last_f, order_ms, now,
+                               close_row=row, reason=reason)
+        return row
+
     for key in list(book.state["positions"].keys()):
         pos = book.state["positions"].get(key)
         if pos is None:
@@ -860,14 +1158,19 @@ def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
         triggers: list[dict] = []
         if mins:
             triggers = prelim.evaluate_perp_intrabar_sequence(pos, mins, prev_ms, now_ms, cfg)
+        partial_done = False
         for res in triggers:
             frac = float(res["fraction"])
-            contracts = pos["contracts"] if frac >= 0.999 else pos["contracts"] * frac
+            if res["reason"] == "TAKE_PROFIT_1" and pos.get("tp1_remaining_contracts"):
+                contracts = min(float(pos["contracts"]), float(pos["tp1_remaining_contracts"]))
+            else:
+                contracts = pos["contracts"] if frac >= 0.999 else pos["contracts"] * frac
+            requested = contracts
             try:
-                row = book.swap_close(venue, inst, contracts, qs, now, fx_info, reason=res["reason"], now_ms=now_ms,
-                                      is_entry=False, note=f"OKX 1분봉 트리거 {res['trigger_kst']} ({res['fill_basis']})",
-                                      extra={"trigger_kst": res["trigger_kst"], "fill_basis": res["fill_basis"],
-                                             "intrabar": True})
+                row = _close_pos(key, pos, contracts, res["reason"],
+                                 note=f"OKX 1분봉 트리거 {res['trigger_kst']} ({res['fill_basis']})",
+                                 extra={"trigger_kst": res["trigger_kst"], "fill_basis": res["fill_basis"],
+                                        "intrabar": True})
             except Reject as e:
                 _event(book, now, "EXIT_REJECTED", f"{inst} {res['reason']} 거절: {e.code} {e.detail}")
                 if res["reason"] == "TAKE_PROFIT_1":
@@ -875,10 +1178,21 @@ def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
                 break
             done.append(row)
             if res["reason"] == "TAKE_PROFIT_1":
-                pos["tp1_done"] = True
+                if row.get("partial") and not row.get("closed"):
+                    # 얇은 호가로 일부만 익절 — 남은 수량은 다음 회차에 새 호가로 (tp1_done 유지 안 함)
+                    pos["tp1_remaining_contracts"] = round(max(0.0, requested - float(row["contracts"])), 12)
+                    pos["tp1_done"] = False
+                else:
+                    pos["tp1_done"] = True
+                    pos.pop("tp1_remaining_contracts", None)
             _snap(book, "FILL", now, marks, sfx, note=f"선물 {res['reason']} {inst}")
             if book.state["positions"].get(key) is None:
                 break
+            if row.get("partial"):
+                partial_done = True
+                break
+        if partial_done or book.state["positions"].get(key) is None:
+            continue
         pos = book.state["positions"].get(key)
         if pos is None:
             continue
@@ -886,13 +1200,21 @@ def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
         plan = prelim.plan_perp_exit(pos, mk, now, cfg)
         if plan:
             frac, reason = plan
-            contracts = pos["contracts"] if frac >= 0.999 else pos["contracts"] * frac
+            if reason == "TAKE_PROFIT_1" and pos.get("tp1_remaining_contracts"):
+                contracts = min(float(pos["contracts"]), float(pos["tp1_remaining_contracts"]))
+            else:
+                contracts = pos["contracts"] if frac >= 0.999 else pos["contracts"] * frac
+            requested = contracts
             try:
-                row = book.swap_close(venue, inst, contracts, qs, now, fx_info, reason=reason, now_ms=now_ms,
-                                      is_entry=False, extra={"fill_basis": "snapshot_mark"})
+                row = _close_pos(key, pos, contracts, reason, extra={"fill_basis": "snapshot_mark"})
                 done.append(row)
                 if reason == "TAKE_PROFIT_1":
-                    pos["tp1_done"] = True
+                    if row.get("partial") and not row.get("closed"):
+                        pos["tp1_remaining_contracts"] = round(max(0.0, requested - float(row["contracts"])), 12)
+                        pos["tp1_done"] = False
+                    else:
+                        pos["tp1_done"] = True
+                        pos.pop("tp1_remaining_contracts", None)
                 _snap(book, "FILL", now, marks, sfx, note=f"선물 {reason} {inst}")
             except Reject as e:
                 _event(book, now, "EXIT_REJECTED", f"{inst} {reason} 거절: {e.code} {e.detail}")
@@ -949,12 +1271,14 @@ def _apply_spot_sell(cfg: dict, state: dict, pos: dict, row: dict, reason: str, 
 
 
 def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
-                  qs: QuoteBook, tickers: dict, regime: dict, eval_fx: dict | None = None) -> list[dict]:
+                  qs: QuoteBook, tickers: dict, regime: dict, eval_fx: dict | None = None,
+                  clock=None) -> list[dict]:
     rk = cfg["risk"]
     sfx = eval_fx if eval_fx is not None else fx_info
     done: list[dict] = []
     if not state["spot_positions"]:
         return done
+    clock = clock or _make_order_clock(now)
     now_ms = ts_ms(now)
     prev = state["meta"].get("last_run_kst")
     prev_dt = to_kst(prev) if prev else (now - timedelta(minutes=int((rk.get("intrabar") or {}).get("minute_count", 60))))
@@ -969,9 +1293,10 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
     def _sell(pos: dict, qty: float, reason: str, note: str = "", extra: dict | None = None):
         market = pos["market"]
         _fresh_quote(market)
+        order_ms = int(clock())          # 주문하는 순간의 실제 시각(회차 시작 시각 아님)
         try:
             row = book.spot_sell("upbit", market, qty, qs, now, fx_info, reason=reason, is_entry=False,
-                                 now_ms=now_ms, note=note, extra=extra)
+                                 now_ms=order_ms, note=note, extra=extra)
         except Reject as e:
             _event(book, now, "EXIT_REJECTED", f"{market} {reason} 거절: {e.code} {e.detail}")
             return None
@@ -1008,9 +1333,14 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
             except Exception as e:  # noqa: BLE001
                 _event(book, now, "INTRABAR_FALLBACK", f"{market} 1분봉 조회 실패 → 스냅샷 가격 대체: {e}")
         triggered = False
+        partial_done = False
         for res in triggers:
             frac = float(res["fraction"])
-            qty = pos["qty"] if frac >= 0.999 else pos["qty"] * frac
+            if res["reason"] == "TAKE_PROFIT_1" and pos.get("tp1_remaining_qty"):
+                qty = min(float(pos["qty"]), float(pos["tp1_remaining_qty"]))
+            else:
+                qty = pos["qty"] if frac >= 0.999 else pos["qty"] * frac
+            requested = qty
             row = _sell(pos, qty, res["reason"],
                         note=f"장중 1분봉 트리거 {res['trigger_kst']} ({res['fill_basis']})",
                         extra={"trigger_kst": res["trigger_kst"], "fill_basis": res["fill_basis"], "intrabar": True})
@@ -1021,21 +1351,41 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
                     pos["tp2_done"] = False
                 break
             triggered = True
+            if res["reason"] == "TAKE_PROFIT_1":
+                if row.get("partial") and pos in state["spot_positions"]:
+                    # 얇은 호가로 일부만 익절 — 남은 수량은 다음 회차에 새 호가로
+                    pos["tp1_remaining_qty"] = round(max(0.0, requested - float(row["qty"])), 12)
+                    pos["tp1_done"] = False
+                else:
+                    pos["tp1_done"] = True
+                    pos.pop("tp1_remaining_qty", None)
             if pos not in state["spot_positions"]:
+                break
+            if row.get("partial"):
+                partial_done = True
                 break
         if pos not in state["spot_positions"]:
             continue
-        if triggered:
+        if triggered or partial_done:
             # 같은 창에서 이미 TP/손절이 체결됐어도 남은 포지션의 스냅샷 가격 기준 판정은 건너뛴다
             continue
         prelim.update_risk_levels(pos, px, cfg)
         plan = prelim.plan_exit(pos, px, now, cfg)
         if plan:
             frac, reason = plan
-            qty = pos["qty"] if frac >= 0.999 else pos["qty"] * frac
+            if reason == "TAKE_PROFIT_1" and pos.get("tp1_remaining_qty"):
+                qty = min(float(pos["qty"]), float(pos["tp1_remaining_qty"]))
+            else:
+                qty = pos["qty"] if frac >= 0.999 else pos["qty"] * frac
+            requested = qty
             row = _sell(pos, qty, reason, extra={"fill_basis": "snapshot_ticker"})
             if row is not None and reason == "TAKE_PROFIT_1":
-                pos["tp1_done"] = True
+                if row.get("partial") and pos in state["spot_positions"]:
+                    pos["tp1_remaining_qty"] = round(max(0.0, requested - float(row["qty"])), 12)
+                    pos["tp1_done"] = False
+                else:
+                    pos["tp1_done"] = True
+                    pos.pop("tp1_remaining_qty", None)
             elif row is not None and reason == "TAKE_PROFIT_2":
                 pos["tp2_done"] = True
     return done
@@ -1045,12 +1395,17 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
 # 신규 진입 (현물 + 선물)
 # --------------------------------------------------------------------------
 def _ensure_okx_usdt(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, qs: QuoteBook,
-                     need_usdt: float, marks: dict, eval_fx: dict | None = None) -> bool:
-    """OKX USDT 가 모자라면 업비트 KRW-USDT 호가로 USDT 를 사서 TRC-20(가정)으로 전송한다."""
+                     need_usdt: float, marks: dict, eval_fx: dict | None = None, clock=None) -> bool:
+    """OKX USDT 가 모자라면 업비트 KRW-USDT 호가로 USDT 를 사서 TRC-20(가정)으로 전송한다.
+
+    감사 피드백 2번: 매수 주문 직전에 KRW-USDT 호가를 다시 받고, 주문하는 순간의 실제 시각(clock)으로
+    5초 신선도를 검사해 원장에 order_ts_ms·filled_at_ms·age_ts_ms·age_recv_ms 를 남긴다.
+    """
     tx = cfg.get("transfers") or {}
     sfx = eval_fx if eval_fx is not None else fx_info
     if not tx.get("enabled", True):
         return False
+    clock = clock or _make_order_clock(now)
     fx = float(fx_info["fx_krw"])
     have = book.asset_balance("okx", "USDT")
     pending = sum(float(t["amount"]) for t in book.state["transit"] if t["to_venue"] == "okx" and t["asset"] == "USDT")
@@ -1070,9 +1425,10 @@ def _ensure_okx_usdt(cfg: dict, md, book: Book, state: dict, now: datetime, fx_i
     qty_usdt = floor_step(qty_usdt, 0.0001)
     if qty_usdt < 10:
         return False
+    order_ms = int(clock())          # 주문 직전 재조회한 호가를 주문 시점 기준으로 검사
     try:
         row = book.spot_buy("upbit", "KRW-USDT", qty_usdt, qs, now, fx_info, reason="PERP_FUNDING",
-                            now_ms=ts_ms(now), note="선물 증거금용 USDT 매수 (업비트 KRW-USDT)")
+                            now_ms=order_ms, note="선물 증거금용 USDT 매수 (업비트 KRW-USDT)")
     except Reject as e:
         _event(book, now, "USDT_FUNDING_REJECTED", f"KRW-USDT 매수 거절: {e.code} {e.detail}")
         return False
@@ -1104,7 +1460,7 @@ def _ensure_okx_usdt(cfg: dict, md, book: Book, state: dict, now: datetime, fx_i
 
 def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
                  qs: QuoteBook, tickers: dict, regime: dict, passed: list[dict],
-                 eval_fx: dict | None = None) -> list[dict]:
+                 eval_fx: dict | None = None, clock=None) -> list[dict]:
     rk = cfg["risk"]
     sfx = eval_fx if eval_fx is not None else fx_info
     done: list[dict] = []
@@ -1116,6 +1472,11 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
     max_pos = int(tbl["max_positions"])
     if state["meta"].get("round_lock") == "STOP_NEW":
         return done
+    ok_guard, why_guard = _entry_guard_ok(cfg, "spot")
+    if not ok_guard:
+        _event(book, now, "ENTRY_GUARD_OFF", f"현물 신규 진입 중지: {why_guard}")
+        return done
+    clock = clock or _make_order_clock(now)
     now_ms = ts_ms(now)
     _refresh_cooldowns(state, now)
     cd = state.get("cooldowns") or {}
@@ -1128,9 +1489,10 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             q = md.upbit_quotes([pos["market"]]).get(pos["market"])
             if q:
                 qs.put(q)
+            order_ms = int(clock())
             try:
                 row = book.spot_sell("upbit", pos["market"], pos["qty"], qs, now, fx_info, reason="SLOT_ROTATION",
-                                     is_entry=False, now_ms=now_ms,
+                                     is_entry=False, now_ms=order_ms,
                                      note=f"정체 슬롯 교체 → {cand['coin']} 대기 (보유 {float(pos.get('score', 0)):.1f} / 후보 {float(cand['score']):.1f})")
             except Reject as e:
                 _event(book, now, "EXIT_REJECTED", f"{pos['market']} SLOT_ROTATION 거절: {e.code}")
@@ -1156,8 +1518,11 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         budget = st.spot_slot_budget(cand, equity_now, invested_now, cash_now, tbl, cfg)
         if budget < float(rk.get("min_order_krw", 100000)):
             continue
-        q = qs.get("upbit", m) or md.upbit_quotes([m]).get(m)
+        # 감사 피드백 2번: 신규 진입 주문 **직전에 호가를 다시 받아** 주문하는 순간의 시각(clock)으로
+        # 발행시각·수신시각 모두 0 <= 나이 <= 5초인지 검사한다(회차 시작 시각 기준은 폐기).
+        q = md.upbit_quotes([m]).get(m)
         if q is None or not q.get("asks"):
+            _event(book, now, "ENTRY_REJECTED", f"{m} 매수 거절: NO_QUOTE (주문 직전 호가 재조회 실패)")
             continue
         qs.put(q)
         ask1 = float(q["asks"][0][0])
@@ -1165,8 +1530,9 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         qty = floor_step(budget / (ask1 * (1.0 + fee_r)), 0.00000001)
         if qty <= 0:
             continue
+        order_ms = int(clock())
         try:
-            row = book.spot_buy("upbit", m, qty, qs, now, fx_info, reason="ENTRY_SIGNAL", now_ms=now_ms,
+            row = book.spot_buy("upbit", m, qty, qs, now, fx_info, reason="ENTRY_SIGNAL", now_ms=order_ms,
                                 lot_step=0.00000001,
                                 extra={"score": cand["score"], "score_parts": cand.get("score_parts"),
                                        "spread_pct": cand.get("spread_pct"), "book_impact_pct": cand.get("book_impact_pct")})
@@ -1196,7 +1562,7 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
 
 def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
                  qs: QuoteBook, regime: dict, scan_rows: list[dict],
-                 eval_fx: dict | None = None) -> list[dict]:
+                 eval_fx: dict | None = None, clock=None) -> list[dict]:
     pk = cfg["perp"]
     sfx = eval_fx if eval_fx is not None else fx_info
     done: list[dict] = []
@@ -1204,6 +1570,11 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         return done
     if state["meta"].get("round_lock"):
         return done
+    ok_guard, why_guard = _entry_guard_ok(cfg, "perp")
+    if not ok_guard:
+        _event(book, now, "ENTRY_GUARD_OFF", f"선물 신규 진입 중지: {why_guard}")
+        return done
+    clock = clock or _make_order_clock(now)
     now_ms = ts_ms(now)
     fx = float(fx_info["fx_krw"])
     okx_swaps = md.okx_swaps()
@@ -1230,10 +1601,17 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             insts.append(inst)
     okx_quotes: dict[str, dict] = {}
     for inst in insts:
+        sw_c = okx_swaps.get(str(inst).split("-")[0].upper()) or {}
+        if float(sw_c.get("ct_val") or 0) <= 0:
+            _event(book, now, "CTVAL_UNAVAILABLE",
+                   f"{inst} ctVal 확인 불가(OKX instruments) — 선물 신규 진입 안 함 (감사 피드백 1번)")
+            continue
         q = md.okx_quote(inst)
         if q:
             okx_quotes[inst] = q
             qs.put(q)
+    # 후보 깊이 점검은 "지금" 기준 시각(clock)으로 — 회차 시작 시각으로 재면 방금 받은 호가가 음수 나이가 된다
+    eval_ms = int(clock())
 
     val = book.valuation(marks, fx_info)
     equity_now = float(val["equity_krw"])
@@ -1244,8 +1622,8 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
     margin_usd_slot = budget_krw / fx
 
     shorts = st.build_short_candidates_finals(md, cfg, scan_rows, okx_swaps, okx_tickers, okx_oi, regime,
-                                              okx_quotes, now_ms, margin_usd_slot)
-    longs = st.finish_long_candidates(md, cfg, long_base, okx_quotes, now_ms, margin_usd_slot)
+                                              okx_quotes, eval_ms, margin_usd_slot)
+    longs = st.finish_long_candidates(md, cfg, long_base, okx_quotes, eval_ms, margin_usd_slot)
     cands = [("short", c, float(c.get("score_short", 0))) for c in shorts] + \
             [("long", c, float(c.get("score_long", 0))) for c in longs]
     cands.sort(key=lambda x: -x[2])
@@ -1263,15 +1641,25 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         if coin in open_coins:
             continue
         inst = c["okx_inst"]
-        q = okx_quotes.get(inst)
-        if q is None:
-            continue
         sw = okx_swaps.get(coin) or {}
-        ct_val = float(sw.get("ct_val") or c.get("okx_ct_val") or 0)
+        # 감사 피드백 1번: ctVal 을 OKX instruments 에서 확인할 수 없으면 새로 진입하지 않는다(명확한 거부 사유 기록).
+        ct_val = float(sw.get("ct_val") or 0)
         lot = float(sw.get("lot_sz") or 0)
         min_sz = float(sw.get("min_sz") or 0)
         if ct_val <= 0:
+            _event(book, now, "CTVAL_UNAVAILABLE",
+                   f"{inst} ctVal 확인 불가(OKX instruments) — 선물 신규 진입 안 함 (감사 피드백 1번)")
             continue
+        # 감사 피드백 2번: 주문 직전에 호가를 다시 받는다(ctVal → 코인 수 변환은 okx_quote 가 한다).
+        q = _okx_quote(md, inst)
+        if q is None or not q.get("asks") or not q.get("bids"):
+            _event(book, now, "ENTRY_REJECTED", f"{inst} {side} 진입 거절: NO_QUOTE (주문 직전 호가 재조회 실패)")
+            continue
+        if q.get("ct_val") is not None and abs(float(q["ct_val"]) - ct_val) > 1e-12:
+            _event(book, now, "CTVAL_MISMATCH",
+                   f"{inst} 호가 ctVal {q.get('ct_val')} ≠ instruments ctVal {ct_val} — 선물 신규 진입 안 함")
+            continue
+        qs.put(q)
         top_px = float(q["asks"][0][0]) if side == "long" else float(q["bids"][0][0])
         # 계약 수 추정 → 구간표(position-tiers)에서 mmr·maxLever 조회 (확인 시각 기록)
         est_contracts = (margin_usd_slot * float(pk.get("leverage", 2.0))) / (top_px * ct_val)
@@ -1291,11 +1679,12 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             fee_rates(cfg)["okx"] + extra_rate(cfg))
         # USDT 부족 → 업비트에서 USDT 매수·전송(잠금) 후 다음 회차부터 거래
         if book.asset_balance("okx", "USDT") + 1e-9 < need_usdt:
-            _ensure_okx_usdt(cfg, md, book, state, now, fx_info, qs, need_usdt, marks, eval_fx=sfx)
+            _ensure_okx_usdt(cfg, md, book, state, now, fx_info, qs, need_usdt, marks, eval_fx=sfx, clock=clock)
             break
+        order_ms = int(clock())
         try:
             row = book.swap_open("okx", inst, side, contracts, lev, qs, now, fx_info, spec=spec,
-                                 reason=("SHORT_ENTRY" if side == "short" else "LONG_ENTRY"), now_ms=now_ms,
+                                 reason=("SHORT_ENTRY" if side == "short" else "LONG_ENTRY"), now_ms=order_ms,
                                  extra={"score": score, "score_short": c.get("score_short"),
                                         "score_long": c.get("score_long"),
                                         "funding_pct_8h": c.get("funding_pct_8h"),
@@ -1317,12 +1706,13 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
 
 
 def _round_lock_check(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
-                      qs: QuoteBook, eval_fx: dict | None = None) -> None:
+                      qs: QuoteBook, eval_fx: dict | None = None, clock=None) -> None:
     """누적수익률이 락 기준에 닿으면 신규 중지(+15%) 또는 전량 청산(+22%) (profit_lock)."""
     pl = cfg.get("profit_lock") or {}
     if not pl.get("enabled") or state["meta"].get("round_lock") == "LIQUIDATED":
         return
     sfx = eval_fx if eval_fx is not None else fx_info
+    clock = clock or _make_order_clock(now)
     initial = float(state["meta"]["initial_krw"])
     eq = float(book.valuation(marks, fx_info)["equity_krw"])
     ret = (eq / initial - 1.0) * 100.0 if initial > 0 else 0.0
@@ -1332,9 +1722,10 @@ def _round_lock_check(cfg: dict, md, book: Book, state: dict, now: datetime, fx_
             q = md.upbit_quotes([pos["market"]]).get(pos["market"])
             if q:
                 qs.put(q)
+            order_ms = int(clock())
             try:
                 row = book.spot_sell("upbit", pos["market"], pos["qty"], qs, now, fx_info, reason="PROFIT_LOCK",
-                                     is_entry=False, now_ms=ts_ms(now))
+                                     is_entry=False, now_ms=order_ms)
                 realized = _apply_spot_sell(cfg, state, pos, row, "PROFIT_LOCK", now)
                 book._row("realized", now, ref_seq=row.get("seq"), market=pos["market"], coin=pos.get("coin"),
                           reason="PROFIT_LOCK", **realized)
@@ -1346,12 +1737,17 @@ def _round_lock_check(cfg: dict, md, book: Book, state: dict, now: datetime, fx_
             if pos is None:
                 continue
             inst = pos["inst_id"]
-            q = md.okx_quote(inst)
+            q = _okx_quote(md, inst, ct_val=pos.get("ct_val"))
             if q:
                 qs.put(q)
+            order_ms = int(clock())
             try:
                 row = book.swap_close(pos["venue"], inst, pos["contracts"], qs, now, fx_info, reason="PROFIT_LOCK",
-                                      now_ms=ts_ms(now), is_entry=False)
+                                      now_ms=order_ms, is_entry=False)
+                _merge_pending_funding(state, pos, float(row.get("qty") or 0.0),
+                                       0.0 if row.get("closed") else float(pos.get("size_coin", 0.0)),
+                                       int(pos.get("last_funding_ms") or pos.get("opened_ms") or 0),
+                                       order_ms, now, close_row=row, reason="PROFIT_LOCK")
                 _snap(book, "FILL", now, marks, sfx, note=f"이익 락 전량 청산 {inst}")
             except Reject as e:
                 _event(book, now, "EXIT_REJECTED", f"{inst} PROFIT_LOCK 거절: {e.code}")
@@ -1441,6 +1837,7 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
         return 0
 
     md = md or FinalsMarket(cfg)
+    clock = _make_order_clock(now)      # 회차 시작 시각 + 실제 경과 — 주문·필터 시점의 호가 나이 기준 (감사 피드백 2번)
     dry = bool(getattr(args, "dry_run", False))
 
     state_pre = load_state(paths["state"]) or {"last_fx": None}
@@ -1570,6 +1967,11 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
         for key, pos in book.state["positions"].items():
             mk = md.okx_mark_price(pos["inst_id"]) or pos.get("mark_px_usdt") or pos["entry_px_usdt"]
             marks[key] = float(mk)
+        # 종료 시각에도 미정산 펀딩 구간 backfill 이 남아 있으면 시도한다(조회 실패면 큐 유지)
+        try:
+            _settle_pending_funding(cfg, md, book, state, now, trade_fx, marks)
+        except Exception:  # noqa: BLE001
+            pass
         row = finalize_end(book, state, now, marks, val_fx, md=md)
         if not dry:
             _register_missing_provisional_holds(book, state, now)
@@ -1584,8 +1986,8 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
 
     # ---- 2. 보유 포지션 관리 ----
     done: list[dict] = []
-    done += _manage_perps(cfg, md, book, state, now, trade_fx, marks, qs, eval_fx=val_fx)
-    done += _manage_spots(cfg, md, book, state, now, trade_fx, marks, qs, tickers, regime, eval_fx=val_fx)
+    done += _manage_perps(cfg, md, book, state, now, trade_fx, marks, qs, eval_fx=val_fx, clock=clock)
+    done += _manage_spots(cfg, md, book, state, now, trade_fx, marks, qs, tickers, regime, eval_fx=val_fx, clock=clock)
 
     # ---- 3. 후보 스캔 (VPD 스캔 신선도 가중치 — VPD 가중치 0%라 프로파일 무관 동일) ----
     vpd = prelim.load_vpd(cfg)
@@ -1613,7 +2015,7 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
     for m, q in up_q.items():
         qs.put(q)
     val0 = book.valuation(marks, trade_fx)
-    st.apply_spot_finals_filters(scan_rows, up_q, cfg, ts_ms(now), float(val0["equity_krw"]),
+    st.apply_spot_finals_filters(scan_rows, up_q, cfg, int(clock()), float(val0["equity_krw"]),
                                  state.get("cooldowns"), now)
     passed = [r for r in scan_rows if r.get("passed")]
     passed.sort(key=lambda r: -r.get("score", 0))
@@ -1622,10 +2024,12 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
                                                   "rejects")} for r in scan_rows[:15]]
 
     # ---- 4. 이익 락 확인 → 신규 진입 ----
-    _round_lock_check(cfg, md, book, state, now, trade_fx, marks, qs, eval_fx=val_fx)
+    _round_lock_check(cfg, md, book, state, now, trade_fx, marks, qs, eval_fx=val_fx, clock=clock)
     if trade_fx_ok and state["meta"].get("status") == "ACTIVE" and regime.get("regime") != "CRASH":
-        done += _enter_spots(cfg, md, book, state, now, trade_fx, marks, qs, tickers, regime, passed, eval_fx=val_fx)
-        done += _enter_perps(cfg, md, book, state, now, trade_fx, marks, qs, regime, scan_rows, eval_fx=val_fx)
+        done += _enter_spots(cfg, md, book, state, now, trade_fx, marks, qs, tickers, regime, passed,
+                             eval_fx=val_fx, clock=clock)
+        done += _enter_perps(cfg, md, book, state, now, trade_fx, marks, qs, regime, scan_rows,
+                             eval_fx=val_fx, clock=clock)
 
     # ---- 5. 스케줄 스냅샷 ----
     scheduled_snapshots(cfg, book, state, now, marks, val_fx, md=md)

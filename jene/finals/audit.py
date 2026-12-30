@@ -119,6 +119,7 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
     fx_trade_settled: list[int] = []          # 60초 유예 잠정 매매 체결 환산을 FINAL 정산한 매매 줄 seq
     fx_trade_prior_settled: list[int] = []    # 그 가운데 60초 초과 뒤 앞선 분봉으로 정산한 seq
     trade_holds: dict[int, dict] = {}         # 잠정(PROVISIONAL) 매매 체결·펀딩·강제청산 줄 (seq → row)
+    seen_funding_keys: set[str] = set()       # 펀딩 중복 정산 방지 키(FUNDING_BACKFILL 포함)
     held: dict[int, dict] = {}       # 잠정·보류 스냅샷 (순위용 MDD 포함 — 명시 공개용)
     mdd_chain: list[dict] = []       # 순위용 MDD 사슬: {"seq", "eq", "fx_status"}
     mdd_states: list[tuple[float, float, float]] = []
@@ -233,8 +234,18 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                 errors.append(f"seq {r.get('seq')}: 알 수 없는 trade_kind {k}")
         elif t == "funding":
             key = f"{r['venue']}:{r['symbol']}"
-            if key in positions:
+            dk = r.get("dedupe_key")
+            if dk:
+                if dk in seen_funding_keys:
+                    errors.append(f"seq {r.get('seq')}: 펀딩 중복 정산 키 {dk} 가 이미 사용됐다")
+                seen_funding_keys.add(dk)
+            if r.get("funding_backfill") is True and r.get("funding_target") == "closed_portion":
+                # 청산된 몫의 사후 펀딩 정산(FUNDING_BACKFILL) — OKX USDT 지갑에 직접 반영된다.
+                _add(venues, r["venue"], "USDT", float(r["amount_usdt"]))
+            elif key in positions:
                 positions[key]["funding_usdt"] = float(positions[key]["funding_usdt"]) + float(r["amount_usdt"])
+            elif r.get("funding_backfill") is True:
+                _add(venues, r["venue"], "USDT", float(r["amount_usdt"]))
         elif t == "liquidation":
             key = f"{r['venue']}:{r['symbol']}"
             positions.pop(key, None)

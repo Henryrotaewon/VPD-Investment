@@ -758,8 +758,51 @@ class FinalsMarket:
                                           int(r.get("timestamp") or recv), recv, seq=int(r.get("timestamp") or 0))
         return out
 
-    def okx_quote(self, inst_id: str, recv_ms: int | None = None, depth: int = 20) -> dict | None:
-        """OKX 무기한선물 호가(books) → quote."""
+    def okx_ct_val(self, inst_id: str) -> float | None:
+        """OKX instruments 에서 스왑 instId 의 ctVal(계약 1장 = 코인 수)을 확인한다.
+
+        실패하거나 종목이 없거나 ctVal<=0 이면 None — 신규 진입은 이때 차단된다(감사 피드백 1번).
+        """
+        try:
+            swaps = self.okx_swaps()
+        except Exception:  # noqa: BLE001
+            return None
+        if not isinstance(swaps, dict):
+            return None
+        for v in swaps.values():
+            if str(v.get("inst_id")) == inst_id:
+                try:
+                    ct = float(v.get("ct_val") or 0)
+                except (TypeError, ValueError):
+                    return None
+                return ct if ct > 0 else None
+        return None
+
+    def okx_quote(self, inst_id: str, recv_ms: int | None = None, depth: int = 20,
+                  ct_val: float | None = None) -> dict | None:
+        """OKX 무기한선물 호가(books) → quote.
+
+        OKX books 의 잔량은 **계약 수**이므로, 매수·매도 호가 잔량에 해당 종목의 **ctVal을 곱해
+        코인 수로 변환**해 넘긴다(QuoteBook.walk·깊이 점검·청산 모두 같은 코인 수 단위 — 감사 피드백 1번).
+        - ctVal 은 OKX instruments(okx_swaps, 5분 캐시) 에서 먼저 확인한다.
+        - API 에서 ctVal 을 확인할 수 없으면, 인자로 받은 ct_val(보유 포지션에 저장된 값 — 청산 경로)을 쓴다.
+        - 둘 다 없으면 None 을 돌려준다 → 신규 진입 불가(CTVAL_UNAVAILABLE), 청산은 저장값으로만 가능.
+        - quote 에 ct_val·ct_val_source·raw_size_unit=contracts·size_unit=coin 을 남긴다.
+        """
+        ct: float | None = None
+        ct_src: str | None = None
+        api_ct = self.okx_ct_val(inst_id)
+        if api_ct is not None and api_ct > 0:
+            ct, ct_src = float(api_ct), "okx_instruments"
+        elif ct_val is not None:
+            try:
+                fb = float(ct_val)
+            except (TypeError, ValueError):
+                fb = 0.0
+            if fb > 0:
+                ct, ct_src = fb, "position_stored_ct_val"
+        if ct is None or ct <= 0:
+            return None
         try:
             rows = self._okx("/api/v5/market/books", {"instId": inst_id, "sz": str(depth)}, timeout=10)
         except Exception:  # noqa: BLE001
@@ -768,7 +811,13 @@ class FinalsMarket:
             return None
         x = rows[0]
         recv = int(time.time() * 1000) if recv_ms is None else int(recv_ms)
-        asks = [[float(a[0]), float(a[1])] for a in (x.get("asks") or [])]
-        bids = [[float(b[0]), float(b[1])] for b in (x.get("bids") or [])]
-        return make_quote("okx", inst_id, "swap", asks, bids, int(x.get("ts") or recv), recv,
-                          seq=x.get("seqId"))
+        # 잔량(계약 수) × ctVal = 코인 수
+        asks = [[float(a[0]), float(a[1]) * ct] for a in (x.get("asks") or [])]
+        bids = [[float(b[0]), float(b[1]) * ct] for b in (x.get("bids") or [])]
+        q = make_quote("okx", inst_id, "swap", asks, bids, int(x.get("ts") or recv), recv,
+                       seq=x.get("seqId"))
+        q["ct_val"] = ct
+        q["ct_val_source"] = ct_src
+        q["raw_size_unit"] = "contracts"
+        q["size_unit"] = "coin"
+        return q
