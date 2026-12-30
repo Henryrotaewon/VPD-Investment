@@ -351,6 +351,8 @@ def buy_initial_inventory(st, fx):
         budget = CASH_INIT[venue] * INV_BUY_FRACTION[venue]
         per = budget / len(INV_ASSETS)
         for asset in INV_ASSETS:
+            if st["coins"][venue].get(asset, 0.0) > 0:
+                continue
             try:
                 spot_buy(st, venue, asset, per, "initial_inventory", fx)
             except Exception as e:
@@ -443,6 +445,7 @@ def process_transfers(st):
                     st["coins"][tr["to"]].get(tr["asset"], 0.0) + tr["qty"]
             else:
                 st["cash"][tr["to"]] += tr["amount_krw"]
+            st["transfers"] = [t for t in st["transfers"] if t is not tr]
             log_event({"type": "transfer_arrived", **{k: tr[k] for k in
                        ("kind", "asset", "from", "to", "qty", "amount_krw", "fee")},
                        "balances_after": balances_snapshot(st)})
@@ -810,6 +813,9 @@ if __name__ == "__main__":
             fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print(json.dumps({"status": "locked"})); sys.exit(0)
+        recover_journal()
+        st = load_state() or st
+        _CURRENT_STATE[0] = st
         if now() < datetime.fromisoformat(st["starts_at"]):
             print(json.dumps({"status": "waiting", "starts_at": st["starts_at"]}))
             sys.exit(0)
@@ -826,6 +832,9 @@ if __name__ == "__main__":
         st["status"] = "running"
         eq = step(st)
         save_state(st)
+        _j = os.path.join(HERE, f"journal_{ROUND}.json")
+        if os.path.exists(_j):
+            os.remove(_j)
         print(json.dumps({"status": "running", "equity": eq,
                           "cum_return_pct": (eq / START_KRW - 1) * 100},
                          ensure_ascii=False))
