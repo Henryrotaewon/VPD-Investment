@@ -1,0 +1,8 @@
+{"tier3_to_1": {"n": 3, "time_kst": "2026-12-30T17:00:00.000+09:00", "ms": 1798617600000, "kind": "liquidation", "venue": "binance", "stage": "부분청산", "symbol": "BTCUSDT", "tier": 3, "tier_after": 1, "closed": {"binance|BTCUSDT": 4.0}, "marks": {"binance|BTCUSDT": 90}, "equity_usdt": 8.899999999999999, "maintenance_usdt": 9.225, "realized_usdt": -40.0, "liquidation_fee": 0.18, "clearance_fee": 7.2, "clearance_rate": 0.02, "security_fund_usdt": 0.0, "lost_usdt": 47.379999999999995, "wallet_after": 11.52, "basis": "mark", "balances": {"binance": {"USDT": 11.52}}, "in_transit": [], "positions": {"binance|BTCUSDT": {"qty": 1.0, "entry": 100.0}}, "prev": "ce0b98468b948e98a7862002c596a52204d80a84c7c12a64d8bc44618e376081", "hash": "89a822bfecb4c49fc08f84f939fc742d9747f1a0cda21686a0dbfe5775aad2ef"}}
+{"provisional_future_fx": {"rate": null, "source": null, "used": "아직 받은 분봉이 없음", "candle_close_kst": null, "status": "잠정", "basis_kst": "2027-01-03T10:00:00.000+09:00", "fixed_close_kst": "2027-01-03T10:00:00.000+09:00"}, "future": false}
+{"route_case": "valid", "ok": true, "why": []}
+{"route_case": "missing", "ok": false, "why": ["입출금 확인 기록이 없음"]}
+{"route_case": "withdraw_closed", "ok": false, "why": ["업비트 USDT 출금이 막힘 (deposit_only)"]}
+{"route_case": "deposit_closed", "ok": false, "why": ["받는 쪽 입금이 열려 있다는 확인이 없음"]}
+{"route_case": "min", "ok": false, "why": ["최소 수량 미달: 9 < 10"]}
+{"route_case": "expired", "ok": false, "why": ["입출금 확인 기록의 기한이 아님 (2027-01-03T09:59:59.000+09:00 ~ 2027-01-03T09:59:59.999+09:00)"]}

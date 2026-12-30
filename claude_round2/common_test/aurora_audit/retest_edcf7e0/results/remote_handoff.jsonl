@@ -1,0 +1,1 @@
+{"worker_ledger": "old\nnew-fill\n", "successor_ledger": "old\n", "shell_exit": 1, "handoff_output": "unsent=1\nagain=1\n", "workflow_handoff_on_again": true, "remote_rejected": true, "local_head": "a519dab076f4e040ca5fe526ce613b80c63e6060", "remote_head": "b93050da11631ea3574f01f0461b7be6c43cd75e"}

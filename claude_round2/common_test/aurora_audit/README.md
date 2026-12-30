@@ -11,3 +11,10 @@
 - `audit_assessment_schedule.py` 얇은 호가와 놓친 정각: 금액을 내지 않고 거절하는 것을 결과로 받고, 통과 조건(금액 없음, 누락 줄, 실제 호가)을 적음. 원본은 결함을 재현하는 용도라 통과로 적는 값이 없었음
 
 원본 그대로 돌리면 위의 자리에서 시험 코드가 멈추거나, `test_desk_receipt_state_not_carried` 하나가 실패로 나옵니다.
+
+## 두 번째 검증 (edcf7e0)에서 남은 세 가지
+
+`retest_edcf7e0/`: 원본은 `MAGI-Microstructure` 커밋 `b118efe`의 `chatgpt_aurora/main_round/audit_claude_edcf7e0_20261230`. `run.sh`가 지금 코드로 다시 돌리고 결과를 `results/`에 남깁니다. 앞의 둘은 원본 그대로이고, `audit_residual_fx_tier_edcf.py`는 `[Claude]`로 표시한 한 줄만 바꿨습니다(기준시각 전의 분봉을 하나도 모르면 이제 분봉 시각이 비어 있어서).
+
+- `audit_remote_handoff_edcf.py`는 `push()`와 `finish()` 두 줄만 떼어 돌리므로, 고친 뒤에도 `again=1`과 옛 원격 장부가 그대로 보입니다. 다음 작업을 부르는 것은 일부러 남겼고, 막는 일은 다음 작업이 매매 전에 지나는 `handoff.py open`이 합니다. 두 작업을 끝까지 이어 돌려 매매가 막히고 되찾는 것은 `tests/test_handoff.py`의 `test_refused_pushes_stop_the_next_job_and_the_scheduled_one_and_then_resume`에 있습니다
+- 5초는 원칙에 정해진 숫자가 없어, 2-5의 호가 나이 5초를 그대로 쓴 우리 봇의 자체 기준입니다
