@@ -34,8 +34,8 @@ QUOTE_MAX_AGE_S = 5.0        # 5초 초과 호가 진입 금지 (2-5)
 ARB_MAX_SKEW_S = 2.0         # 양쪽 호가 수신 차이 2초 이내 (2-4)
 TRANSFER_MINUTES = 15        # 전송 잠금 (주최자 확정 2026-12-29: 트론 기준 15분)
 # 수수료 단일 표: 공식 할인 전 시장가 요율 (3-1). 시작 전 확정값.
-FEES = {"upbit": 0.0005, "bithumb": 0.0025, "okx": 0.0008,  # 확정 VIP0: 빗썸 KRW 0.25% (2026-12-29 공지)
-        "gate": 0.0020, "binance_spot": 0.0010, "okx_swap": 0.0005}
+FEES = {"upbit": 0.0005, "bithumb": 0.0025, "okx": 0.0010,  # 확정 VIP0: 빗썸 KRW 0.25% (2026-12-29 공지)
+        "gate": 0.0010, "binance_spot": 0.0010, "okx_swap": 0.0005}
 VENUES = ["upbit", "bithumb", "okx", "gate", "binance_spot"]
 # 시작 현금 배분 (합계 500만원). 코인 재고는 시작 시 이 현금으로 매수.
 CASH_INIT = {"bithumb": 1_500_000.0, "upbit": 1_500_000.0, "okx": 1_000_000.0,
