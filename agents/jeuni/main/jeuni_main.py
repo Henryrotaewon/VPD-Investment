@@ -514,7 +514,7 @@ def manage_lev(st, fx):
                 if got > 0:
                     exit_px = spent / got
             except Exception:
-                pass
+                return  # 호가 조회 실패 시 체결하지 않고 다음 실행에서 재시도
         close_pnl = direction * (exit_px / lev["entry"] - 1) * lev["leverage"]
         value = 0.0 if reason == "liquidation" else max(0.0, lev["margin"] * (1 + close_pnl))
         fee = (lev["margin"] * lev["leverage"] * (exit_px / lev["entry"])
@@ -525,7 +525,7 @@ def manage_lev(st, fx):
         log_event({"type": "lev_close", "asset": lev["asset"], "side": lev["side"],
                    "leverage": lev["leverage"], "entry": lev["entry"],
                    "exit_mark": px, "exit_book_vwap": exit_px, "pnl_pct_margin": pnl_pct, "value": value,
-                   "fee": fee, "reason": reason, "price_source": "okx_swap_mark",
+                   "fee": fee, "reason": reason, "price_source": "okx_swap_book_vwap" if reason != "liquidation" else "okx_swap_mark",
                    "balances_after": balances_snapshot(st)})
         st["lev"] = None
 
