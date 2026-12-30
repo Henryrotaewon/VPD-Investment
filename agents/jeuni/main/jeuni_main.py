@@ -550,7 +550,7 @@ def step(st):
         import time as _t
         fx = None
         target_end = now().replace(tzinfo=None, second=0, microsecond=0)
-        deadline = target_end.timestamp() + 60  # 기준시각 뒤 60초까지
+        deadline = now().replace(second=0, microsecond=0).timestamp() + 60
         while _t.time() < deadline:
             _t.sleep(5)
             try:
