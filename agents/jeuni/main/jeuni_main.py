@@ -769,10 +769,21 @@ if __name__ == "__main__":
         print(json.dumps(report(st), ensure_ascii=False))
         sys.exit(0)
     if "--once" in sys.argv:
+        import fcntl
+        _lock = open(".lock", "w")
+        try:
+            fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(json.dumps({"status": "locked"})); sys.exit(0)
         if now() < datetime.fromisoformat(st["starts_at"]):
             print(json.dumps({"status": "waiting", "starts_at": st["starts_at"]}))
             sys.exit(0)
         if now() >= datetime.fromisoformat(st["ends_at"]):
+            if st.get("status") != "finished":
+                try:
+                    record_equity(st)
+                except Exception as e:
+                    log_event({"type": "end_eval_missing", "error": str(e)[:200]})
             st["status"] = "finished"
             save_state(st)
             print(json.dumps(report(st), ensure_ascii=False))
