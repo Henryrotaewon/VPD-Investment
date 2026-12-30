@@ -5,7 +5,7 @@
  "mode": "paper",
  "dry_run": true,
  "note": "예행 기록이며 대회 성적이 아님",
- "updated_at": "2026-12-30T20:10:03.056+09:00",
+ "updated_at": "2026-12-30T20:10:21.812+09:00",
  "started_at": "2026-12-30T20:10:00.000+09:00",
  "ends_at": "2026-12-30T20:25:00.000+09:00",
  "status": "running",
@@ -18,12 +18,13 @@
  "marks_waiting_fx": 0,
  "funding_waiting": 0,
  "by_place_krw": {
-  "upbit": 4986303
+  "upbit": 0,
+  "이동 중": 4986303
  },
  "positions": [],
  "orders": 0,
- "ledger_lines": 2,
- "ledger_hash": "32bf0870de110a06ad4ec9158e8b8ecc0fba15f6fdb2c75617b5a02f75a6cc11",
+ "ledger_lines": 3,
+ "ledger_hash": "604af6cb7a3055d50bef44ae0d3256c9e772f74f52c91714c0c06410cccb3834",
  "usdtkrw": {
   "rate": 1345.0,
   "source": "upbit KRW-USDT 1분봉 종가",
@@ -47,7 +48,7 @@
    "unit": 1
   },
   "status": "확정",
-  "basis_kst": "2026-12-30T20:10:04.375+09:00"
+  "basis_kst": "2026-12-30T20:10:16.811+09:00"
  },
  "last_scan": null,
  "strategy": {
