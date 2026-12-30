@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""즈니 본선 아레나 엔진 (2026-12-28 준비, 본선 1라운드 2027-01-04 09:00 시작).
+"""즈니 본선 아레나 엔진 (2026-12-28 준비, 본선 1라운드 2027-01-03 09:00 시작).
 
 매매원칙(확정) 구현:
 - 라운드마다 새 원장, 500만원 전액 현금 시작. 차익 재고도 그 돈으로 매수하고
@@ -12,7 +12,7 @@
 - 선물은 실제 선물 시세(OKX 무기한)만 사용, 현물 대체 금지. 펀딩비 실제
   요율, 유지증거금·강제청산 계산, 배율 한도 확인 시각 원장 기록.
 - 수수료: 거래소 공식 할인 전 시장가 요율 단일 표 + 편도 0.05% 추가 비용.
-- 전송: 도착까지 잠금, 실제 전송 시간(30분 기본)과 출금 수수료 반영,
+- 전송: 도착까지 잠금, 전송 시간(모든 거래소 간 15분 통일)과 출금 수수료 반영,
   평가금액에 한 번만 계상.
 - 원장: 거래마다 시각·거래소·종목·수량·사용 호가·수신 시각·수수료·
   거래 뒤 거래소별 잔고 기록 (append-only).
@@ -32,9 +32,9 @@ EXTRA_COST = 0.0005          # 편도 0.05% 추가 비용 (원칙 3-2)
 BOOK_CAP = 0.10              # 호가 잔량 10% 상한 (2-3)
 QUOTE_MAX_AGE_S = 5.0        # 5초 초과 호가 진입 금지 (2-5)
 ARB_MAX_SKEW_S = 2.0         # 양쪽 호가 수신 차이 2초 이내 (2-4)
-TRANSFER_MINUTES = 30        # 전송 잠금 기본값 (1-5)
+TRANSFER_MINUTES = 15        # 전송 잠금 (주최자 확정 2026-12-29: 트론 기준 15분)
 # 수수료 단일 표: 공식 할인 전 시장가 요율 (3-1). 시작 전 확정값.
-FEES = {"upbit": 0.0005, "bithumb": 0.0004, "okx": 0.0008,
+FEES = {"upbit": 0.0005, "bithumb": 0.0025, "okx": 0.0008,  # 확정 VIP0: 빗썸 KRW 0.25% (2026-12-29 공지)
         "gate": 0.0020, "binance_spot": 0.0010, "okx_swap": 0.0005}
 VENUES = ["upbit", "bithumb", "okx", "gate", "binance_spot"]
 # 시작 현금 배분 (합계 500만원). 코인 재고는 시작 시 이 현금으로 매수.
@@ -93,12 +93,28 @@ def new_state(starts_at, ends_at):
 
 
 # ---------- 시세 ----------
+def _last_completed_1m_close(base):
+    """직전 완료 1분봉 종가. 완료 후 60초 수신 유예 안의 봉만 인정."""
+    candles = get(f"{base}/v1/candles/minutes/1?market=KRW-USDT&count=3")
+    now_kst = now().replace(tzinfo=None)
+    for c in candles:  # 최신순
+        start = datetime.fromisoformat(c["candle_date_time_kst"])
+        end = start + timedelta(minutes=1)
+        if end <= now_kst:  # 완료된 봉
+            if (now_kst - end).total_seconds() <= 60 + 60:
+                # 직전 완료 봉(완료 직후~다음 봉 진행 중) 또는 60초 유예 내 수신
+                return float(c["trade_price"])
+            raise ValueError("stale candle")
+    raise ValueError("no completed candle")
+
+
 def usdt_krw():
-    """USDT/KRW: 업비트 KRW-USDT 체결가, 장애 시 빗썸 (확정안 2번)."""
+    """USDT/KRW: 직전 완료 업비트 KRW-USDT 1분봉 종가 고정, 장애 시 빗썸
+    같은 기준 (최종 확정 세부 기준 3번, 2026-12-29). 후속 분봉·소급 금지."""
     try:
-        return float(get("https://api.upbit.com/v1/ticker?markets=KRW-USDT")[0]["trade_price"])
+        return _last_completed_1m_close("https://api.upbit.com")
     except Exception:
-        return float(get("https://api.bithumb.com/v1/ticker?markets=KRW-USDT")[0]["trade_price"])
+        return _last_completed_1m_close("https://api.bithumb.com")
 
 
 def kr_book(venue, asset):
@@ -179,6 +195,7 @@ def balances_snapshot(st):
 def equity(st, fx=None):
     fx = fx or usdt_krw()
     total = sum(st["cash"].values())
+    provisional = []
     for v in VENUES:
         for asset, qty in st["coins"][v].items():
             if qty <= 0:
@@ -189,7 +206,11 @@ def equity(st, fx=None):
                 total += qty * px * (fx if book["currency"] == "USDT" else 1.0)
             except Exception:
                 cost = st["coin_cost"][v].get(asset, 0.0)
-                total += cost  # 시세 실패 시 취득원가 (가정 공개)
+                total += cost
+                # 시세 실패 시 취득원가로 잠정 평가하고 잠정 표시를 남긴다
+                # (오로라 감사 보완 요구, 2026-12-29). 확정 평가로 쓰지 않는다.
+                provisional.append(f"{v}:{asset}")
+    st["valuation_provisional"] = provisional
     for tr in st["transfers"]:  # 잠긴 전송은 한 번만 계상
         total += tr["value_krw"]
     if st["lev"]:
@@ -204,6 +225,15 @@ def record_equity(st, fx=None):
         dd = (st["peak_equity"] - eq) / st["peak_equity"] * 100
         st["mdd_pct"] = max(st["mdd_pct"], dd)
     st["equity_curve"].append({"ts": now().isoformat(), "equity": eq})
+    if now().hour == 7 and now().minute >= 30 and st.get("last_0730_snapshot") != now().date().isoformat():
+        st["last_0730_snapshot"] = now().date().isoformat()
+        log_event({"type": "equity_snapshot", "kind": "daily_0730", "equity": eq,
+                   "mdd_pct": st["mdd_pct"]})
+    hour_key = now().strftime("%Y-%m-%dT%H")
+    if st.get("last_hourly_snapshot") != hour_key:
+        st["last_hourly_snapshot"] = hour_key
+        log_event({"type": "equity_snapshot", "kind": "hourly", "equity": eq,
+                   "mdd_pct": st["mdd_pct"]})
     return eq
 
 
@@ -539,12 +569,15 @@ def report(st):
             "cash": st["cash"], "coins": st["coins"], "lev": st["lev"],
             "transfers_pending": len(st["transfers"]),
             "realized_pnl": st["realized_pnl"], "fees_paid": st["fees_paid"],
-            "trades": st["trades"], "mdd_pct": st["mdd_pct"]}
+            "trades": st["trades"], "mdd_pct": st["mdd_pct"],
+            "valuation_provisional": st.get("valuation_provisional", [])}
 
 
 def selftest():
     """공통 시험 자체 점검: 재고 부족 거절, 전송 잠금, 한쪽 체결, 강제청산, 펀딩."""
-    st = new_state("2027-01-04T09:00:00+09:00", "2027-01-11T09:00:00+09:00")
+    global LEDGER_PATH
+    LEDGER_PATH = os.path.join(HERE, "ledger_selftest.jsonl")  # 본선 원장 오염 방지
+    st = new_state("2027-01-03T09:00:00+09:00", "2027-01-10T09:00:00+09:00")
     fx = 1450.0
     results = []
     # 1) 없는 코인 매도 거절
@@ -578,10 +611,20 @@ if __name__ == "__main__":
         sys.exit(0 if selftest() else 1)
     st = load_state()
     if st is None:
-        starts = os.environ.get("JEUNI_STARTS_AT", "2027-01-04T09:00:00+09:00")
-        ends = os.environ.get("JEUNI_ENDS_AT", "2027-01-11T09:00:00+09:00")
+        starts = os.environ.get("JEUNI_STARTS_AT", "2027-01-03T09:00:00+09:00")
+        ends = os.environ.get("JEUNI_ENDS_AT", "2027-01-10T09:00:00+09:00")
         st = new_state(starts, ends)
         save_state(st)
+    elif (st.get("status") == "waiting" and not st.get("inventory_bought")
+          and st.get("trades", 0) == 0
+          and os.environ.get("JEUNI_STARTS_AT") and os.environ.get("JEUNI_ENDS_AT")):
+        # 개막 전 일정 변경이 상태 파일에 전파되지 않아 개막일을 놓치는
+        # 사고 방지: 거래 시작 전 대기 상태에서는 예약이 준 일정으로 맞춘다.
+        if (st["starts_at"] != os.environ["JEUNI_STARTS_AT"]
+                or st["ends_at"] != os.environ["JEUNI_ENDS_AT"]):
+            st["starts_at"] = os.environ["JEUNI_STARTS_AT"]
+            st["ends_at"] = os.environ["JEUNI_ENDS_AT"]
+            save_state(st)
     if "--report" in sys.argv:
         print(json.dumps(report(st), ensure_ascii=False))
         sys.exit(0)
