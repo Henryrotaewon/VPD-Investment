@@ -18,6 +18,7 @@
       "fee_asset": 0.01,
       "locked": 1.99,
       "sell_gross": 218900.0,
+      "computed_final_cash_krw": 5018502.99,
       "expected_final_cash_krw": 5018502.99
     },
     {
@@ -31,27 +32,39 @@
       "scenes": [
         {
           "name": "execution-no-lookahead-prior-gap",
-          "selection": "prior_upbit",
-          "offset": -2,
-          "krw": 139000.0
+          "computed_selection": "original",
+          "computed_offset": 0,
+          "computed_krw": 140000.0,
+          "expected_selection": "prior_upbit",
+          "expected_offset": -2,
+          "expected_krw": 139000.0
         },
         {
           "name": "valuation-earliest-successor",
-          "selection": "successor",
-          "offset": 1,
-          "krw": 150000.0
+          "computed_selection": "successor",
+          "computed_offset": 1,
+          "computed_krw": 150000.0,
+          "expected_selection": "successor",
+          "expected_offset": 1,
+          "expected_krw": 150000.0
         },
         {
           "name": "valuation-original-first",
-          "selection": "original",
-          "offset": 0,
-          "krw": 140000.0
+          "computed_selection": "original",
+          "computed_offset": 0,
+          "computed_krw": 140000.0,
+          "expected_selection": "original",
+          "expected_offset": 0,
+          "expected_krw": 140000.0
         },
         {
           "name": "valuation-all-five-missing-prior",
-          "selection": "prior_upbit",
-          "offset": -3,
-          "krw": 138500.0
+          "computed_selection": "prior_upbit",
+          "computed_offset": -3,
+          "computed_krw": 138500.0,
+          "expected_selection": "prior_upbit",
+          "expected_offset": -3,
+          "expected_krw": 138500.0
         }
       ]
     },
@@ -61,7 +74,11 @@
         "A": 2.0,
         "B": 1.0
       },
-      "order": [
+      "computed_order": [
+        "B",
+        "A"
+      ],
+      "expected_order": [
         "B",
         "A"
       ]
