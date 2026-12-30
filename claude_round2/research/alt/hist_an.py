@@ -2,7 +2,7 @@
 입출금이 그때 열려 있었는지는 알 수 없어 넉넉한 쪽(모두 열림)과 조심한 쪽(지금 막힌 코인과 3% 넘는 격차 제외)을 함께 낸다."""
 import glob, json, sys, time, urllib.request, warnings
 import numpy as np
-warnings.simplefilter("ignore"); Z = [np.load(f) for f in sorted(glob.glob(sys.argv[1] + "/**/hist_*.npz", recursive=True))]; names = [m for z in Z for m in json.loads(str(z["meta"]))]; J = len(names); T0 = int(Z[0]["T0"]); t0s = {int(z["T0"]) for z in Z}
+warnings.simplefilter("ignore"); Z = [np.load(f) for f in sorted(glob.glob(sys.argv[1] + "/**/hist_*.npz", recursive=True))]; print("조각", len(Z)); names = [m for z in Z for m in json.loads(str(z["meta"]))]; J = len(names); T0 = int(Z[0]["T0"]); t0s = {int(z["T0"]) for z in Z}
 g = lambda k: np.stack([z[f"{m}|{k}"] for z in Z for m in json.loads(str(z["meta"]))], 1).astype(np.float64)
 mn = max(t0s); al = []                                                # 작업마다 시작 시각이 15분쯤 다를 수 있어 맞춘다
 U, B, VU, VB = [], [], [], []
