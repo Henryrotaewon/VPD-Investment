@@ -1,0 +1,112 @@
+시작 시각 전
+{
+  "slot_fields": {
+    "pass": true,
+    "basis": [
+      "07:30",
+      "라운드 종료",
+      "매시 정각",
+      "시작",
+      "체결 직후"
+    ],
+    "records": 177,
+    "daily_rows": 8
+  },
+  "pending_mdd": {
+    "pass": true,
+    "expected_fraction": 0.02,
+    "actual_fraction": 0.020000000000000018,
+    "logged": {
+      "basis": "매시 정각",
+      "at_kst": "2027-01-03T10:00:00.000+09:00",
+      "time_kst": "2027-01-03T10:00:00.000+09:00",
+      "ledger_n": 1,
+      "equity_krw": 4900000,
+      "usdtkrw": {
+        "rate": 1000,
+        "source": "upbit",
+        "candle_close_kst": "2027-01-03T10:00:00.000+09:00",
+        "received_ms": 1798938000000,
+        "status": "잠정",
+        "basis_kst": "2027-01-03T10:00:00.000+09:00"
+      },
+      "close_prices": {},
+      "how": "호가",
+      "quotes": {},
+      "peak_krw": 5000000,
+      "drawdown_pct": 2.0,
+      "max_drawdown_pct": 2.0,
+      "no": 2,
+      "status": "잠정",
+      "dry_run": true
+    }
+  },
+  "missed_slot_market_evidence": {
+    "pass": true,
+    "how": "10:00:00 매시 정각 누락, 받는 대로 지금 실제 호가로 평가",
+    "fake_close_price": 99.0,
+    "current_bid": 99,
+    "current_ask": 101,
+    "historic_candle": 80,
+    "book_calls": 1,
+    "candle_calls": 0,
+    "valuation_at": "2027-01-03T10:03:00.000+09:00",
+    "recorded_at": "2027-01-03T10:03:00.000+09:00"
+  },
+  "thin_nav": {
+    "pass": true,
+    "pos_qty": 5.0,
+    "visible_10pct_qty": 1.0,
+    "nav_reported": null,
+    "imputed_full_qty_price": null,
+    "reason": "binance|BTCUSDT 잔량 부족: 5개 가운데 1개만 닫을 수 있는 호가"
+  },
+  "round_fresh": {
+    "pass": true,
+    "rounds": [
+      {
+        "id": 1,
+        "pick": 1,
+        "amount": 5000000.0,
+        "bal": 5000000.0,
+        "positions": 0,
+        "n": 1,
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "id": 2,
+        "pick": 2,
+        "amount": 5000000.0,
+        "bal": 5000000.0,
+        "positions": 0,
+        "n": 1,
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "id": 3,
+        "pick": 3,
+        "amount": 5000000.0,
+        "bal": 5000000.0,
+        "positions": 0,
+        "n": 1,
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    ]
+  },
+  "no_early_start": {
+    "pass": true,
+    "return_code": 0,
+    "folder_created": false
+  },
+  "late_launch": {
+    "pass": true,
+    "scheduled": "2027-01-03T09:00:00.000+09:00",
+    "actual_start": "2027-01-03T09:00:00.000+09:00",
+    "return_code": 0
+  },
+  "positive_cash_elimination": {
+    "pass": true,
+    "equity": 9000,
+    "status": "running"
+  }
+}

@@ -1,0 +1,608 @@
+{
+ "note": "Claude가 자기 계산기로 돌린 결과. 합격 판정은 주최자와 다른 참가자가 함",
+ "official_test": true,
+ "fixture": {
+  "version": "AURORA-COMMON-DRAFT-20261229-v3-lean",
+  "status": "PROPOSAL_NOT_OFFICIAL",
+  "sha256": "40b4bf284f9ccf9c48bac33d5aed4c4ed9c323478c5dfa24d64ca744efd5fc33",
+  "source": ""
+ },
+ "code_commit": "ec13d6cb8950058859276db12922bf8a714e9bd4",
+ "common": {
+  "settings": {
+   "reuse_needs_size_change": false,
+   "fx_outage_failures": 1,
+   "fx_outage_ms": 0
+  },
+  "same": 13,
+  "total": 13,
+  "cases": [
+   {
+    "id": "spot-cash-and-inventory",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "steps": [
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 100000.0,
+       "cost": 100.0
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 99000.0,
+       "cost": 99.0
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      }
+     ],
+     "balances": {
+      "upbit/KRW": 4998801.0,
+      "upbit/BTC": 0.0
+     },
+     "final_cash_krw": 4998801
+    }
+   },
+   {
+    "id": "spot-depth-no-reuse",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "steps": [
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 60000.0,
+       "cost": 60.0
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 40000.0,
+       "cost": 40.0
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 10000.0,
+       "cost": 10.0
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      }
+     ],
+     "balances": {
+      "upbit/KRW": 4889890.0,
+      "upbit/BTC": 1.1
+     },
+     "final_cash_krw": 4889890
+    }
+   },
+   {
+    "id": "transfer-lock-and-fee",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "steps": [
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 200000.0,
+       "cost": 200.0
+      },
+      {
+       "op": "transfer",
+       "result": "체결"
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "arrival",
+       "result": "거절"
+      },
+      {
+       "op": "arrival",
+       "result": "체결"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 218900.0,
+       "cost": 656.7
+      }
+     ],
+     "balances": {
+      "upbit/KRW": 4799800.0,
+      "upbit/BTC": 0.0,
+      "bithumb/BTC": 0.0,
+      "bithumb/KRW": 218243.3
+     },
+     "final_cash_krw": 5018043
+    }
+   },
+   {
+    "id": "one-leg-unwind",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "steps": [
+      {
+       "op": "pair",
+       "result": "체결"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 100000.0,
+       "cost": 100.0
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 97000.0,
+       "cost": 97.0
+      }
+     ],
+     "balances": {
+      "upbit/KRW": 4996803.0,
+      "upbit/BTC": 0.0
+     },
+     "final_cash_krw": 4996803
+    }
+   },
+   {
+    "id": "quote-freshness-and-pair-skew",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "steps": [
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "pair",
+       "result": "체결"
+      },
+      {
+       "op": "pair",
+       "result": "거절"
+      },
+      {
+       "op": "pair",
+       "result": "체결"
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      }
+     ],
+     "balances": {
+      "upbit/KRW": 5000000.0
+     },
+     "final_cash_krw": 5000000
+    }
+   },
+   {
+    "id": "contract-floor",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "quantity": 0.03
+    }
+   },
+   {
+    "id": "long-funding",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "usdt": -0.2,
+     "krw": -269
+    }
+   },
+   {
+    "id": "short-funding",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "usdt": 0.2,
+     "krw": 269
+    }
+   },
+   {
+    "id": "forced-liquidation-explicit-credit",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "liquidated": true,
+     "equity_usdt": -1.0,
+     "maintenance_usdt": 4.949999999999999,
+     "lost_usdt": 99.0,
+     "final_cash_krw": 4873750
+    }
+   },
+   {
+    "id": "daily-rank-flip",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "return_pct": {
+      "A": 100.8,
+      "B": 100.0
+     },
+     "mdd_pct": {
+      "A": 2.0000000000000018,
+      "B": 1.0000000000000009
+     },
+     "order": [
+      "B",
+      "A"
+     ]
+    }
+   },
+   {
+    "id": "fixed-minute-normal",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "rate": 1345.0,
+     "state": "확정",
+     "source": "upbit KRW-USDT 1분봉 종가",
+     "received_after_ms": 2000,
+     "upbit_outage": null
+    }
+   },
+   {
+    "id": "fixed-minute-at-60s-plus-1ms",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "rate": null,
+     "state": "잠정 보류",
+     "source": "upbit KRW-USDT 1분봉 종가",
+     "received_after_ms": 60001,
+     "upbit_outage": null
+    }
+   },
+   {
+    "id": "fallback-after-documented-server-failure",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "rate": 1345.0,
+     "state": "확정",
+     "source": "bithumb KRW-USDT 1분봉 종가",
+     "received_after_ms": 20000,
+     "upbit_outage": [
+      {
+       "at_kst": "2027-01-03T09:00:10.000+09:00",
+       "error": "upbit: HTTP 503"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "own_bot": {
+  "settings": {
+   "reuse_needs_size_change": true,
+   "fx_outage_failures": 3,
+   "fx_outage_ms": 10000,
+   "note": "공통 계산보다 엄격한 우리 봇의 거절. 공통 시험은 이 셋을 false, 1, 0으로 두고 돌린다 (추가 회람 v3 1번: 공통 계산과 자체 위험관리를 구분)"
+  },
+  "same": 11,
+  "total": 13,
+  "cases": [
+   {
+    "id": "spot-cash-and-inventory",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "steps": [
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 100000.0,
+       "cost": 100.0
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 99000.0,
+       "cost": 99.0
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      }
+     ],
+     "balances": {
+      "upbit/KRW": 4998801.0,
+      "upbit/BTC": 0.0
+     },
+     "final_cash_krw": 4998801
+    }
+   },
+   {
+    "id": "spot-depth-no-reuse",
+    "same": false,
+    "differences": [
+     "5번째 spot: 거절, 시험의 기대는 체결",
+     "upbit/KRW 4899900, 시험의 기대는 4889890",
+     "upbit/BTC 1, 시험의 기대는 1.1",
+     "원화 합계 4899900.0, 시험의 기대는 4889890"
+    ],
+    "calculated": {
+     "steps": [
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 60000.0,
+       "cost": 60.0
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 40000.0,
+       "cost": 40.0
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      }
+     ],
+     "balances": {
+      "upbit/KRW": 4899900.0,
+      "upbit/BTC": 1.0
+     },
+     "final_cash_krw": 4899900
+    }
+   },
+   {
+    "id": "transfer-lock-and-fee",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "steps": [
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 200000.0,
+       "cost": 200.0
+      },
+      {
+       "op": "transfer",
+       "result": "체결"
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "arrival",
+       "result": "거절"
+      },
+      {
+       "op": "arrival",
+       "result": "체결"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 218900.0,
+       "cost": 656.7
+      }
+     ],
+     "balances": {
+      "upbit/KRW": 4799800.0,
+      "upbit/BTC": 0.0,
+      "bithumb/BTC": 0.0,
+      "bithumb/KRW": 218243.3
+     },
+     "final_cash_krw": 5018043
+    }
+   },
+   {
+    "id": "one-leg-unwind",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "steps": [
+      {
+       "op": "pair",
+       "result": "체결"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 100000.0,
+       "cost": 100.0
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "spot",
+       "result": "체결",
+       "gross": 97000.0,
+       "cost": 97.0
+      }
+     ],
+     "balances": {
+      "upbit/KRW": 4996803.0,
+      "upbit/BTC": 0.0
+     },
+     "final_cash_krw": 4996803
+    }
+   },
+   {
+    "id": "quote-freshness-and-pair-skew",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "steps": [
+      {
+       "op": "spot",
+       "result": "거절"
+      },
+      {
+       "op": "pair",
+       "result": "체결"
+      },
+      {
+       "op": "pair",
+       "result": "거절"
+      },
+      {
+       "op": "pair",
+       "result": "체결"
+      },
+      {
+       "op": "spot",
+       "result": "거절"
+      }
+     ],
+     "balances": {
+      "upbit/KRW": 5000000.0
+     },
+     "final_cash_krw": 5000000
+    }
+   },
+   {
+    "id": "contract-floor",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "quantity": 0.03
+    }
+   },
+   {
+    "id": "long-funding",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "usdt": -0.2,
+     "krw": -269
+    }
+   },
+   {
+    "id": "short-funding",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "usdt": 0.2,
+     "krw": 269
+    }
+   },
+   {
+    "id": "forced-liquidation-explicit-credit",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "liquidated": true,
+     "equity_usdt": -1.0,
+     "maintenance_usdt": 4.949999999999999,
+     "lost_usdt": 99.0,
+     "final_cash_krw": 4873750
+    }
+   },
+   {
+    "id": "daily-rank-flip",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "return_pct": {
+      "A": 100.8,
+      "B": 100.0
+     },
+     "mdd_pct": {
+      "A": 2.0000000000000018,
+      "B": 1.0000000000000009
+     },
+     "order": [
+      "B",
+      "A"
+     ]
+    }
+   },
+   {
+    "id": "fixed-minute-normal",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "rate": 1345.0,
+     "state": "확정",
+     "source": "upbit KRW-USDT 1분봉 종가",
+     "received_after_ms": 2000,
+     "upbit_outage": null
+    }
+   },
+   {
+    "id": "fixed-minute-at-60s-plus-1ms",
+    "same": true,
+    "differences": [],
+    "calculated": {
+     "rate": null,
+     "state": "잠정 보류",
+     "source": "upbit KRW-USDT 1분봉 종가",
+     "received_after_ms": 60001,
+     "upbit_outage": null
+    }
+   },
+   {
+    "id": "fallback-after-documented-server-failure",
+    "same": false,
+    "differences": [
+     "환율 None, 시험의 기대는 1345.0"
+    ],
+    "calculated": {
+     "rate": null,
+     "state": "잠정 보류",
+     "source": null,
+     "received_after_ms": null,
+     "upbit_outage": null
+    }
+   }
+  ]
+ }
+}

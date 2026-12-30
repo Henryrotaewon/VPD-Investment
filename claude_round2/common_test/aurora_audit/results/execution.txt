@@ -1,0 +1,29 @@
+test_freshness (__main__.Audit.test_freshness) ... AGE 4900 True
+AGE 5000 True
+AGE 5100 False
+AGE 60000 False
+ok
+test_liquidation_wipes_without_book (__main__.Audit.test_liquidation_wipes_without_book) ... LIQ {"n": 3, "time_kst": "2026-12-30T17:00:00.001+09:00", "ms": 1798617600001, "kind": "liquidation", "venue": "binance", "stage": "전량청산", "symbol": "BTCUSDT", "tier": 1, "tier_after": null, "closed": {"binance|BTCUSDT": 1.8}, "marks": {"binance|BTCUSDT": 44.78079381040166}, "equity_usdt": 0.42542885872298086, "maintenance_usdt": 0.4433298587229764, "realized_usdt": -99.39457114127701, "liquidation_fee": 0.040302714429361494, "clearance_fee": 0.40302714429361497, "clearance_rate": 0.005, "security_fund_usdt": 0.017900999999995615, "lost_usdt": 99.82, "wallet_after": 0.0, "basis": "independent mark trigger", "balances": {"binance": {}}, "in_transit": [], "positions": {}, "prev": "f96c3a742a086a476d0ffc0fd532c6e2819646efa0f3fdae2d64a3969c0f71a4", "hash": "2723fffd997e584ad0e307b151d4bf9a5b459ab25073da7ffdb1e8395e5b766e"}
+ok
+test_post_signal (__main__.Audit.test_post_signal) ... SIGNAL -1001 False
+SIGNAL -1000 False
+SIGNAL -999 True
+ok
+test_size_conversion_and_reuse (__main__.Audit.test_size_conversion_and_reuse) ... DEPTH BTC-USDT-SWAP 0.01 0.02
+DEPTH XRP-USDT-SWAP 100 200.0
+DEPTH DOGE-USDT-SWAP 1000 2000.0
+ok
+test_stop_partial_actual_book (__main__.Audit.test_stop_partial_actual_book) ... STOP 2.0 95.0 3 94.0
+ok
+test_real_bot_exit_partial (__main__.ExecutionPath.test_real_bot_exit_partial) ... BOT_EXIT [(2.0, 95.0), (3.0, 94.0)]
+ok
+test_real_bot_work_freshness (__main__.ExecutionPath.test_real_bot_work_freshness) ... BOT_WORK 4900 1.0
+BOT_WORK 5000 1.0
+BOT_WORK 5100 0.0
+BOT_WORK 60000 0.0
+ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.004s
+
+OK

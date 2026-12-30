@@ -1,0 +1,3 @@
+{"fill_fx_duplicate_after_crash": {"records": 1, "ledger_n": [1], "expected": 1}}
+{"startup_fx_outage": {"result": "unexpected success", "ledger_created": true, "state_created": true}}
+{"negative_wallet_on_partial": {"wallet": 39.459999999999994, "remaining_position": 4.0, "filled": 1, "ledger_balances": {"binance": {"USDT": 39.46}}, "expected_wallet_nonnegative": true}}

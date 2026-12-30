@@ -1,0 +1,379 @@
+{
+ "note": "Claude가 자기 계산기로 돌린 보완 5묶음의 결과. 합격 판정은 주최자와 다른 참가자가 함. v3에서 바뀌지 않은 10사례는 v3_lean_result.json",
+ "fixture": {
+  "version": "AURORA-COMMON-20261230-v4-lean",
+  "sha256": "17a8c85c8df55d98b25d3c40a5b8d898d693c129137f787ac4f11c32cfc87b90",
+  "sha256_matches_official": true,
+  "source": ""
+ },
+ "code_commit": "ec13d6cb8950058859276db12922bf8a714e9bd4",
+ "same": 5,
+ "total": 5,
+ "needs_context": [
+  "v4-fx-final-selection: 네 장면 중 두 장면은 시험에 없는 둘레 분봉을 더했을 때 같음. 앞선 분봉을 쓰는 장면은 시험(361초)보다 늦게 확정함"
+ ],
+ "not_in_bot": [
+  "출금 2 USDT 대체값",
+  "유지증거금 2.5% 대체값",
+  "다음 날 09:00 공식값 전환"
+ ],
+ "cases": [
+  {
+   "id": "v4-fee-final-table",
+   "same": true,
+   "differences": [],
+   "notes": [
+    "시험에 적힌 요율을 넣어 계산함. 봇 설정에 있는 요율은 rates_in_bot_settings"
+   ],
+   "values": {
+    "upbit spot 수수료": {
+     "calculated": 50.0,
+     "expected": "50",
+     "same": true
+    },
+    "upbit spot 합계": {
+     "calculated": 100.0,
+     "expected": "100",
+     "same": true
+    },
+    "bithumb spot 수수료": {
+     "calculated": 40.0,
+     "expected": "40",
+     "same": true
+    },
+    "bithumb spot 합계": {
+     "calculated": 90.0,
+     "expected": "90",
+     "same": true
+    },
+    "coinone spot 수수료": {
+     "calculated": 0.0,
+     "expected": "0",
+     "same": true
+    },
+    "coinone spot 합계": {
+     "calculated": 50.0,
+     "expected": "50",
+     "same": true
+    },
+    "digitalx spot 수수료": {
+     "calculated": 0.0,
+     "expected": "0",
+     "same": true
+    },
+    "digitalx spot 합계": {
+     "calculated": 50.0,
+     "expected": "50",
+     "same": true
+    },
+    "binance spot 수수료": {
+     "calculated": 100.0,
+     "expected": "100",
+     "same": true
+    },
+    "binance spot 합계": {
+     "calculated": 150.0,
+     "expected": "150",
+     "same": true
+    },
+    "okx swap 수수료": {
+     "calculated": 50.0,
+     "expected": "50",
+     "same": true
+    },
+    "okx swap 합계": {
+     "calculated": 100.0,
+     "expected": "100",
+     "same": true
+    },
+    "gate swap 수수료": {
+     "calculated": 80.0,
+     "expected": "80",
+     "same": true
+    },
+    "gate swap 합계": {
+     "calculated": 130.0,
+     "expected": "130",
+     "same": true
+    }
+   },
+   "rates_in_bot_settings": {
+    "upbit spot": 0.0005,
+    "bithumb spot": "봇에서 쓰지 않음",
+    "coinone spot": "봇에서 쓰지 않음",
+    "digitalx spot": "봇에서 쓰지 않음",
+    "binance spot": "봇에서 쓰지 않음",
+    "okx swap": "봇에서 쓰지 않음",
+    "gate swap": "봇에서 쓰지 않음"
+   }
+  },
+  {
+   "id": "v4-transfer-15m-fee",
+   "same": true,
+   "differences": [],
+   "notes": [
+    "2 USDT를 코인 수량으로 바꾸는 계산은 이 시험 코드에만 있음. 봇은 업비트에서 바이낸스로 USDT만 옮기고 확인한 공식값 0 USDT를 씀"
+   ],
+   "values": {
+    "출금 수수료(코인)": {
+     "calculated": 0.01,
+     "expected": "0.01",
+     "same": true
+    },
+    "전송 시간(분)": {
+     "calculated": 15.0,
+     "expected": "15",
+     "same": true
+    },
+    "잠긴 수량": {
+     "calculated": 1.99,
+     "expected": "1.99",
+     "same": true
+    },
+    "1초 전에는 쓸 수 없음": {
+     "calculated": true,
+     "expected": true,
+     "same": true
+    },
+    "도착한 수량": {
+     "calculated": 1.99,
+     "expected": "1.99",
+     "same": true
+    },
+    "판 금액": {
+     "calculated": 218900.0,
+     "expected": "218900",
+     "same": true
+    },
+    "판 비용": {
+     "calculated": 197.01,
+     "expected": "197.01",
+     "same": true
+    },
+    "보낸 곳 원화": {
+     "calculated": 4799800.0,
+     "expected": "4799800",
+     "same": true
+    },
+    "받은 곳 원화": {
+     "calculated": 218702.99,
+     "expected": "218702.99",
+     "same": true
+    },
+    "원화 합계": {
+     "calculated": 5018502.99,
+     "expected": "5018502.99",
+     "same": true
+    },
+    "손익": {
+     "calculated": 18502.9900000002,
+     "expected": "18502.99",
+     "same": true
+    },
+    "공식값 0일 때 도착 수량": {
+     "calculated": 2.0,
+     "expected": "2",
+     "same": true
+    }
+   }
+  },
+  {
+   "id": "v4-mmr-official-vs-2-5",
+   "same": true,
+   "differences": [],
+   "notes": [
+    "2.5% 대체값과 다음 날 09:00 전환은 이 시험 코드에만 있음. 봇은 유지증거금 구간표를 확인하지 못한 상품은 거래하지 않음"
+   ],
+   "values": {
+    "공통값 2.5% 유지증거금과 청산 준비금": {
+     "calculated": 24.735,
+     "expected": "24.735",
+     "same": true
+    },
+    "공통값 2.5% 평가 증거금": {
+     "calculated": 20.0,
+     "expected": "20",
+     "same": true
+    },
+    "공통값 2.5% 청산": {
+     "calculated": true,
+     "expected": true,
+     "same": true
+    },
+    "공식값 유지증거금과 청산 준비금": {
+     "calculated": 4.365,
+     "expected": "4.365",
+     "same": true
+    },
+    "공식값 평가 증거금": {
+     "calculated": 20.0,
+     "expected": "20",
+     "same": true
+    },
+    "공식값 청산": {
+     "calculated": false,
+     "expected": false,
+     "same": true
+    },
+    "바뀌기 1초 전 비율": {
+     "calculated": 0.025,
+     "expected": "0.025",
+     "same": true
+    },
+    "다음 날 09:00 비율": {
+     "calculated": 0.004,
+     "expected": "0.004",
+     "same": true
+    }
+   }
+  },
+  {
+   "id": "v4-fx-final-selection",
+   "same": true,
+   "differences": [],
+   "notes": [
+    "네 장면 중 3개는 시험 입력만으로 같음. 나머지는 봇이 업비트 기록에서 그 자리의 앞뒤 분봉을 봐야 확정하므로 분봉을 더해야 같음. 확정한 때는 settled_after_s에 적음"
+   ],
+   "values": {
+    "execution-no-lookahead-prior-gap": {
+     "calculated": 1390.0,
+     "expected": "1390",
+     "same": true
+    },
+    "valuation-earliest-successor": {
+     "calculated": 1500.0,
+     "expected": "1500",
+     "same": true
+    },
+    "valuation-original-first": {
+     "calculated": 1400.0,
+     "expected": "1400",
+     "same": true
+    },
+    "valuation-all-five-missing-prior": {
+     "calculated": 1385.0,
+     "expected": "1385",
+     "same": true
+    }
+   },
+   "scenarios": {
+    "execution-no-lookahead-prior-gap": {
+     "시험 입력만": {
+      "settled": true,
+      "rate": 1390.0,
+      "used": "앞선 분봉 (원래보다 2분 앞)",
+      "krw": 139000,
+      "settled_after_s": 62.0,
+      "fixture_step_s": 62,
+      "same": true
+     }
+    },
+    "valuation-earliest-successor": {
+     "시험 입력만": {
+      "settled": false,
+      "rate": null,
+      "used": null,
+      "krw": null,
+      "settled_after_s": null,
+      "fixture_step_s": 121,
+      "same": false
+     },
+     "둘레 분봉을 더함": {
+      "settled": true,
+      "rate": 1500.0,
+      "used": "이어지는 1번째 분봉",
+      "krw": 150000,
+      "settled_after_s": 122.0,
+      "fixture_step_s": 121,
+      "same": true,
+      "added_candles": {
+       "기준 -1번째": 1300.0
+      }
+     }
+    },
+    "valuation-original-first": {
+     "시험 입력만": {
+      "settled": true,
+      "rate": 1400.0,
+      "used": "원래 분봉",
+      "krw": 140000,
+      "settled_after_s": 122.0,
+      "fixture_step_s": 121,
+      "same": true
+     }
+    },
+    "valuation-all-five-missing-prior": {
+     "시험 입력만": {
+      "settled": true,
+      "rate": 1385.0,
+      "used": "앞선 분봉 (원래보다 3분 앞)",
+      "krw": 138500,
+      "settled_after_s": 602.0,
+      "fixture_step_s": 361,
+      "same": true
+     },
+     "둘레 분봉을 더함": {
+      "settled": true,
+      "rate": 1385.0,
+      "used": "앞선 분봉 (원래보다 3분 앞)",
+      "krw": 138500,
+      "settled_after_s": 422.0,
+      "fixture_step_s": 361,
+      "same": true,
+      "added_candles": {
+       "기준 +7번째": 1700.0
+      }
+     }
+    }
+   },
+   "same_with_fixture_only": 3,
+   "scenarios_total": 4
+  },
+  {
+   "id": "v4-mdd-pending-included",
+   "same": true,
+   "differences": [],
+   "notes": [
+    "잠정 평가도 적는 순간 낙폭에 들어감(정산 전의 값은 mdd_before_settlement_pct)"
+   ],
+   "values": {
+    "순위 사례 A 낙폭": {
+     "calculated": 2.0,
+     "expected": "2",
+     "same": true
+    },
+    "순위 사례 B 낙폭": {
+     "calculated": 1.0,
+     "expected": "1",
+     "same": true
+    },
+    "순위 사례 순서": {
+     "calculated": "B A",
+     "expected": "B A",
+     "same": true
+    },
+    "환율이 늦은 평가까지 넣은 낙폭": {
+     "calculated": 2.0,
+     "expected": "2",
+     "same": true
+    },
+    "남은 대기": {
+     "calculated": 0,
+     "expected": "0",
+     "same": true
+    }
+   },
+   "rows": [
+    {
+     "kind": "hourly",
+     "first_status": "잠정"
+    },
+    {
+     "kind": "end",
+     "first_status": "확정"
+    }
+   ],
+   "mdd_before_settlement_pct": 2.0000000000000018
+  }
+ ]
+}

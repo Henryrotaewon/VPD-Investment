@@ -1,0 +1,18 @@
+test_normal_restart_after_transfer (__main__.CrashTests.test_normal_restart_after_transfer) ... ok
+test_restart_after_ledger_append_before_state_replace (__main__.CrashTests.test_restart_after_ledger_append_before_state_replace) ... ok
+test_desk_receipt_state_not_carried (__main__.FXTests.test_desk_receipt_state_not_carried) ... ok
+test_eval_earliest_received_followup (__main__.FXTests.test_eval_earliest_received_followup) ... ok
+test_fifth_window_exact_boundary_should_accept (__main__.FXTests.test_fifth_window_exact_boundary_should_accept) ... ok
+test_late_original_beats_forward_until_fixed (__main__.FXTests.test_late_original_beats_forward_until_fixed) ... ok
+test_missing_entire_forward_window (__main__.FXTests.test_missing_entire_forward_window) ... ok
+test_original_receipt_boundaries (__main__.FXTests.test_original_receipt_boundaries) ... ok
+test_prior_only_gap_should_resolve (__main__.FXTests.test_prior_only_gap_should_resolve) ... ok
+test_bot_shutdown_not_checked (__main__.TransferTests.test_bot_shutdown_not_checked) ... ok
+test_bot_usdt_purchase (__main__.TransferTests.test_bot_usdt_purchase) ... ok
+test_lock_fee_and_settle_once (__main__.TransferTests.test_lock_fee_and_settle_once) ... ok
+test_shutdown_core_reject (__main__.TransferTests.test_shutdown_core_reject) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.011s
+
+OK
