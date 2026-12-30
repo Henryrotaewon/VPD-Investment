@@ -94,25 +94,26 @@ def new_state(starts_at, ends_at):
 
 # ---------- 시세 ----------
 def _last_completed_1m_close(base):
-    """직전 완료 1분봉 종가. 완료 후 60초 수신 유예 안의 봉만 인정."""
+    """기준시각 직전에 끝난 1분봉만 사용. 그 봉이 없으면 앞선 봉으로
+    대체하지 않고 잠정 보류 예외를 낸다 (원칙 3-4)."""
     candles = get(f"{base}/v1/candles/minutes/1?market=KRW-USDT&count=3")
     now_kst = now().replace(tzinfo=None)
-    for c in candles:  # 최신순
+    target_end = now_kst.replace(second=0, microsecond=0)  # 직전 봉 종료시각
+    for c in candles:
         start = datetime.fromisoformat(c["candle_date_time_kst"])
-        end = start + timedelta(minutes=1)
-        if end <= now_kst:  # 완료된 봉
-            if (now_kst - end).total_seconds() <= 60 + 60:
-                # 직전 완료 봉(완료 직후~다음 봉 진행 중) 또는 60초 유예 내 수신
-                return float(c["trade_price"])
-            raise ValueError("stale candle")
-    raise ValueError("no completed candle")
+        if start + timedelta(minutes=1) == target_end:
+            return float(c["trade_price"])
+    raise ValueError("provisional_hold: fixed candle missing")
 
 
 def usdt_krw():
-    """USDT/KRW: 직전 완료 업비트 KRW-USDT 1분봉 종가 고정, 장애 시 빗썸
-    같은 기준 (최종 확정 세부 기준 3번, 2026-12-29). 후속 분봉·소급 금지."""
+    """USDT/KRW: 직전 완료 업비트 KRW-USDT 1분봉 종가 고정.
+    빗썸은 업비트 장애(HTTP 오류) 증빙 시에만 사용. 60초 안에 고정 봉을
+    못 받으면 잠정 보류로 기록한다 (원칙 3-4, 6-5: 보류 평가도 MDD 포함)."""
     try:
         return _last_completed_1m_close("https://api.upbit.com")
+    except ValueError:
+        raise  # 고정 봉 누락은 장애가 아니므로 빗썸 대체 금지, 잠정 보류
     except Exception:
         return _last_completed_1m_close("https://api.bithumb.com")
 

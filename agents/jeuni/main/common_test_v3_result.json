@@ -1,0 +1,77 @@
+[
+ {
+  "id": "spot-cash-and-inventory",
+  "computed_cash_krw": "4998801",
+  "expected_cash_krw": "4998801",
+  "pass": true
+ },
+ {
+  "id": "spot-depth-no-reuse",
+  "computed_cash_krw": "4889890",
+  "expected_cash_krw": "4889890",
+  "pass": true
+ },
+ {
+  "id": "transfer-lock-and-fee",
+  "computed_cash_krw": "5018043.3",
+  "expected_cash_krw": "5018043.3",
+  "pass": true
+ },
+ {
+  "id": "one-leg-unwind",
+  "computed_cash_krw": "4996803",
+  "expected_cash_krw": "4996803",
+  "pass": true
+ },
+ {
+  "id": "quote-freshness-and-pair-skew",
+  "computed_cash_krw": "5000000",
+  "expected_cash_krw": "5000000",
+  "pass": true
+ },
+ {
+  "id": "contract-floor",
+  "computed": 0.03,
+  "expected": 0.03,
+  "pass": true
+ },
+ {
+  "id": "long-funding",
+  "computed_krw": -269.0,
+  "expected_krw": -269.0,
+  "pass": true
+ },
+ {
+  "id": "short-funding",
+  "computed_krw": 269.0,
+  "expected_krw": 269.0,
+  "pass": true
+ },
+ {
+  "id": "forced-liquidation-explicit-credit",
+  "computed_cash_krw": 4873750.0,
+  "expected_cash_krw": 4873750.0,
+  "pass": true,
+  "note": "trigger/settlement arithmetic checked against fixture"
+ },
+ {
+  "id": "daily-rank-flip",
+  "computed_mdd": {
+   "A": 2.0,
+   "B": 1.0
+  },
+  "pass": true
+ },
+ {
+  "id": "fixed-minute-normal",
+  "pass": true
+ },
+ {
+  "id": "fixed-minute-at-60s-plus-1ms",
+  "pass": true
+ },
+ {
+  "id": "fallback-after-documented-server-failure",
+  "pass": true
+ }
+]
