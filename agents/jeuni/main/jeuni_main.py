@@ -669,3 +669,27 @@ if __name__ == "__main__":
         print(json.dumps({"status": "running", "equity": eq,
                           "cum_return_pct": (eq / START_KRW - 1) * 100},
                          ensure_ascii=False))
+
+
+def usdt_krw_eval(target_end=None):
+    """평가 전용 환율 (2026-12-30 11:06 결정): 원래 분봉을 60초 안에 받으면
+    그 종가, 못 받으면 이어지는 1분봉 5개 중 가장 빠른 분봉 종가로 확정.
+    5개 모두 못 받았을 때만 보류. 매매 체결 환산에는 사용 금지."""
+    try:
+        return usdt_krw(target_end), "original"
+    except Exception:
+        pass
+    candles = get("https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10")
+    now_kst = now().replace(tzinfo=None)
+    base = target_end or now_kst.replace(second=0, microsecond=0)
+    cands = []
+    for c in candles:
+        start = datetime.fromisoformat(c["candle_date_time_kst"])
+        end = start + timedelta(minutes=1)
+        if base < end <= base + timedelta(minutes=5) and end <= now_kst:
+            cands.append((end, float(c["trade_price"])))
+    if cands:
+        end, px = min(cands)
+        log_event({"type": "fx_eval_fallback", "candle_end": end.isoformat(), "rate": px})
+        return px, f"fallback_{end.isoformat()}"
+    raise ValueError("provisional_hold: 5 candles missing")
