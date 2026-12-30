@@ -542,7 +542,30 @@ ARB_PAIRS = [("bithumb", "upbit"), ("upbit", "bithumb"),
 
 
 def step(st):
-    fx = usdt_krw()
+    try:
+        fx = usdt_krw()
+    except Exception as e:
+        # 60초 유예 내 같은 고정 분봉 재수신 시도 후 잠정 보류 기록.
+        # 환율을 못 받아도 선물 청산 확인은 계속 수행한다.
+        import time as _t
+        fx = None
+        for _ in range(3):
+            _t.sleep(5)
+            try:
+                fx = usdt_krw(); break
+            except Exception:
+                continue
+        if fx is None:
+            log_event({"type": "fx_provisional_hold", "error": str(e)[:200],
+                       "note": "고정 분봉 미수신, 잠정 보류 평가도 MDD 포함"})
+            fx = st.get("last_fx") or 0.0
+            if st["lev"]:
+                try: manage_lev(st, fx or 1450.0)
+                except Exception: pass
+            if fx:
+                record_equity(st, fx)  # 보류 평가금액도 순위 MDD에 포함
+            return equity(st, fx) if fx else st.get("peak_equity", START_KRW)
+    st["last_fx"] = fx
     process_transfers(st)
     if not st["inventory_bought"]:
         buy_initial_inventory(st, fx)
