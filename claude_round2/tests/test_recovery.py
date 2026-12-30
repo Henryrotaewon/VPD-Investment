@@ -103,6 +103,15 @@ class Restart(Base):
         b = self.make(); at = T0 + 5 * M; self.mk.t = at + 5_000; b.desk.take(at, "upbit", self.mk.krw_candles("upbit", at, False)); self.assertFalse(b.desk.late(at)); b.m["fills"].append(dict(ledger_n=1, at=at)); b.flush(); self.mk.t = at + 4 * M; self.mk.krw = lambda t: 999.0
         c = self.again(b); f = c.desk.pick_fill(at, self.mk.t); self.assertEqual((f["rate"], f["used"]), (1345.5, "원래 분봉")); self.assertLessEqual(f["received_ms"], at + M)
 
+    def test_dying_right_after_the_last_closing_fill_is_picked_up(self):
+        b = self.make(lambda m: 100 if m < 55 else 90); real = B.Bot.after_fill
+        def die(s, *a, **k):
+            if s.m["trade"] and not s.b.s["pos"]: raise KeyboardInterrupt
+            return real(s, *a, **k)
+        with patch.object(B.Bot, "after_fill", die):
+            with self.assertRaises(KeyboardInterrupt): self.go(b, 60)
+        self.assertTrue(json.loads(Path(self.d.name, "state.json").read_text(encoding="utf-8"))["bot"]["trade"]); c = self.again(b); self.go(c, 3); self.assertIsNone(c.m["trade"]); self.assertEqual(c.m["status"], "running"); self.assertEqual(audit.audit(self.rows(), CFG)[0], [])
+
     def test_an_old_state_without_the_new_fields_still_loads(self):
         b = self.make(); self.go(b, 45); f = Path(self.d.name, "state.json"); x = json.loads(f.read_text(encoding="utf-8")); [x["bot"].pop(k, None) for k in ("desk", "late")]; x["book"].pop("funded", None); f.write_text(json.dumps(x), encoding="utf-8"); c = self.again(b); self.go(c, 3); self.assertTrue(c.m["trade"]); self.clean()
 
@@ -120,6 +129,9 @@ class Marks(Base):
     def test_cash_hours_missed_while_offline_are_valued_with_the_earlier_candle(self):
         b = self.make(); self.go(b, 5); self.assertTrue(b.b.s["transit"]); b.flush(); self.mk.t = T0 + 3 * H + 20 * M; self.mk.krw = lambda t: 1345.5 - (t - T0) / M / 1000; c = self.again(b); self.go(c, 1.2); x = [m for m in self.marks() if m["basis"] == "매시 정각"]
         self.assertEqual(sorted(m["status"] for m in x), ["잠정"] * 3 + ["정산 완료"] * 3); self.assertEqual([m["usdtkrw"]["earlier"] for m in x if m["status"] == "정산 완료"], [1, 1, 1]); self.assertEqual(c.m["wait"], []); self.clean()
+
+    def test_a_position_still_open_after_the_end_is_said_so(self):
+        b = self.make(); b.m["end"] = T0 + 2 * H; self.go(b, 60); self.assertTrue(b.m["trade"]); b.flush(); self.mk.t = T0 + 2 * H + 20 * M; c = self.again(b); self.go(c, 3); m = [x for x in self.marks() if x["basis"] == "라운드 종료"]; self.assertEqual(B.ms(m[0]["at_kst"]), T0 + 2 * H); self.assertIn("주최자 확인 필요", m[0]["how"]); self.assertEqual((c.m["status"], c.b.s["pos"]), ("round_finished", {}))
 
     def test_a_book_too_thin_to_close_gives_no_value_but_the_stop_still_works(self):
         b = self.make(lambda m: 100 if m < 62 else 88); self.go(b, 55); book = self.mk.book

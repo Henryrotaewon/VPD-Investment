@@ -255,6 +255,8 @@ class Bot:
                 if not last:
                     self.miss(basis, x, "그 시각의 실제 호가를 받지 못함"); m["marked"] = x; continue
                 how = f"종료 시각의 호가를 받지 못해 {iso(now)[11:19]}에 받은 실제 호가로 평가 (주최자 확인 필요)"
+            elif last and m.get("held_at_end"):
+                how = f"종료 시각을 넘겨 {m['held_at_end']}에 실제 호가로 닫은 뒤의 금액 (주최자 확인 필요)"
             quotes = self.books(); fx = self.fx_of(x) if self.fixed else self.mk.fx(x); eq, by = self.equity(quotes, fx)      # 끊기거나 잔량이 모자라면 다음 바퀴에서 새 호가로 다시
             m["marked"] = x; m["late"] = None; self.point(basis, eq, now, fx, x, how, quotes)
             if last:
@@ -284,7 +286,7 @@ class Bot:
                     break
                 row = self.b.swap(now, q, side, want, signal, reason, tiers=tier_rows, tiers_ms=tier_ms, own=own, lev=lev, reduce_only=reduce,
                                   limit=top * (1 + wide if side == "buy" else 1 - wide), step=step, note=dict(note or {}, usdtkrw=fx, contract=dict(quote_contract_coins=i["ct"], lot_contracts=i["lot"], contracts_rounded="내림"), **(dict(dry_run=True) if self.dry else {})))
-                done += row["qty"]; cash += row["qty"] * row["price"]; self.flush(); self.after_fill({key: q}, now)
+                done += row["qty"]; cash += row["qty"] * row["price"]; self.after_fill({key: q}, now)      # 체결 줄과 그 직후 평가는 한 묶음으로 저장된다
             except Reject as e:
                 self.note(f"{sym} {e}")
             except Gap as e:
@@ -333,7 +335,7 @@ class Bot:
             self.note("전송이 제외되어 현금으로 있음"); return True
         if krw > 10_000:
             q = self.mk.usdt_book(); f = 1 + self.cfg["fees"]["upbit"]["spot"] + self.cfg["extra_cost"]; px = q["asks"][0][0]
-            t = self.mk.now(); self.b.spot(t, q, "buy", krw / f / px * (1 - 1e-9), "KRW", now, "증거금용 USDT 매수", limit=px, step=1e-4, note=dict(usdtkrw=self.fx_of(t) if self.fixed else self.rate())); self.flush(); self.after_fill({}, t); return True
+            t = self.mk.now(); self.b.spot(t, q, "buy", krw / f / px * (1 - 1e-9), "KRW", now, "증거금용 USDT 매수", limit=px, step=1e-4, note=dict(usdtkrw=self.fx_of(t) if self.fixed else self.rate())); self.after_fill({}, t); return True
         usdt = self.b.bal("upbit", "USDT")
         if usdt > 10:
             x = self.route(now, usdt - c["fee_usdt"])                 # 보내기 바로 전에 출금·입금 가능 여부와 최소 수량을 다시 본다
@@ -350,7 +352,6 @@ class Bot:
             gone = k not in self.b.s["pos"]
             if gone:
                 self.m["trade"] = None
-            self.flush()
             try:
                 quotes = self.books(); at = self.mk.now(); fx = self.fx_of(row["ms"]) if self.fixed else self.rate(); eq, by = self.equity(quotes, fx); self.mark_equity(eq, by, at); self.point("체결 직후", eq, at, fx, row["ms"] if self.fixed else None, quotes=quotes)
             except (Gap, Short) as e:
@@ -559,11 +560,15 @@ class Bot:
         if self.fixed:
             self.rate()                                              # 새 분봉 요청과 정산을 먼저 돌린다. 기다리지 않는다
         now = self.mk.now(); m = self.m; last = m["end"] - self.cfg["close_before_end_s"] * 1000; self.b.settle(now); self.expect(now); self.aside(self.due_points, now)
+        if m["trade"] and K(m["trade"]["sym"]) not in self.b.s["pos"]:      # 다 닫은 체결은 저장됐는데 그 바로 뒤에 작업이 꺼진 경우
+            m["trade"] = None
         if m.get("pending") and not m["trade"]:
             self.adopt()
         try:
             if m["trade"]:
                 if now >= last:                                      # 종료 시각 뒤에 체결하지 않도록 조금 먼저 닫는다
+                    if now >= m["end"]:
+                        m["held_at_end"] = iso(now)[11:19]
                     self.exit("라운드 종료")
                 else:
                     self.manage(now)
@@ -579,7 +584,7 @@ class Bot:
                 m["over"] = "eliminated"
             elif m["closed"] and not m["due"]:                       # 종료 시각의 평가를 남기고, 밀린 펀딩비까지 뺀 뒤 끝낸다
                 m["over"] = "round_finished"
-            if m["over"] and not m["wait"] and not m["fills"]:       # 환율을 기다리는 평가나 체결이 남았으면 정산하고 끝낸다
+            if m["over"] and not m["wait"] and not m["fills"] and (m["closed"] or m["marked"] >= self.mk.now() // HOUR * HOUR):       # 환율을 기다리는 평가나 체결, 막 지난 정각의 평가가 남았으면 마치고 끝낸다
                 m["status"] = m["over"]
             if m["status"] != "running":
                 m["finished"] = self.mk.now()
