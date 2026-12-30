@@ -52,7 +52,7 @@ class Bot:
             self.b, self.m = Book(cfg), None                      # 새 원장은 언제나 빈 계좌에서 시작한다. 다른 라운드의 폴더는 읽지 않는다
         c = cfg.get("clarify", {}); self.fixed, self.with_0730 = c.get("fx_fixed_60s"), c.get("mdd_include_0730")      # 추가 회람 ②③
         self.desk = Desk(mk, pool, cfg.get("own_limits"), c.get("fx_eval_next_candles", 0)) if self.fixed else None
-        self.fx = self.m and self.m["fx"]; self.fx_min = None; self.pub = 0.0; self.notes = []
+        self.fx = self.m and self.m["fx"]; self.fx_min = None; self.pub = 0.0; self.sent = None; self.notes = []
         if self.desk and self.m:
             self.desk.load(self.m.get("desk") or {})
 
@@ -108,7 +108,8 @@ class Bot:
         self.box.setdefault(file, []).append(row)
 
     def publish(self, why="", every=300):
-        if not self.git or (not why and time.time() - self.pub < every):
+        n = self.b.s["n"] if self.b else None
+        if not self.git or (not why and time.time() - self.pub < (every if n == self.sent else 30)):      # 아직 올리지 못한 거래 줄이 있으면 30초마다. 작업 컴퓨터가 통째로 사라져도 잃는 것을 줄인다
             return
         self.pub = time.time()
 
@@ -123,7 +124,7 @@ class Bot:
             r("commit", "-qm", f"{'예행 ' if self.dry else ''}{self.round['name']} 장부 {iso(self.mk.now())[:16]} {why}".strip())
         for i in range(3):
             if r("push", "-q", "origin", "HEAD").returncode == 0:
-                return
+                self.sent = n; return
             self.sleep(2)
         print("::warning::장부를 올리지 못함, 다음에 다시 시도", flush=True)
 

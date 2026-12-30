@@ -133,6 +133,15 @@ class Marks(Base):
     def test_a_position_still_open_after_the_end_is_said_so(self):
         b = self.make(); b.m["end"] = T0 + 2 * H; self.go(b, 60); self.assertTrue(b.m["trade"]); b.flush(); self.mk.t = T0 + 2 * H + 20 * M; c = self.again(b); self.go(c, 3); m = [x for x in self.marks() if x["basis"] == "라운드 종료"]; self.assertEqual(B.ms(m[0]["at_kst"]), T0 + 2 * H); self.assertIn("주최자 확인 필요", m[0]["how"]); self.assertEqual((c.m["status"], c.b.s["pos"]), ("round_finished", {}))
 
+    def test_unpushed_ledger_lines_go_out_within_half_a_minute(self):
+        """작업 컴퓨터가 사라져도 거래 줄을 잃지 않게, 올리지 못한 줄이 있으면 300초를 기다리지 않는다."""
+        import subprocess, unittest.mock as um
+        b = self.make(); b.git = "x"; sent = []; ok = [0]; run = lambda a, **k: (sent.append(a[3]), subprocess.CompletedProcess(a, 1 if a[3] == "diff" else ok[0]))[1]; clock = [1000.0]
+        with um.patch.object(B.subprocess, "run", run), um.patch.object(B.time, "time", lambda: clock[0]):
+            n = lambda: (sent.clear(), b.publish(), sent.count("push"))[2]
+            self.assertEqual(n(), 1); clock[0] += 31; self.assertEqual(n(), 0); b.b.s["n"] += 1; self.assertEqual(n(), 1)
+            b.b.s["n"] += 1; clock[0] += 10; self.assertEqual(n(), 0); clock[0] += 21; ok[0] = 1; self.assertEqual(n(), 3); clock[0] += 31; ok[0] = 0; self.assertEqual(n(), 1); clock[0] += 31; self.assertEqual(n(), 0); clock[0] += 270; self.assertEqual(n(), 1)
+
     def test_a_book_too_thin_to_close_gives_no_value_but_the_stop_still_works(self):
         b = self.make(lambda m: 100 if m < 62 else 88); self.go(b, 55); book = self.mk.book
         def thin(sym, sz=400): q = book(sym); q["bids"] = [(p, 20.0 + self.mk.seq % 5) for p, _ in q["bids"][:40]]; return q
