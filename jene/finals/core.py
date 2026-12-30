@@ -26,7 +26,8 @@ Jene 본선 엔진 — 계산 커널 (회계·호가 체결·원장·MDD)  · PA
 - 6-5  MDD: 시작 500만원·매시 정각·체결 직후·매일 07:30·종료 09:00 평가 스냅샷의 고점 대비 최대 하락률.
         60초 유예 초과로 잠정 보류(PENDING_HOLD)·잠정(PROVISIONAL)된 평가금액도 순위용 MDD에 포함(주최자 확정 2026-12-30 00:16 KST).
         평가의 5분 예외(주최자 확정 2026-12-30 11:06 KST, 매매원칙 3-4): 평가만 원래 분봉을 60초 안에 못 받으면
-        이어지는 1분봉 5개(각 봉 종료 뒤 60초, 최대 +360초) 중 가장 빠른 유효 수신 분봉으로 확정하고 어느 분봉을 썼는지
+        이어지는 1분봉 5개(끝난 뒤부터 다섯째 봉 종료+60초=기준 분 경계+360초까지; 2026-12-30 16:40 최종본·v4 확정 해석으로
+        봉별 종료+60초 마감 폐지) 중 가장 빠른 완료 분봉으로 확정하고(확정 전이면 60초 이후라도 원래 분봉 우선) 어느 분봉을 썼는지
         원장에 적는다. 매매 체결·펀딩·강제청산 환산에는 이 예외·기준시각 뒤 분봉을 절대 쓰지 않는다(validate_trade_fx).
         주최자 확정 2026-12-30 12:51 KST(매매원칙 3-4 재변경): 분봉이 없어도 보류(PENDING_HOLD)하지 않고 금액을 확정한다.
         매매 체결은 원래 분봉이 아직 없고 60초 유예 안이면 매매를 멈추지 않고 환산금액만 잠정(PROVISIONAL ·
@@ -1126,7 +1127,7 @@ class Book:
     # (PENDING_HOLD)된 평가금액과 잠정(PROVISIONAL) 스냅샷의 평가금액도 순위용 MDD에 포함한다.
     # 원장에는 보류 표시(fx_status)를 그대로 남기고, PENDING_HOLD 확정 뒤의 늦은 분봉은 증빙으로만 쓴다.
     # 순위용 MDD 사슬은 모든 평가 포인트를 시점 순서대로 담은 state["book"]["mdd_chain"] 하나다.
-    # PROVISIONAL 포인트가 원래 분봉(60초) 또는 평가 5분 예외 분봉(offset 1~5, 각 봉 종료 뒤 60초)으로 FINAL 정산되면
+    # PROVISIONAL 포인트가 원래 분봉(offset 0) 또는 평가 5분 예외 분봉(offset 1~5, 평가 5분 기한=기준 분 경계+360초 안)으로 FINAL 정산되면
     # 같은 포인트의 평가금액만 확정 환율로 바꿔 다시 계산한다.
     def _mdd_chain(self) -> list[dict]:
         chain = self.state.get("mdd_chain")
@@ -1402,9 +1403,150 @@ class Book:
 
 
 # --------------------------------------------------------------------------
+# v4 공통 계산기 함수 — 2026-12-30 16:40 최종 매매원칙(공식 간소화 공통시험 v4)
+#   · 3-1 최종 수수료표(국내 할인 반영·해외 공식 할인 전 요율 우선) + 3-2 공통 추가 비용
+#   · 1-5 출금 수수료: 공식값 우선, 확인 불가 시 건당 2 USDT 상당액 공통 대체값(원장 표기)
+#   · 3-3 유지증거금률: 공식값 우선, 미확인 시 2.5% 공통 대체값, 새 공식값은 다음 날 09:00 KST부터(소급 없음)
+# 순수 계산 함수만 둔다(네트워크·파일 접근 없음). 실거래 경로는 engine._ensure_okx_usdt 가
+# resolve_withdrawal_fee 를 호출하고, 유지증거금은 engine._enter_perps 가 공식 OKX 구간표를 우선 쓴다.
+# --------------------------------------------------------------------------
+FEE_TABLE: dict[tuple[str, str, str], float] = {
+    # 국내 KRW 현물 — 무료 신청 할인 요율까지 반영한 최종 요율(거래량 등급·코인 할인 제외)
+    ("upbit", "spot", "KRW"): 0.0005,
+    ("bithumb", "spot", "KRW"): 0.0004,
+    ("coinone", "spot", "KRW"): 0.0,
+    ("digitalx", "spot", "KRW"): 0.0,
+    # 해외 — 표 요율(공식 할인 전 시장가 요율이 더 높으면 그 요율 적용)
+    ("binance", "spot", "USDT"): 0.001,
+    ("okx", "spot", "USDT"): 0.001,
+    ("gate", "spot", "USDT"): 0.001,
+    ("binance", "linear_perpetual", "USDT"): 0.0005,
+    ("okx", "linear_perpetual", "USDT"): 0.0005,
+    ("gate", "linear_perpetual", "USDT"): 0.0005,
+}
+WITHDRAWAL_FEE_FALLBACK_USDT = 2.0          # 1-5 공식 출금 수수료 확인 불가 시 건당 2 USDT 상당액
+WITHDRAWAL_FEE_FALLBACK_MARKER = "공식 수치 확인 불가·공통값 적용"
+MMR_FALLBACK_RATE = 0.025                   # 3-3 공식 유지증거금률 미확인 시 2.5%(× 0.025, 공제액 없음)
+MMR_FALLBACK_MARKER = "공식 수치 확인 불가·공통값 적용"
+MMR_NEXT_DAY_EFFECTIVE_HOUR_KST = 9         # 새 공식 수치 적용 시각: 확인 다음 날 09:00 KST(소급 없음)
+
+
+def fee_rate_for(venue: str, kind: str = "spot", quote: str = "KRW",
+                 official_rate: float | None = None) -> dict:
+    """3-1 최종 수수료표에서 상품의 편도 매매수수료율을 고른다(추가 비용 0.05% 별도).
+
+    - 국내 KRW 현물: 최종 표 요율(무료 신청 할인 반영). 공식 할인 전 요율이 더 높다는 규칙은 해외 표에만 적용한다.
+    - 해외 상품: 표 요율과 official_rate(공식 할인 전 시장가 요율) 중 높은 쪽. official_rate 가 None 이면 표 요율.
+    """
+    key = (str(venue).lower(), str(kind), str(quote).upper())
+    if key not in FEE_TABLE:
+        raise KeyError(f"수수료표에 없는 거래소·상품: {key}")
+    base = float(FEE_TABLE[key])
+    off = None if official_rate is None else float(official_rate)
+    if key[2] == "KRW":
+        rate, source = base, "final_table_domestic_discount"
+    elif off is not None and off > base + 1e-15:
+        rate, source = off, "official_rate_higher_than_table"
+    else:
+        rate, source = base, "final_table_overseas"
+    return {"venue": key[0], "kind": key[1], "quote": key[2], "rate": rate, "base_rate": base,
+            "official_rate": off, "source": source}
+
+
+def fee_amounts(venue: str, kind: str, quote: str, notional: float,
+                official_rate: float | None = None, extra_rate: float | None = None) -> dict:
+    """편도 수수료·공통 추가 비용·합계(중간 반올림 없음). extra_rate 기본 EXTRA_RATE(0.0005)."""
+    r = fee_rate_for(venue, kind, quote, official_rate=official_rate)
+    ex = EXTRA_RATE if extra_rate is None else float(extra_rate)
+    n = float(notional)
+    standard = n * r["rate"]
+    extra = n * ex
+    return {"venue": r["venue"], "kind": r["kind"], "quote": r["quote"], "notional": n,
+            "rate": r["rate"], "rate_source": r["source"], "official_rate": r["official_rate"],
+            "standard": standard, "extra_rate": ex, "extra": extra, "total": standard + extra}
+
+
+def resolve_withdrawal_fee(venue: str, coin: str, network: str, official_fee: float | None = None,
+                           asset_usdt_price: float | None = None, checked_kst: Any = None,
+                           fallback_usdt: float = WITHDRAWAL_FEE_FALLBACK_USDT) -> dict:
+    """1-5 출금 수수료 결정: 거래소 공식값 우선, 확인 불가(None) 시 건당 2 USDT 상당액 공통 모의값.
+
+    - official_fee 가 주어지면 그 값(코인 단위 수량)을 그대로 쓴다(0 포함).
+    - 확인 불가: USDT 는 2 USDT, 그 밖의 자산은 전송 시점의 증빙 가능한 자산 USDT 시세(asset_usdt_price)로
+      환산한 수량(2 / asset_usdt_price). 대체값 사용 시 원장에 '공식 수치 확인 불가·공통값 적용'과
+      확인 시각·출금 거래소·코인·네트워크를 남기도록 marker·필드를 함께 돌려준다.
+    """
+    coin_u = str(coin).upper()
+    base = {"venue": str(venue).lower(), "coin": coin_u, "network": network,
+            "checked_kst": (iso_kst(checked_kst) if checked_kst is not None else None)}
+    if official_fee is not None:
+        fee_coin = float(official_fee)
+        return {**base, "fee_coin": fee_coin, "fee_unit": coin_u, "source": "official", "marker": None,
+                "official_fee": fee_coin, "fee_usdt_equiv": (fee_coin if coin_u == "USDT" else None),
+                "asset_usdt_price": None, "fallback_common_usdt": None}
+    if coin_u == "USDT":
+        fee_coin, px = float(fallback_usdt), None
+    else:
+        if asset_usdt_price is None or float(asset_usdt_price) <= 0:
+            raise ValueError("USDT 이외 자산의 공통 출금 수수료 환산에는 asset_usdt_price(USDT)가 필요하다")
+        px = float(asset_usdt_price)
+        fee_coin = float(fallback_usdt) / px
+    return {**base, "fee_coin": fee_coin, "fee_unit": coin_u, "source": "fallback_common",
+            "marker": WITHDRAWAL_FEE_FALLBACK_MARKER, "official_fee": None,
+            "fee_usdt_equiv": float(fallback_usdt), "asset_usdt_price": px,
+            "fallback_common_usdt": float(fallback_usdt)}
+
+
+def mmr_next_day_effective_kst(checked_at: Any) -> datetime:
+    """라운드 중 새로 확인한 공식 유지증거금률의 적용 시각: 확인 시각(KST)의 다음 날 09:00 KST."""
+    d = to_kst(checked_at).date() + timedelta(days=1)
+    return datetime(d.year, d.month, d.day, MMR_NEXT_DAY_EFFECTIVE_HOUR_KST, 0, 0, tzinfo=KST)
+
+
+def resolve_mmr(official_mmr: float | None = None, official_checked_at: Any = None, at: Any = None,
+                fallback_rate: float = MMR_FALLBACK_RATE) -> dict:
+    """3-3 유지증거금률 결정: 공식값 우선, 미확인 시 2.5% 공통 대체값, 새 공식값은 다음 날 09:00 KST부터.
+
+    - official_mmr 이 None → 2.5% 공통 대체값(marker 포함).
+    - official_mmr 이 있고 official_checked_at 이 없으면 → 즉시 공식값(라운드 시작 전부터 확인된 값).
+    - official_checked_at 이 있으면 → 그 시각의 다음 날 09:00 KST 전까지는 대체값, 그 시각부터 공식값(소급 없음).
+    """
+    fb = float(fallback_rate)
+    off = None if official_mmr is None else float(official_mmr)
+    at_s = iso_kst(at) if at is not None else None
+    if off is None:
+        return {"rate": fb, "source": "fallback_common", "marker": MMR_FALLBACK_MARKER, "official_mmr": None,
+                "fallback_rate": fb, "effective_kst": None, "at_kst": at_s}
+    if official_checked_at is None:
+        return {"rate": off, "source": "official", "marker": None, "official_mmr": off, "fallback_rate": fb,
+                "effective_kst": None, "at_kst": at_s}
+    eff = mmr_next_day_effective_kst(official_checked_at)
+    t = to_kst(at) if at is not None else to_kst(official_checked_at)
+    if t < eff:
+        return {"rate": fb, "source": "fallback_common", "marker": MMR_FALLBACK_MARKER, "official_mmr": off,
+                "fallback_rate": fb, "effective_kst": iso_kst(eff), "at_kst": iso_kst(t)}
+    return {"rate": off, "source": "official", "marker": None, "official_mmr": off, "fallback_rate": fb,
+            "effective_kst": iso_kst(eff), "at_kst": iso_kst(t)}
+
+
+def maintenance_margin(notional: float, mmr: float, deduction: float = 0.0) -> float:
+    """3-3 유지증거금 = 마크가격 기준 포지션 명목가치 × 유지증거금률 − 공식 공제액(공통 대체값은 공제 없음)."""
+    return float(notional) * float(mmr) - float(deduction)
+
+
+def liquidation_reserve(notional: float, liquidation_fee_rate: float) -> float:
+    """강제청산 비용 준비금 = 명목가치 × 청산 수수료율(0.05% 등)."""
+    return float(notional) * float(liquidation_fee_rate)
+
+
+# --------------------------------------------------------------------------
 # 예비 엔진과의 호환: 'isolated' 공식 강제청산가 함수 export
 # --------------------------------------------------------------------------
 __all__ = [
+    "FEE_TABLE", "WITHDRAWAL_FEE_FALLBACK_USDT", "WITHDRAWAL_FEE_FALLBACK_MARKER",
+    "MMR_FALLBACK_RATE", "MMR_FALLBACK_MARKER", "fee_rate_for", "fee_amounts",
+    "resolve_withdrawal_fee", "mmr_next_day_effective_kst", "resolve_mmr",
+    "maintenance_margin", "liquidation_reserve",
     "KST", "FEE_RATES", "EXTRA_RATE", "LEVEL_FRACTION", "ENTRY_MAX_AGE_MS", "ARB_SIMULTANEITY_MS",
     "FX_GRACE_MS", "FX_FINAL", "FX_PROVISIONAL", "FX_PENDING_HOLD", "FX_CARRY_LAST_FINAL",
     "FX_PLACEHOLDER_SLOT", "FX_TRADE_SETTLEMENT", "trade_fx_krw_exposure",

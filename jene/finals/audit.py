@@ -54,6 +54,7 @@ if str(HERE) not in sys.path:
 
 from core import (Ledger, to_kst, ts_ms, snapshot_equity, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD,
                   FX_GRACE_MS, FX_EVAL_FALLBACK_CANDLES, FX_EVAL_POLICY, fx_eval_window_end_ms,
+                  FX_EVAL_WINDOW_MS,
                   FX_PRIOR_SLOTS, FX_PLACEHOLDER_SLOT, FX_TRADE_SETTLEMENT, trade_fx_krw_exposure,
                   is_prior_fx)  # noqa: E402
 
@@ -306,7 +307,8 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                 if not is_prior and r.get("fx_grace_ok") is not True:
                     errors.append(f"seq {r.get('seq')}: FINAL 정산인데 fx_grace_ok=true 가 아니다")
                 if is_eval_fb:
-                    # 2026-12-30 11:06 KST 평가의 5분 예외: offset 1~5 분봉, 각 봉 종료 뒤 60초까지 수신.
+                    # 2026-12-30 16:40 최종 매매원칙 3-4 (v4): 이어지는 1분봉 5개(k=1~5)는 끝난 뒤부터
+                    # 다섯 번째 봉 종료 + 60초(기준 분 경계 + 360초)까지 수신할 수 있다(봉별 종료+60초 마감 아님).
                     if off is None or not (1 <= int(off) <= FX_EVAL_FALLBACK_CANDLES):
                         errors.append(f"seq {r.get('seq')}: 평가 5분 예외인데 offset {off} 가 1~{FX_EVAL_FALLBACK_CANDLES} 밖이다")
                     elif slot != "eval_fallback" or r.get("fx_eval_exception_used") is not True:
@@ -320,8 +322,8 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                         if recv is not None and cend is not None:
                             if int(recv) < int(cend):
                                 errors.append(f"seq {r.get('seq')}: 끝나지 않은 분봉을 평가 정산에 썼다")
-                            if int(recv) > int(cend) + FX_GRACE_MS:
-                                errors.append(f"seq {r.get('seq')}: 평가 예외 분봉 종료 +{FX_GRACE_MS // 1000}초 초과 수신을 FINAL 로 정산했다")
+                            if ref_ms is not None and int(recv) > fx_eval_window_end_ms(int(ref_ms)):
+                                errors.append(f"seq {r.get('seq')}: 평가 5분 기한(기준 분 경계 + {FX_EVAL_WINDOW_MS // 1000}초) 초과 수신을 FINAL 로 정산했다")
                 elif is_prior:
                     # 2026-12-30 12:51 KST: 원래 분봉·이어지는 5개 모두 못 받아 업비트 기록의 앞선 분봉으로 확정.
                     # 받는 기한이 없으므로 fx_recv_ms 에 60초 제한을 두지 않는다. 대신 원래 분봉보다 먼저 끝난
@@ -353,8 +355,11 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                             errors.append(f"seq {r.get('seq')}: 앞선 분봉 정산인데 업비트 기록·빗썸 장애 증빙이 없다")
                     fx_prior_settled.append(tsq)
                 else:
-                    if ref_ms is not None and r.get("fx_recv_ms") is not None and int(r["fx_recv_ms"]) > int(ref_ms) + FX_GRACE_MS:
-                        errors.append(f"seq {r.get('seq')}: 유예 {FX_GRACE_MS // 1000}초 초과 수신을 FINAL 로 정산했다")
+                    # 2026-12-30 16:40 최종 매매원칙 3-4 (v4): 원래 분봉(k=0)은 확정 전에 들어오면 우선하므로
+                    # 평가 5분 기한(기준 분 경계 + 360초) 안 수신이면 FINAL 정산으로 본다(60초 초과라도 허용).
+                    if (ref_ms is not None and r.get("fx_recv_ms") is not None
+                            and int(r["fx_recv_ms"]) > fx_eval_window_end_ms(int(ref_ms))):
+                        errors.append(f"seq {r.get('seq')}: 평가 5분 기한(기준 분 경계 + {FX_EVAL_WINDOW_MS // 1000}초) 초과 수신을 FINAL 로 정산했다")
                     if r.get("fx_candle_end_ms") is not None and ref_ms is not None and int(r["fx_candle_end_ms"]) > int(ref_ms):
                         errors.append(f"seq {r.get('seq')}: 기준시각 이후에 끝난 분봉을 정산에 썼다")
                     off0 = r.get("fx_candle_offset_min")

@@ -43,7 +43,7 @@ from core import (  # noqa: E402
     FX_GRACE_MS, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD, FX_CARRY_LAST_FINAL,
     FX_EVAL_FALLBACK_CANDLES, FX_EVAL_WINDOW_MS, FX_EVAL_POLICY, FX_META_KEYS, fx_eval_window_end_ms,
     FX_PRIOR_POLICY, FX_PRIOR_SLOTS, FX_PLACEHOLDER_SLOT, FX_TRADE_SETTLEMENT, trade_fx_krw_exposure,
-    is_prior_fx,
+    is_prior_fx, resolve_withdrawal_fee,
 )
 import strategy as st  # noqa: E402
 from market import FinalsMarket  # noqa: E402
@@ -426,7 +426,7 @@ def _register_provisional_hold(book: Book, state: dict, snap_row: dict, fx_meta:
     ref = fx_meta.get("fx_ref_ms") if fx_meta.get("fx_ref_ms") is not None else snap_row.get("fx_ref_ms")
     ref = int(ref) if ref is not None else ts_ms(now)
     h = _hold_entry(ref, int(snap_row["seq"]), kind, now,
-                    note="평가 5분 예외 감시 — 원래 분봉 60초, 이어지는 1분봉 5개(각 봉 종료 뒤 60초)")
+                    note="평가 5분 예외 감시 — 원래 분봉 60초(확정 전이면 우선), 이어지는 1분봉 5개(다섯째 종료+60초까지)")
     state.setdefault("fx_holds", []).append(h)
     _event(book, now, "FX_PROVISIONAL",
            f"{kind} 스냅샷 seq {snap_row['seq']} 기준시각 {ref}ms 직전 완료 1분봉 미확보 — 잠정(PROVISIONAL) 기록, "
@@ -493,8 +493,9 @@ def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
 
     2026-12-30 11:06 KST 주최자 확정(매매원칙 3-4 평가의 5분 예외) + 12:51 KST 변경(보류 없이 확정):
     - 원래 분봉(k=0)을 기준시각 + 60초 안에 받으면 그 종가로 FINAL.
-    - 못 받으면 이어지는 1분봉 5개(k=1..5) 가운데 시간이 가장 빠른 유효 수신 분봉으로 바로 확정.
-      각 봉은 끝난 뒤 60초까지 받을 수 있다(다섯 번째 봉 = 기준 분 경계 + 360초까지).
+    - 못 받으면 이어지는 1분봉 5개(k=1..5) 가운데 시간이 가장 빠른 완료 분봉으로 바로 확정.
+      각 봉은 끝난 뒤부터 다섯 번째 봉 종료 + 60초(기준 분 경계 + 360초)까지 수신할 수 있다
+      (2026-12-30 16:40 최종본·v4 확정 해석: 봉별 종료+60초 마감 폐지).
     - 확정 전에 원래 분봉이 들어오면 원래 분봉을 먼저 쓰고(k 최소 우선), 확정 후에는 바꾸지 않는다(목록에서 제거).
     - k=0..5 모두 기한 안에 못 받으면(기한 경과) **보류하지 않고** 업비트 기록의 앞선 분봉(원래 분봉보다 먼저 끝난
       1분봉 중 가장 최근, 받는 기한 없음)으로 FINAL 확정한다(fx_candle_slot=prior_upbit·offset<0·fx_prior_fallback_used).
@@ -580,7 +581,7 @@ def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
                 row = book.settle_fx_hold(
                     target, now, pend,
                     note=(f"FX_EVAL_WINDOW_EXPIRED: 기준시각 {ref}ms — 원래 분봉 60초·이어지는 1분봉 5개"
-                          f"(각 봉 종료 뒤 60초, 최종 기한 {iso_kst(datetime.fromtimestamp(deadline / 1000.0, KST))})"
+                          f"(평가 5분 기한: 기준 분 경계 + 360초 = {iso_kst(datetime.fromtimestamp(deadline / 1000.0, KST))}, v4 확정 해석)"
                           f" 안에 어느 분봉도 받지 못해 잠정 보류(PENDING_HOLD) — 잠정 평가금액은 순위용 MDD 포함"))
                 _event(book, now, "FX_PENDING_HOLD",
                        f"잠정 스냅샷 seq {target} 기준시각 {ref}ms — 원래 분봉+이어지는 1분봉 5개 모두 기한 내 미수신, "
@@ -1078,10 +1079,22 @@ def _ensure_okx_usdt(cfg: dict, md, book: Book, state: dict, now: datetime, fx_i
     marks["upbit:USDT"] = q["bids"][0][0] if q.get("bids") else ask
     _snap(book, "FILL", now, marks, sfx, note="선물 증거금용 USDT 매수")
     bought = float(row["qty"])
+    # 1-5 출금 수수료(2026-12-30 16:21 KST 간소화 합의안): 공식값 우선, 확인 불가(config 값 None) 시
+    # 건당 2 USDT 상당액 공통 대체값 — core.resolve_withdrawal_fee 가 대체값·원장 표기 항목을 돌려준다.
+    fee_info = resolve_withdrawal_fee("upbit", "USDT", str(tx.get("network") or ""),
+                                      official_fee=tx.get("withdrawal_fee_usdt"), checked_kst=now)
+    fee = float(fee_info["fee_coin"])
+    net = round(bought - fee, 12)          # 거래소 규약: 출금 수수료는 보내는 수량에서 차감
+    if net <= 0:
+        _event(book, now, "TRANSFER_REJECTED", f"USDT 전송 거절: 출금 수수료 {fee} USDT ≥ 매수량 {bought}")
+        return False
+    note = (f"USDT 전송(가정: {tx.get('network')} · {tx.get('lock_minutes')}분 잠금 · 수수료 {fee:g} USDT"
+            f" · 출처 {fee_info['source']})")
+    if fee_info.get("marker"):
+        note += (f" · {fee_info['marker']} · 확인 {iso_kst(now)} · 출금 거래소 upbit · 코인 USDT · "
+                 f"네트워크 {tx.get('network')}")
     try:
-        book.transfer("upbit", "okx", "USDT", bought, float(tx.get("withdrawal_fee_usdt", 0.0)),
-                      float(tx.get("lock_minutes", 15.0)), now,
-                      note=f"USDT 전송(가정: {tx.get('network')} · {tx.get('lock_minutes')}분 잠금 · 수수료 {tx.get('withdrawal_fee_usdt')} USDT)")
+        book.transfer("upbit", "okx", "USDT", net, fee, float(tx.get("lock_minutes", 15.0)), now, note=note)
     except Reject as e:
         _event(book, now, "TRANSFER_REJECTED", f"USDT 전송 거절: {e.code}")
         return False

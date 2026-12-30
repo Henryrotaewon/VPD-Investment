@@ -195,11 +195,19 @@ class FxFiveMinEvalTest(unittest.TestCase):
         fx60 = build_eval_fx(rows, R, R + 60_000)
         self.assertEqual(fx60["fx_candle_offset_min"], 0)
         self.assertEqual(fx60["fx_candle_slot"], "primary")
-        # 기준시각 + 60초 1ms 늦으면 원래 분봉은 못 쓰고, 이어지는 k=1(09:00~09:01) 봉이 이미 끝나 유효하다
+        # 2026-12-30 16:40 최종 매매원칙 3-4(v4 확정 해석): 평가는 원래 분봉이 확정 전에 들어오면 우선한다.
+        # 60초 1ms 늦게 들어왔지만 아직 확정 전이고 평가 5분 기한(기준 분 경계 + 360초) 안이므로 원래 분봉을 쓴다.
         fx61 = build_eval_fx(rows, R, R + 60_001)
-        self.assertEqual(fx61["fx_candle_offset_min"], 1)
-        self.assertEqual(fx61["fx_candle_slot"], "eval_fallback")
-        self.assertAlmostEqual(fx61["fx_krw"], 1355.0)
+        self.assertEqual(fx61["fx_candle_offset_min"], 0)
+        self.assertEqual(fx61["fx_candle_slot"], "primary")
+        self.assertAlmostEqual(fx61["fx_krw"], 1347.0)
+        self.assertTrue(fx61["fx_evidence"]["primary_arrived_after_60s_before_finalization"])
+        # 원래 분봉이 없으면 이어지는 봉 중 가장 빠른 완료 분봉(k=1, 09:00~09:01)을 쓴다
+        rows_k1 = _rows(("2027-01-03T09:00:00+09:00", 1355.0))
+        fx61b = build_eval_fx(rows_k1, R, R + 60_001)
+        self.assertEqual(fx61b["fx_candle_offset_min"], 1)
+        self.assertEqual(fx61b["fx_candle_slot"], "eval_fallback")
+        self.assertAlmostEqual(fx61b["fx_krw"], 1355.0)
 
     # ② 원래 분봉 60초 미수신 → k=1 수신 시 즉시 확정
     def test_02_primary_missed_then_k1_confirms_immediately(self):

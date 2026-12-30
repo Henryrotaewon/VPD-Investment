@@ -1,0 +1,735 @@
+{
+  "version": "AURORA-COMMON-20261230-v4-lean",
+  "status": "HOST_REQUESTED_UPDATED_CHECKS",
+  "rules_version": "henry-2026-12-30-final-1640",
+  "rules_url": "https://app.notion.com/p/4461dd2a907781a9b7b0c22154f2c29b",
+  "base_time": "2027-01-03T09:00:00+09:00",
+  "initial_cash_krw": "5000000",
+  "final_krw_tolerance": "1",
+  "baseline": {
+    "version": "AURORA-COMMON-DRAFT-20261229-v3-lean",
+    "commit": "d4795f72ea5e7c5bc95c3db208cf7b09bfc90aa8",
+    "sha256": "40b4bf284f9ccf9c48bac33d5aed4c4ed9c323478c5dfa24d64ca744efd5fc33",
+    "retained_ids": [
+      "spot-cash-and-inventory",
+      "spot-depth-no-reuse",
+      "one-leg-unwind",
+      "quote-freshness-and-pair-skew",
+      "contract-floor",
+      "long-funding",
+      "short-funding",
+      "forced-liquidation-explicit-credit",
+      "fixed-minute-normal",
+      "fallback-after-documented-server-failure"
+    ],
+    "replaced_ids": [
+      "transfer-lock-and-fee",
+      "fixed-minute-at-60s-plus-1ms",
+      "daily-rank-flip"
+    ],
+    "previous_pass_valid": true,
+    "independent_delta_only_submission": true,
+    "legacy_fixture_unchanged": true
+  },
+  "retained_spot_cases": [
+    {
+      "id": "spot-cash-and-inventory",
+      "books": {
+        "u1": {
+          "venue": "upbit",
+          "ts": 0,
+          "receipt": 1,
+          "bid": "99000",
+          "ask": "100000",
+          "depth": "100"
+        },
+        "u2": {
+          "venue": "upbit",
+          "ts": 3,
+          "receipt": 4,
+          "bid": "99000",
+          "ask": "100000",
+          "depth": "100"
+        },
+        "expensive": {
+          "venue": "upbit",
+          "ts": 6,
+          "receipt": 7,
+          "bid": "5999999",
+          "ask": "6000000",
+          "depth": "100"
+        }
+      },
+      "actions": [
+        {
+          "op": "spot",
+          "book": "u1",
+          "side": "sell",
+          "qty": "1",
+          "at": 2,
+          "signal": -1,
+          "blocked": true
+        },
+        {
+          "op": "spot",
+          "book": "u1",
+          "side": "buy",
+          "qty": "1",
+          "at": 2,
+          "signal": -1,
+          "gross": "100000",
+          "cost": "100"
+        },
+        {
+          "op": "spot",
+          "book": "u2",
+          "side": "sell",
+          "qty": "1",
+          "at": 5,
+          "signal": 2,
+          "gross": "99000",
+          "cost": "99"
+        },
+        {
+          "op": "spot",
+          "book": "expensive",
+          "side": "buy",
+          "qty": "1",
+          "at": 8,
+          "signal": 5,
+          "blocked": true
+        }
+      ],
+      "expected_balances": {
+        "upbit/KRW": "4998801"
+      },
+      "expected_final_cash_krw": "4998801",
+      "expected_final_pnl_krw": "-1199"
+    },
+    {
+      "id": "spot-depth-no-reuse",
+      "books": {
+        "u1": {
+          "venue": "upbit",
+          "ts": 0,
+          "receipt": 1,
+          "bid": "99000",
+          "ask": "100000",
+          "depth": "10"
+        },
+        "u2": {
+          "venue": "upbit",
+          "ts": 3,
+          "receipt": 4,
+          "bid": "99000",
+          "ask": "100000",
+          "depth": "10"
+        }
+      },
+      "actions": [
+        {
+          "op": "spot",
+          "book": "u1",
+          "side": "buy",
+          "qty": "1.1",
+          "at": 2,
+          "signal": -1,
+          "blocked": true
+        },
+        {
+          "op": "spot",
+          "book": "u1",
+          "side": "buy",
+          "qty": "0.6",
+          "at": 2,
+          "signal": -1,
+          "gross": "60000",
+          "cost": "60"
+        },
+        {
+          "op": "spot",
+          "book": "u1",
+          "side": "buy",
+          "qty": "0.4",
+          "at": 2,
+          "signal": -1,
+          "gross": "40000",
+          "cost": "40"
+        },
+        {
+          "op": "spot",
+          "book": "u1",
+          "side": "buy",
+          "qty": "0.1",
+          "at": 2,
+          "signal": -1,
+          "blocked": true
+        },
+        {
+          "op": "spot",
+          "book": "u2",
+          "side": "buy",
+          "qty": "0.1",
+          "at": 5,
+          "signal": 2,
+          "gross": "10000",
+          "cost": "10"
+        },
+        {
+          "op": "spot",
+          "book": "u1",
+          "side": "buy",
+          "qty": "0.1",
+          "at": 6,
+          "signal": -1,
+          "blocked": true
+        }
+      ],
+      "expected_balances": {
+        "upbit/KRW": "4889890",
+        "upbit/BTC": "1.1"
+      },
+      "expected_final_cash_krw": "4889890"
+    },
+    {
+      "id": "one-leg-unwind",
+      "books": {
+        "u1": {
+          "venue": "upbit",
+          "ts": 0,
+          "receipt": 1,
+          "bid": "99000",
+          "ask": "100000",
+          "depth": "100"
+        },
+        "b1": {
+          "venue": "bithumb",
+          "ts": 0,
+          "receipt": 1,
+          "bid": "105000",
+          "ask": "106000",
+          "depth": "100"
+        },
+        "u2": {
+          "venue": "upbit",
+          "ts": 3,
+          "receipt": 4,
+          "bid": "97000",
+          "ask": "98000",
+          "depth": "100"
+        }
+      },
+      "actions": [
+        {
+          "op": "pair",
+          "left": "u1",
+          "right": "b1",
+          "at": 2,
+          "signal": -1
+        },
+        {
+          "op": "spot",
+          "book": "u1",
+          "side": "buy",
+          "qty": "1",
+          "at": 2,
+          "signal": -1,
+          "gross": "100000",
+          "cost": "100"
+        },
+        {
+          "op": "spot",
+          "book": "b1",
+          "side": "sell",
+          "qty": "1",
+          "at": 2,
+          "signal": -1,
+          "blocked": true
+        },
+        {
+          "op": "spot",
+          "book": "u2",
+          "side": "sell",
+          "qty": "1",
+          "at": 5,
+          "signal": 2,
+          "gross": "97000",
+          "cost": "97"
+        }
+      ],
+      "expected_balances": {
+        "upbit/KRW": "4996803"
+      },
+      "expected_final_cash_krw": "4996803",
+      "expected_final_pnl_krw": "-3197"
+    },
+    {
+      "id": "quote-freshness-and-pair-skew",
+      "books": {
+        "u1": {
+          "venue": "upbit",
+          "ts": 0,
+          "receipt": 1,
+          "bid": "99000",
+          "ask": "100000",
+          "depth": "100"
+        },
+        "b2": {
+          "venue": "bithumb",
+          "ts": 2,
+          "receipt": 3,
+          "bid": "105000",
+          "ask": "106000",
+          "depth": "100"
+        },
+        "b3": {
+          "venue": "bithumb",
+          "ts": 3,
+          "receipt": 4,
+          "bid": "105000",
+          "ask": "106000",
+          "depth": "100"
+        },
+        "u_lag": {
+          "venue": "upbit",
+          "ts": 0,
+          "receipt": 4,
+          "bid": "99000",
+          "ask": "100000",
+          "depth": "100"
+        }
+      },
+      "actions": [
+        {
+          "op": "spot",
+          "book": "u1",
+          "side": "buy",
+          "qty": "1",
+          "at": 2,
+          "signal": 1,
+          "blocked": true
+        },
+        {
+          "op": "pair",
+          "left": "u1",
+          "right": "b2",
+          "at": 4,
+          "signal": -1
+        },
+        {
+          "op": "pair",
+          "left": "u1",
+          "right": "b3",
+          "at": 5,
+          "signal": -1,
+          "blocked": true
+        },
+        {
+          "op": "pair",
+          "left": "u_lag",
+          "right": "b3",
+          "at": 5,
+          "signal": -1
+        },
+        {
+          "op": "spot",
+          "book": "u1",
+          "side": "buy",
+          "qty": "1",
+          "at": 6,
+          "signal": -1,
+          "blocked": true
+        }
+      ],
+      "expected_balances": {
+        "upbit/KRW": "5000000"
+      },
+      "expected_final_cash_krw": "5000000",
+      "expected_final_pnl_krw": "0"
+    }
+  ],
+  "retained_derivative_cases": [
+    {
+      "id": "contract-floor",
+      "op": "contracts",
+      "requested": "0.037",
+      "unit": "0.01",
+      "lot": "1",
+      "min": "1",
+      "max": "100",
+      "leverage": "8",
+      "max_leverage": "20",
+      "mmr": "0.005",
+      "expected_quantity": "0.03"
+    },
+    {
+      "id": "long-funding",
+      "op": "funding",
+      "side": 1,
+      "qty": "2",
+      "mark": "100",
+      "realized_rate": "0.001",
+      "fx": "1345",
+      "expected_usdt": "-0.2",
+      "expected_krw": "-269"
+    },
+    {
+      "id": "short-funding",
+      "op": "funding",
+      "side": -1,
+      "qty": "2",
+      "mark": "100",
+      "realized_rate": "0.001",
+      "fx": "1345",
+      "expected_usdt": "0.2",
+      "expected_krw": "269"
+    },
+    {
+      "id": "forced-liquidation-explicit-credit",
+      "op": "liquidation",
+      "side": 1,
+      "qty": "2",
+      "entry": "500",
+      "mark": "450",
+      "margin": "100",
+      "mmr": "0.005",
+      "close_fee_rate": "0.001",
+      "accrued_funding": "-1",
+      "expected_trigger": true,
+      "entry_cost_usdt": "1",
+      "settlement_credit_usdt": "0",
+      "settlement_confirmed": true,
+      "fx": "1250",
+      "expected_cash_krw": "4873750",
+      "expected_pnl_krw": "-126250"
+    }
+  ],
+  "retained_fx_cases": [
+    {
+      "id": "fixed-minute-normal",
+      "finalized_ms": 2000,
+      "primary": {
+        "status": 200,
+        "requested_ms": 100,
+        "received_ms": 2000,
+        "candle_start_ms": -60000,
+        "rate": "1345"
+      },
+      "expected_rate": "1345"
+    },
+    {
+      "id": "fallback-after-documented-server-failure",
+      "finalized_ms": 20000,
+      "primary": {
+        "status": 503,
+        "requested_ms": 100,
+        "received_ms": 10000,
+        "candle_start_ms": -60000,
+        "rate": "1345"
+      },
+      "expected_rate": "1345",
+      "fallback": {
+        "status": 200,
+        "requested_ms": 11000,
+        "received_ms": 20000,
+        "candle_start_ms": -60000,
+        "rate": "1345"
+      }
+    }
+  ],
+  "delta_cases": [
+    {
+      "id": "v4-fee-final-table",
+      "op": "fee_table",
+      "notional": "100000",
+      "extra_rate": "0.0005",
+      "rows": [
+        {
+          "venue": "upbit",
+          "kind": "spot",
+          "quote": "KRW",
+          "official_rate": "0.0005",
+          "expected_standard": "50",
+          "expected_total": "100"
+        },
+        {
+          "venue": "bithumb",
+          "kind": "spot",
+          "quote": "KRW",
+          "official_rate": "0.0004",
+          "expected_standard": "40",
+          "expected_total": "90"
+        },
+        {
+          "venue": "coinone",
+          "kind": "spot",
+          "quote": "KRW",
+          "official_rate": "0",
+          "expected_standard": "0",
+          "expected_total": "50"
+        },
+        {
+          "venue": "digitalx",
+          "kind": "spot",
+          "quote": "KRW",
+          "official_rate": "0",
+          "expected_standard": "0",
+          "expected_total": "50"
+        },
+        {
+          "venue": "binance",
+          "kind": "spot",
+          "quote": "USDT",
+          "official_rate": "0.001",
+          "expected_standard": "100",
+          "expected_total": "150"
+        },
+        {
+          "venue": "okx",
+          "kind": "linear_perpetual",
+          "quote": "USDT",
+          "official_rate": "0.0005",
+          "expected_standard": "50",
+          "expected_total": "100"
+        },
+        {
+          "venue": "gate",
+          "kind": "linear_perpetual",
+          "quote": "USDT",
+          "official_rate": "0.0008",
+          "expected_standard": "80",
+          "expected_total": "130"
+        }
+      ]
+    },
+    {
+      "id": "v4-transfer-15m-fee",
+      "op": "transfer",
+      "network": "SYNTHETIC",
+      "src": "upbit",
+      "dest": "bithumb",
+      "asset": "BTC",
+      "buy_price_krw": "100000",
+      "sell_price_krw": "110000",
+      "qty": "2",
+      "deposit_min": "0.001",
+      "withdrawal_min": "0.001",
+      "depth": "100",
+      "depart_seconds": 3,
+      "early_arrival_seconds": 902,
+      "arrival_seconds": 903,
+      "asset_usdt_price": "200",
+      "unavailable_usdt_fee": "2",
+      "expected_fee_asset": "0.01",
+      "expected_locked": "1.99",
+      "expected_source_cash": "4799800",
+      "expected_sell_gross": "218900",
+      "expected_sell_cost": "197.01",
+      "expected_destination_cash": "218702.99",
+      "expected_final_cash_krw": "5018502.99",
+      "expected_pnl_krw": "18502.99",
+      "official_zero_fee": "0",
+      "expected_net_if_official_zero": "2"
+    },
+    {
+      "id": "v4-mmr-official-vs-2-5",
+      "op": "margin",
+      "trade_venue": "binance",
+      "price_venue": "okx",
+      "symbol": "SYNTH/USDT",
+      "entry": "100",
+      "mark": "97",
+      "qty": "10",
+      "margin": "50",
+      "leverage": "20",
+      "max_leverage": "100",
+      "liquidation_fee_rate": "0.0005",
+      "funding": "0",
+      "official_mmr": "0.004",
+      "official_deduction": "0",
+      "fallback_rate": "0.025",
+      "expected_notional": "970",
+      "expected_fallback_maintenance": "24.25",
+      "expected_official_maintenance": "3.88",
+      "expected_reserve": "0.485",
+      "expected_equity": "20",
+      "expected_fallback_trigger": true,
+      "expected_official_trigger": false,
+      "published_at": "2027-01-03T15:00:00+09:00",
+      "before_effective": "2027-01-04T08:59:59+09:00",
+      "effective": "2027-01-04T09:00:00+09:00",
+      "expected_rate_before": "0.025",
+      "expected_rate_after": "0.004"
+    },
+    {
+      "id": "v4-fx-final-selection",
+      "op": "fx_selection",
+      "settlement_amount_usdt": "100",
+      "scenarios": [
+        {
+          "name": "execution-no-lookahead-prior-gap",
+          "mode": "execution",
+          "steps": [
+            {
+              "kind": "fx",
+              "receive_s": 61,
+              "offsets": [
+                0,
+                1
+              ],
+              "rates": [
+                "1400",
+                "1500"
+              ],
+              "expected_selection": null
+            },
+            {
+              "kind": "prior",
+              "receive_s": 62,
+              "offsets": [
+                -2
+              ],
+              "rates": [
+                "1390"
+              ],
+              "expected_selection": "prior_upbit",
+              "expected_offset": -2,
+              "expected_rate": "1390",
+              "expected_krw": "139000"
+            }
+          ]
+        },
+        {
+          "name": "valuation-earliest-successor",
+          "mode": "valuation",
+          "steps": [
+            {
+              "kind": "fx_eval",
+              "receive_s": 121,
+              "offsets": [
+                2,
+                1
+              ],
+              "rates": [
+                "1501",
+                "1500"
+              ],
+              "expected_selection": "successor",
+              "expected_offset": 1,
+              "expected_rate": "1500",
+              "expected_krw": "150000"
+            }
+          ]
+        },
+        {
+          "name": "valuation-original-first",
+          "mode": "valuation",
+          "steps": [
+            {
+              "kind": "fx_eval",
+              "receive_s": 121,
+              "offsets": [
+                2,
+                0,
+                1
+              ],
+              "rates": [
+                "1501",
+                "1400",
+                "1500"
+              ],
+              "expected_selection": "original",
+              "expected_offset": 0,
+              "expected_rate": "1400",
+              "expected_krw": "140000"
+            }
+          ]
+        },
+        {
+          "name": "valuation-all-five-missing-prior",
+          "mode": "valuation",
+          "steps": [
+            {
+              "kind": "fx_eval",
+              "receive_s": 360,
+              "offsets": [],
+              "rates": [],
+              "expected_selection": null
+            },
+            {
+              "kind": "prior",
+              "receive_s": 361,
+              "offsets": [
+                -3
+              ],
+              "rates": [
+                "1385"
+              ],
+              "expected_selection": "prior_upbit",
+              "expected_offset": -3,
+              "expected_rate": "1385",
+              "expected_krw": "138500"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v4-mdd-pending-included",
+      "op": "mdd",
+      "rank_case": {
+        "id": "daily-rank-flip",
+        "duration_hours": 24,
+        "fx": "1400",
+        "competitors": [
+          {
+            "name": "A",
+            "daily_nav": "4900000",
+            "hourly_overrides": {},
+            "end_nav": "5040000",
+            "expected_mdd": "2"
+          },
+          {
+            "name": "B",
+            "daily_nav": "5000000",
+            "hourly_overrides": {
+              "1": "4950000"
+            },
+            "end_nav": "5000000",
+            "expected_mdd": "1"
+          }
+        ],
+        "expected_order": [
+          "B",
+          "A"
+        ]
+      },
+      "pending_case": {
+        "duration_hours": 2,
+        "observations": [
+          {
+            "offset_h": 0,
+            "kind": "start",
+            "nav_krw": "5000000",
+            "fx": "1400"
+          },
+          {
+            "offset_h": 1,
+            "kind": "hourly",
+            "nav_krw": "4900000",
+            "fx": null
+          },
+          {
+            "offset_h": 2,
+            "kind": "end",
+            "nav_krw": "5040000",
+            "fx": "1400"
+          }
+        ],
+        "expected_mdd_pct": "2",
+        "expected_pending_included": true
+      }
+    }
+  ],
+  "notes": "The v4 package comprises 10 unchanged baseline cases plus 5 grouped amended calculation cases. Existing v3 independent results are preserved and only delta 5 need new submission; no new mandatory live/synthetic strategy or real execution requirements. v3 replaced cases remain historical, not operational parameters. Inputs are synthetic. Official eligibility/audit is separate."
+}

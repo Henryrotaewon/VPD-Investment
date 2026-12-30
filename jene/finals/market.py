@@ -204,11 +204,18 @@ def build_prior_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
 
 
 def describe_eval_fx_candidates(rows: list[dict], ref_ms: int, recv_ms: int) -> list[dict]:
-    """ref_ms(분 경계) 직전 원래 분봉(k=0)과 이어지는 1분봉 5개(k=1..5)의 수신 가능 여부
-    (평가 5분 예외 · 2026-12-30 11:06 KST)를 투명하게 목록화한다."""
+    """ref_ms(분 경계) 직전 원래 분봉(k=0)과 이어지는 1분봉 5개(k=1..5)의 수신 가능 여부.
+
+    2026-12-30 16:40 최종 매매원칙 3-4 (공식 간소화 공통시험 v4 · 평가):
+    - 평가는 원래 분봉(k=0)과 이어지는 1분봉 5개(k=1..5)를 모두 검토한다.
+    - 각 분봉은 끝난 뒤(end_ms <= recv_ms) 수신할 수 있고, 다섯 번째 봉 종료 뒤 60초
+      (기준 분 경계 + 360초)까지 허용한다(개별 봉별 종료+60초 마감은 두지 않는다 — v4 확정 해석).
+    - 확정 전 원래 분봉이 들어오면 원래 분봉을 우선한다(k=0). 아니면 시간이 가장 빠른(offset 최소) 완료 분봉.
+    """
     ref_ms = int(ref_ms)
     recv_ms = int(recv_ms)
     bucket = fx_expected_bucket_end_ms(ref_ms)
+    window_end = fx_eval_window_end_ms(ref_ms)
     out: list[dict] = []
     for r in rows or []:
         c = _parse_candle_row(r)
@@ -220,31 +227,30 @@ def describe_eval_fx_candidates(rows: list[dict], ref_ms: int, recv_ms: int) -> 
         k = diff // 60_000
         if k < 0 or k > FX_EVAL_FALLBACK_CANDLES:
             continue
-        if k == 0:
-            deadline = ref_ms + FX_GRACE_MS
-            reason_ok = (recv_ms <= deadline)
-            reason = "ok_primary_within_60s" if reason_ok else "primary_deadline_missed"
+        if c["end_ms"] > recv_ms:
+            valid, reason = False, "candle_not_completed_yet"
+        elif recv_ms > window_end:
+            valid, reason = False, "eval_window_closed"
+        elif k == 0:
+            valid = True
+            reason = ("ok_primary_within_60s" if recv_ms <= ref_ms + FX_GRACE_MS
+                      else "ok_primary_before_finalization")
         else:
-            deadline = c["end_ms"] + FX_GRACE_MS
-            if c["end_ms"] > recv_ms:
-                reason_ok, reason = False, "candle_not_completed_yet"
-            elif recv_ms > deadline:
-                reason_ok, reason = False, "fallback_deadline_missed"
-            else:
-                reason_ok, reason = True, "ok_eval_fallback_within_candle_end_plus_60s"
+            valid, reason = True, "ok_eval_fallback_within_window"
         out.append({"fx_candle_offset_min": int(k), "fx_candle_start_ms": c["start_ms"],
                     "fx_candle_end_ms": c["end_ms"], "fx_krw": c["fx_krw"],
-                    "deadline_ms": int(deadline), "valid": bool(reason_ok), "reason": reason,
+                    "deadline_ms": int(window_end), "valid": bool(valid), "reason": reason,
                     "candle_date_time_kst": c["candle_date_time_kst"], "candle_ts_ms": c["candle_ts_ms"]})
     out.sort(key=lambda x: x["fx_candle_offset_min"])
     return out
 
 
 def select_eval_fx_candle(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
-    """평가 전용 5분 예외: 원래 분봉(k=0)을 60초 안에 받았으면 그것을, 아니면 이어지는 1분봉
-    5개(k=1..5) 가운데 시간이 가장 빠른(offset 최소) 유효 수신 분봉을 고른다.
+    """평가 전용 환율 분봉 선택 (2026-12-30 16:40 최종 매매원칙 3-4 · v4):
+    원래 분봉(k=0)이 확정 전에 들어왔으면 그것을(60초 이후라도 확정 전이면 우선),
+    아니면 이어지는 1분봉 5개(k=1..5) 가운데 시간이 가장 빠른(offset 최소) 완료 분봉을 고른다.
 
-    - 각 분봉 k>=1은 '끝난 뒤 60초'까지 받을 수 있다(다섯 번째 봉 종료 + 60초 = 기준 분 경계 + 360초).
+    - 각 분봉은 끝난 뒤 수신할 수 있고, 다섯 번째 봉 종료 뒤 60초(기준 분 경계 + 360초)까지 허용한다.
     - 아직 끝나지 않은 분봉(end > recv_ms)과 기한이 지난 분봉은 고르지 않는다.
     - 확정 후 불변은 호출 측(engine.settle_fx_holds가 보류 목록에서 제거)이 보장한다.
     """
@@ -255,7 +261,7 @@ def select_eval_fx_candle(rows: list[dict], ref_ms: int, recv_ms: int) -> dict |
 
 
 def build_eval_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
-    """평가 전용 환율 메타(2026-12-30 11:06 KST 평가 5분 예외). 매매 체결에는 절대 쓰지 않는다."""
+    """평가 전용 환율 메타(2026-12-30 16:40 최종 매매원칙 3-4 · v4). 매매 체결에는 절대 쓰지 않는다."""
     best = select_eval_fx_candle(rows, ref_ms, recv_ms)
     if best is None:
         return None
@@ -288,8 +294,11 @@ def build_eval_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
                         "fx_candle_slot": slot, "fx_candle_offset_min": k,
                         "fx_primary_candle_start_ms": bucket - 60_000,
                         "fx_primary_candle_end_ms": bucket,
-                        "candle_deadline_ms": best.get("deadline_ms"),
+                        "eval_window_end_ms": fx_eval_window_end_ms(ref_ms),
+                        "candidate_reason": best.get("reason"),
+                        "primary_arrived_after_60s_before_finalization": bool(k == 0 and recv_ms > ref_ms + FX_GRACE_MS),
                         "fx_eval_rule": FX_EVAL_POLICY,
+                        "v4_rule": "2026-12-30 16:40 최종 매매원칙 3-4: 원래 분봉 우선(확정 전) · 이어지는 1분봉 5개 중 가장 빠른 완료 분봉 · 다섯째 종료+60초까지",
                         "eval_exception_2026_12_30_1106": (k >= 1),
                         "for_trade_conversion": False},
     }
