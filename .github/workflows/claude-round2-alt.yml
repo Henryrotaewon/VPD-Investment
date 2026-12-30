@@ -57,6 +57,19 @@ jobs:
       - run: python3 claude_round2/research/alt/books4.py b6 2400 || true
       - uses: actions/upload-artifact@v4
         with: {name: four_6, path: b6, retention-days: 30}
+  hist:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'hist')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: {s: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/hist15.py ${{ matrix.s }} 12 hist_${{ matrix.s }}.npz
+      - uses: actions/upload-artifact@v4
+        with: {name: 'hist_${{ matrix.s }}', path: 'hist_${{ matrix.s }}.npz', retention-days: 30}
   candles:
     needs: plan
     if: contains(needs.plan.outputs.what, 'candles')
