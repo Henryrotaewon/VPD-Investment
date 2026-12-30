@@ -1,0 +1,90 @@
+{
+ "dry_run": true,
+ "book": {
+  "n": 1,
+  "prev": "50292a9514c9c04bff25969b4e7bf71b443e2f87def3f6aa94ee4cc6e05c73c1",
+  "bal": {
+   "upbit": {
+    "KRW": 5000000.0
+   }
+  },
+  "transit": [],
+  "pos": {},
+  "used": {},
+  "wiped": false
+ },
+ "bot": {
+  "round": 1,
+  "started": 1798627500000,
+  "end": 1798628400000,
+  "status": "running",
+  "goal_at": null,
+  "trade": null,
+  "hour": null,
+  "due": [],
+  "fx": {
+   "rate": null,
+   "source": null,
+   "used": "아직 받은 분봉이 없음",
+   "candle_close_kst": null,
+   "status": "잠정",
+   "basis_kst": "2026-12-30T19:47:23.011+09:00",
+   "fixed_close_kst": "2026-12-30T19:47:00.000+09:00"
+  },
+  "marked": 1798627500000,
+  "closed": false,
+  "peak": 5000000.0,
+  "mdd": 0.0,
+  "live_peak": 5000000.0,
+  "live_mdd": 0.0,
+  "equity": 5000000,
+  "base": [
+   5000000.0,
+   0.0
+  ],
+  "tail": [
+   {
+    "no": 1,
+    "vals": [
+     5000000.0
+    ],
+    "count": true,
+    "done": false
+   }
+  ],
+  "wait": [
+   {
+    "no": 1,
+    "basis": "시작",
+    "at": 1798627500000,
+    "ledger_n": 1,
+    "closes": {},
+    "how": "현금만 있어 호가가 필요 없음",
+    "krw": 5000000.0,
+    "per": 0.0,
+    "quotes": {}
+   }
+  ],
+  "fills": [],
+  "marks": 1,
+  "end_fx": null,
+  "over": null,
+  "late": null,
+  "by": {
+   "upbit": 5000000
+  },
+  "equity_at": 1798627643011,
+  "csv": 1798627643011,
+  "scan": null,
+  "orders": 0,
+  "strategy": "r2-v1",
+  "desk": {
+   "top": 0,
+   "done": {},
+   "alts": {},
+   "prev": {},
+   "tries": {}
+  },
+  "known": []
+ }
+}
