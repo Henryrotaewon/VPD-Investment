@@ -32,9 +32,9 @@
       "scenes": [
         {
           "name": "execution-no-lookahead-prior-gap",
-          "computed_selection": "original",
-          "computed_offset": 0,
-          "computed_krw": 140000.0,
+          "computed_selection": "prior_upbit",
+          "computed_offset": -2,
+          "computed_krw": 139000.0,
           "expected_selection": "prior_upbit",
           "expected_offset": -2,
           "expected_krw": 139000.0

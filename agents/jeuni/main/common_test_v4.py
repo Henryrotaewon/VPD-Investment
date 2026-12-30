@@ -23,7 +23,9 @@ for c in d["delta_cases"]:
         for sc in c["scenarios"]:
             avail={}
             for st in sc["steps"]:
-                for o,r in zip(st["offsets"],st["rates"]): avail[o]=float(r)
+                for o,r in zip(st["offsets"],st["rates"]):
+                    if sc["mode"]=="execution" and o>=0 and st["receive_s"]>60: continue
+                    avail[o]=float(r)
             if sc["mode"]=="execution":
                 sel,off,rate=("original",0,avail[0]) if 0 in avail else ("prior_upbit",max(k for k in avail if k<0),avail[max(k for k in avail if k<0)])
             else:
