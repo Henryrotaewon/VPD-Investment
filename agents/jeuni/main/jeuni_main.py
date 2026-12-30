@@ -106,7 +106,7 @@ def _last_completed_1m_close(base, target_end=None):
     raise ValueError("provisional_hold: fixed candle missing")
 
 
-def usdt_krw(target_end=None):
+def usdt_krw(target_end=None, on_wait=None):
     """USDT/KRW: 직전 완료 업비트 KRW-USDT 1분봉 종가 고정.
     빗썸은 업비트 장애(HTTP 오류) 증빙 시에만 사용."""
     target_end = target_end or now().replace(tzinfo=None, second=0, microsecond=0)
@@ -117,6 +117,7 @@ def usdt_krw(target_end=None):
         import time as _t
         deadline = now().replace(second=0, microsecond=0).timestamp() + 60
         while _t.time() < deadline:
+            if on_wait: on_wait()
             _t.sleep(5)
             try:
                 return _last_completed_1m_close("https://api.upbit.com", target_end)
@@ -230,7 +231,9 @@ def equity(st, fx=None):
 
 def record_equity(st, fx=None):
     if fx is None:
-        try: fx, _src = usdt_krw_eval()
+        try:
+            fx, src = usdt_krw_eval(on_wait=lambda: manage_lev(st, None))
+            log_event({"type": "fx_eval", "rate": fx, "source": src})
         except Exception: fx = st.get("last_fx")
     eq = equity(st, fx)
     st["peak_equity"] = max(st["peak_equity"], eq)
@@ -555,7 +558,7 @@ ARB_PAIRS = [("bithumb", "upbit"), ("upbit", "bithumb"),
 
 def step(st):
     try:
-        fx = usdt_krw()
+        fx = usdt_krw(on_wait=lambda: manage_lev(st, None))
     except Exception as e:
         # 60초 유예 내 같은 고정 분봉 재수신 시도 후 잠정 보류 기록.
         # 환율을 못 받아도 선물 청산 확인은 계속 수행한다.
@@ -564,6 +567,7 @@ def step(st):
         target_end = now().replace(tzinfo=None, second=0, microsecond=0)
         deadline = now().replace(second=0, microsecond=0).timestamp() + 60
         while _t.time() < deadline:
+            if on_wait: on_wait()
             _t.sleep(5)
             try:
                 fx = usdt_krw(target_end); break  # 같은 고정 분봉만 재수신
@@ -644,28 +648,31 @@ def selftest():
     return all(p for _, p in results)
 
 
-def usdt_krw_eval(target_end=None):
-    """평가 전용 환율 (2026-12-30 11:06 결정): 원래 분봉을 60초 안에 받으면
-    그 종가, 못 받으면 이어지는 1분봉 5개 중 가장 빠른 분봉 종가로 확정.
-    5개 모두 못 받았을 때만 보류. 매매 체결 환산에는 사용 금지."""
-    try:
-        return _last_completed_1m_close("https://api.upbit.com", target_end), "original"
-    except Exception:
-        pass  # 이어지는 5개 확인 후 앞선 분봉
-    candles = get("https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10")
-    now_kst = now().replace(tzinfo=None)
-    base = target_end or now_kst.replace(second=0, microsecond=0)
-    cands = []
-    for c in candles:
-        start = datetime.fromisoformat(c["candle_date_time_kst"])
-        end = start + timedelta(minutes=1)
-        if base < end <= base + timedelta(minutes=5) and end <= now_kst:
-            cands.append((end, float(c["trade_price"])))
-    if cands:
-        end, px = min(cands)
-        log_event({"type": "fx_eval_fallback", "candle_end": end.isoformat(), "rate": px})
-        return px, f"fallback_{end.isoformat()}"
-    return _prior_candle_close(target_end), "prior_candle"
+def usdt_krw_eval(target_end=None, on_wait=None):
+    """평가 환율: 원래 분봉(60초), 이어지는 5개 중 가장 빠른 것, 앞선 분봉 순서."""
+    import time as _t
+    target_end = target_end or now().replace(tzinfo=None, second=0, microsecond=0)
+    while True:
+        elapsed = (now().replace(tzinfo=None) - target_end).total_seconds()
+        closes = {}
+        try:
+            for c in get("https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10"):
+                end = datetime.fromisoformat(c["candle_date_time_kst"]) + timedelta(minutes=1)
+                closes[end] = float(c["trade_price"])
+        except Exception:
+            pass
+        if elapsed <= 60 and target_end in closes:
+            return closes[target_end], "original"
+        if elapsed >= 60:
+            for k in range(1, 6):
+                end = target_end + timedelta(minutes=k)
+                if end in closes and elapsed >= k * 60:
+                    return closes[end], f"next_{k}"
+        if elapsed >= 360:
+            return _prior_candle_close(target_end), "prior_candle"
+        if on_wait:
+            on_wait()
+        _t.sleep(5)
 
 
 def _prior_candle_close(target_end=None):
