@@ -5,49 +5,49 @@
  "mode": "paper",
  "dry_run": true,
  "note": "예행 기록이며 대회 성적이 아님",
- "updated_at": "2026-12-30T19:13:21.587+09:00",
- "started_at": "2026-12-30T19:12:00.000+09:00",
- "ends_at": "2026-12-30T19:19:00.000+09:00",
+ "updated_at": "2026-12-30T19:19:03.056+09:00",
+ "started_at": "2026-12-30T19:19:00.000+09:00",
+ "ends_at": "2026-12-30T19:26:00.000+09:00",
  "status": "running",
  "goal_reached_kst": null,
  "start_krw": 5000000,
- "equity_krw": 5000000,
- "return_pct": 0.0,
- "max_drawdown_pct": 0.0,
- "max_drawdown_live_pct": 0.0,
+ "equity_krw": 4986303,
+ "return_pct": -0.27,
+ "max_drawdown_pct": 0.27,
+ "max_drawdown_live_pct": 0.27,
  "marks_waiting_fx": 0,
  "funding_waiting": 0,
  "by_place_krw": {
-  "upbit": 5000000
+  "upbit": 4986303
  },
  "positions": [],
  "orders": 0,
- "ledger_lines": 1,
- "ledger_hash": "fc58ea6ca455830f97cd9094d179caf901f80de5bd9f2c95940aeb0e4ec0e8c3",
+ "ledger_lines": 2,
+ "ledger_hash": "c80b3c9a16341ab130980224231733c3cae44a963155635b61792085d9e27384",
  "usdtkrw": {
   "rate": 1345.0,
   "source": "upbit KRW-USDT 1분봉 종가",
   "used": "원래 분봉",
-  "fixed_close_kst": "2026-12-30T19:13:00.000+09:00",
-  "candle_start_kst": "2026-12-30T19:12:00.000+09:00",
-  "candle_close_kst": "2026-12-30T19:13:00.000+09:00",
-  "received_kst": "2026-12-30T19:13:05.723+09:00",
-  "received_ms": 1798625585723,
+  "fixed_close_kst": "2026-12-30T19:19:00.000+09:00",
+  "candle_start_kst": "2026-12-30T19:18:00.000+09:00",
+  "candle_close_kst": "2026-12-30T19:19:00.000+09:00",
+  "received_kst": "2026-12-30T19:19:02.250+09:00",
+  "received_ms": 1798625942250,
   "raw": {
    "market": "KRW-USDT",
-   "candle_date_time_utc": "2026-12-30T10:12:00",
-   "candle_date_time_kst": "2026-12-30T19:12:00",
-   "opening_price": 1346.0,
+   "candle_date_time_utc": "2026-12-30T10:18:00",
+   "candle_date_time_kst": "2026-12-30T19:18:00",
+   "opening_price": 1345.0,
    "high_price": 1346.0,
    "low_price": 1345.0,
    "trade_price": 1345.0,
-   "timestamp": 1798625579565,
-   "candle_acc_trade_price": 149632263.15891024,
-   "candle_acc_trade_volume": 111226.797641,
+   "timestamp": 1798625939497,
+   "candle_acc_trade_price": 20590981.22672065,
+   "candle_acc_trade_volume": 15303.00986757,
    "unit": 1
   },
   "status": "확정",
-  "basis_kst": "2026-12-30T19:13:16.586+09:00"
+  "basis_kst": "2026-12-30T19:19:04.299+09:00"
  },
  "last_scan": null,
  "strategy": {
@@ -73,7 +73,5 @@
   "entry_seconds": 90,
   "max_impact": 0.005
  },
- "notes": [
-  "전송 보류: 입출금 확인 기록의 기한이 아님 (2026-12-30T19:50:00+09:00 ~ 2026-12-31T19:50:00+09:00)"
- ]
+ "notes": []
 }
