@@ -164,15 +164,16 @@ class CoreSpotTest(unittest.TestCase):
         self.assertEqual(cm2.exception.code, "INSUFFICIENT_COIN")
         self.assertAlmostEqual(b.asset_balance("upbit", "KRW"), 100_000.0)  # 변동 없음
 
-    def test_bithumb_fee_025pct(self):
+    def test_bithumb_fee_004pct(self):
+        # 2026-12-30 15:48 KST 국내 원화마켓 할인 요율 변경: 빗썸 0.25% → 0.04% + 추가 비용 0.05% = 합계 편도 0.09%
         b = new_book(1_000_000, venue="bithumb")
         qs = QuoteBook()
         qs.put(q("bithumb", "KRW-X", "spot", [[100_000, 1000]], [[99_000, 1000]]))
         row = b.spot_buy("bithumb", "KRW-X", 9, qs, T0, FX)
-        self.assertAlmostEqual(row["total_cost"], 900_000 * 1.003)
+        self.assertAlmostEqual(row["total_cost"], 900_000 * 1.0009)
         row2 = b.spot_sell("bithumb", "KRW-X", 9, qs, T0, FX)
-        self.assertAlmostEqual(row2["proceeds"], 891_000 * 0.997)
-        self.assertAlmostEqual(b.asset_balance("bithumb", "KRW"), 1_000_000 - 900_000 * 1.003 + 891_000 * 0.997, places=5)
+        self.assertAlmostEqual(row2["proceeds"], 891_000 * 0.9991)
+        self.assertAlmostEqual(b.asset_balance("bithumb", "KRW"), 1_000_000 - 900_000 * 1.0009 + 891_000 * 0.9991, places=5)
 
 
 class CorePerpTest(unittest.TestCase):
@@ -422,9 +423,20 @@ class StrategyFilterTest(unittest.TestCase):
     def test_fee_config_matches_confirmed_table(self):
         f = self.cfg["fees"]
         self.assertEqual(f["upbit_krw_taker_pct"], 0.05)
-        self.assertEqual(f["bithumb_krw_taker_pct"], 0.25)
+        self.assertEqual(f["bithumb_krw_taker_pct"], 0.04)  # 2026-12-30 15:48 KST 변경(기존 0.25%)
         self.assertEqual(f["okx_usdt_swap_taker_pct"], 0.05)
         self.assertEqual(f["extra_cost_pct_per_side"], 0.05)
+        # 2026-12-30 15:48 KST 국내 원화마켓 할인 요율: 코드 상수도 같은 값(빗썸 0.04%, 업비트 0.05%, 추가 0.05% 유지)
+        self.assertEqual(core.FEE_RATES["upbit"], 0.0005)
+        self.assertEqual(core.FEE_RATES["bithumb"], 0.0004)
+        self.assertEqual(core.FEE_RATES["okx"], 0.0005)
+        self.assertEqual(core.EXTRA_RATE, 0.0005)
+        # 코인원 0%·디지털엑스 0%는 확정 요율만 기록 — 미검증·미사용이라 계산기 거래소 목록에 넣지 않는다
+        for unused in ("coinone", "digitalx", "korbit"):
+            self.assertNotIn(unused, core.FEE_RATES)
+        self.assertIn("코인원", f["note"])
+        self.assertIn("디지털엑스", f["note"])
+        self.assertIn("support.bithumb.com", f["note"])
         self.assertEqual(self.cfg["quote_rules"]["level_use_fraction"], 0.10)
         self.assertEqual(self.cfg["quote_rules"]["max_entry_age_ms"], 5000)
         self.assertEqual(self.cfg["rounds"]["1"]["start_kst"], "2027-01-03T09:00:00+09:00")

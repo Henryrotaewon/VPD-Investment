@@ -31,7 +31,7 @@ for p in (str(FINALS), str(HERE)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from core import (Book, QuoteBook, Ledger, Reject, make_quote, FEE_RATES, EXTRA_RATE,  # noqa: E402
+from core import (Book, QuoteBook, Ledger, Reject, make_quote, EXTRA_RATE,  # noqa: E402
                   ENTRY_MAX_AGE_MS, ARB_SIMULTANEITY_MS, LEVEL_FRACTION, FX_GRACE_MS,
                   arb_pair_check, floor_step, iso_kst, ts_ms, to_kst)
 import audit as finals_audit  # noqa: E402
@@ -47,6 +47,12 @@ DOC_URL = ("https://raw.githubusercontent.com/Henryrotaewon/MAGI-Microstructure/
 EXPECTED_SHA256 = "40b4bf284f9ccf9c48bac33d5aed4c4ed9c323478c5dfa24d64ca744efd5fc33"
 DEFAULT_FIXTURE = HERE / "v3_lean_fixture.json"
 DEFAULT_OUT = HERE / "v3_lean_result.json"
+
+# 공식 v3 고정 시험(2026-12-29 23:01 확정, 커밋 d4795f72)의 기대값은 빗썸 KRW 0.25% 기준으로 계산됐다.
+# 주최자 확정 2026-12-30 15:48 KST: "이미 제출한 v3 공통 시험은 빗썸 0.25%로 계산한 결과를 그대로 인정하고,
+# 본선 계산기에만 새 요율을 넣습니다." → 본선 계산기(core.FEE_RATES·config.fees)는 빗썸 0.04%이고,
+# 이 고정 v3 어댑터는 제출·인정된 v3 결과(common_test/v3_lean_result.json)를 재현하도록 당시 요율표를 고정한다.
+V3_FEE_RATES = {"upbit": 0.0005, "bithumb": 0.0025, "okx": 0.0005}
 
 TOL_KRW = 1.0          # 최종 원화 금액 허용 오차 1원
 COIN = "BTC"           # 현물 시험 공통 코인 이름(기대 잔고에 BTC 표기)
@@ -107,7 +113,7 @@ def _capacity_10pct(qs: QuoteBook, venue: str, symbol: str, side_name: str) -> f
 def run_spot_case(case: dict, T0: datetime, initial: float, fx_tol: float) -> dict:
     base_ms = ts_ms(T0)
     books: dict = case["books"]
-    b = Book(ledger=Ledger(None))
+    b = Book(ledger=Ledger(None), fee_rates=V3_FEE_RATES)
     b.deposit("upbit", "KRW", initial, T0, reason="v3 공통시험 시작")
     fx_info = _fx(1350.0)
 
@@ -285,7 +291,7 @@ def run_contract_floor(c: dict, T0: datetime) -> dict:
     lev, max_lev, mmr = fnum(c["leverage"]), fnum(c["max_leverage"]), fnum(c["mmr"])
     requested = fnum(c["requested"])
     fx_info = _fx(1350.0)
-    b = Book(ledger=Ledger(None))
+    b = Book(ledger=Ledger(None), fee_rates=V3_FEE_RATES)
     b.deposit("okx", "USDT", 1000.0, T0, reason="v3")
     spec = {"ct_val": unit, "lot_sz": lot, "min_sz": mn, "mmr": mmr, "max_lever": max_lev,
             "lever_checked_ms": ts_ms(T0), "tier": "1", "margin_mode": "isolated"}
@@ -318,7 +324,7 @@ def run_funding(c: dict, T0: datetime) -> dict:
     qty, mark = fnum(c["qty"]), fnum(c["mark"])
     rate, fx = fnum(c["realized_rate"]), fnum(c["fx"])
     fx_info = _fx(fx)
-    b = Book(ledger=Ledger(None))
+    b = Book(ledger=Ledger(None), fee_rates=V3_FEE_RATES)
     b.deposit("okx", "USDT", 1000.0, T0, reason="v3")
     spec = {"ct_val": 1.0, "lot_sz": 1.0, "min_sz": 0.0, "mmr": 0.0125, "max_lever": 50.0,
             "lever_checked_ms": ts_ms(T0), "tier": "1", "margin_mode": "isolated"}
@@ -361,7 +367,7 @@ def run_forced_liquidation(c: dict, T0: datetime) -> dict:
     initial_total = exp_cash - exp_pnl                    # 5,000,000 (시작 500만원 상당, fx 1250)
     fx_info = _fx(fx)
 
-    b = Book(ledger=Ledger(None))
+    b = Book(ledger=Ledger(None), fee_rates=V3_FEE_RATES)
     # 시작: KRW 현금 + (증거금+진입비용) USDT 를 fx 1250 으로 환산한 총액이 500만원
     usdt_start = margin + entry_cost                    # 101 USDT
     krw_start = initial_total - usdt_start * fx         # 4,873,750
@@ -443,7 +449,7 @@ def run_mdd(c: dict, T0: datetime) -> dict:
         overrides = comp.get("hourly_overrides") or {}
 
         def build(include_0730: bool) -> dict:
-            b = Book(ledger=Ledger(None))
+            b = Book(ledger=Ledger(None), fee_rates=V3_FEE_RATES)
             b.deposit("upbit", "NAV", 1.0, T0, reason="v3 MDD NAV 경로 (시세 1개 = NAV)")
             pts: list[tuple[datetime, str, float]] = [(T0, "START", initial)]
             for h in range(1, dur):
@@ -655,7 +661,7 @@ def run_all(fixture_path: Path, write: bool = True) -> dict:
         "summary": summary,
         "sandbox": {"entry_max_age_ms": ENTRY_MAX_AGE_MS, "arb_simultaneity_ms": ARB_SIMULTANEITY_MS,
                     "level_fraction": LEVEL_FRACTION, "fx_grace_ms": FX_GRACE_MS,
-                    "fees": dict(FEE_RATES), "extra_rate": EXTRA_RATE},
+                    "fees": dict(V3_FEE_RATES), "extra_rate": EXTRA_RATE},
         "adapter_notes": [
             "현물 5사례: 책 이름 하나를 독립된 호가 스냅샷 1장으로 보고 각자 QuoteBook에 넣어 10% 사용량을 추적했다. "
             "v3 판정은 요청 전량이 10% 잔량 한도 안에서 소화돼야 체결(아니면 blocked)이므로, 어댑터가 core.QuoteBook "
