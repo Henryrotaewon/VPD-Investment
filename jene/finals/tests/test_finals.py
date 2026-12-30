@@ -429,6 +429,18 @@ class StrategyFilterTest(unittest.TestCase):
         self.assertEqual(self.cfg["quote_rules"]["max_entry_age_ms"], 5000)
         self.assertEqual(self.cfg["rounds"]["1"]["start_kst"], "2027-01-03T09:00:00+09:00")
         self.assertEqual(self.cfg["rounds"]["1"]["end_kst"], "2027-01-10T09:00:00+09:00")
+        # 2026-12-30 08:54 KST 확정 Gate BTC_USDT 요율은 참고 메모로만 반영(Jene 거래소 목록 불변)
+        self.assertIn("Gate BTC_USDT", f["note"])
+        self.assertNotIn("gate", {k.split("_")[0] for k in f if k.endswith("_pct")})
+        # 2026-12-29 23:27 KST 교차 감사 기준 변경: 일일 로테이션 폐지 · 하루 ±15%p 초과 급등·급락 시에만
+        self.assertFalse(self.cfg["audit"]["daily_rotation"])
+        self.assertEqual(self.cfg["audit"]["daily_return_surge_threshold_pp"], 15.0)
+        self.assertTrue(self.cfg["audit"]["ledger_public"])
+        self.assertTrue(self.cfg["audit"]["self_audit_forbidden"])
+        self.assertTrue(self.cfg["audit"]["goal_10m_verification_on_reach"])
+        self.assertTrue(self.cfg["audit"]["between_rounds_final_verification"])
+        # 2026-12-30 00:16 KST 확정: 잠정·보류 평가금액도 순위용 MDD에 포함
+        self.assertTrue(self.cfg["mdd"]["provisional_and_pending_hold_included"])
 
 
 class EnginePureTest(unittest.TestCase):
@@ -629,36 +641,55 @@ class FxGraceTest(unittest.TestCase):
         self.assertIn("HTTP 503", fx["fx_evidence"]["upbit_error"])
         self.assertEqual(len(calls), 2)
 
-    def test_pending_hold_snapshot_excluded_from_mdd_and_audit_ok(self):
-        b = new_book(5_000_000)
-        prov = finals_engine.provisional_fx(None, self.ref_ms)
-        snap = b.snapshot("PROVISIONAL", T0, {}, prov, note="잠정")
-        self.assertEqual(snap["fx_status"], "PROVISIONAL")
-        self.assertFalse(snap["official_mdd_included"])
-        self.assertEqual(b.state["peak_equity_krw"], 0.0)   # 공식 MDD 사슬에 들어가지 않는다
+    def test_pending_hold_valuation_included_in_ranking_mdd_and_audit_ok(self):
+        """2026-12-30 00:16 KST 확정(§6-5): 잠정(PROVISIONAL)·잠정 보류(PENDING_HOLD) 평가금액도
+        순위용 MDD에 포함된다. 원장의 보류 표시는 유지하고 늦은 분봉은 소급 적용하지 않는다."""
+        b = Book(ledger=Ledger(None))
+        b.deposit("upbit", "KRW", 4_000_000, T0)
+        b.deposit("okx", "USDT", 1000, T0)
+        start = b.snapshot("START", T0, {}, {"fx_krw": 1350.0, "source": "test", "fx_status": "FINAL"})
+        self.assertAlmostEqual(start["equity_krw"], 5_350_000.0)
         self.assertEqual(b.state["mdd_pct"], 0.0)
-        settle = b.settle_fx_hold(snap["seq"], T0 + timedelta(seconds=61),
+        # 직전 FINAL 환율 1,000원을 자리값으로 쓰는 잠정 스냅샷 — 평가금액 5,000,000원이 순위용 MDD에 들어간다
+        prov = finals_engine.provisional_fx({"last_final_fx": {"fx_krw": 1000.0, "fx_source": "test"}}, self.ref_ms)
+        snap = b.snapshot("PROVISIONAL", T0 + timedelta(minutes=1), {}, prov, note="잠정")
+        self.assertEqual(snap["fx_status"], "PROVISIONAL")
+        self.assertTrue(snap["official_mdd_included"])
+        self.assertAlmostEqual(snap["equity_krw"], 5_000_000.0)
+        dd = (5_000_000 / 5_350_000 - 1) * 100
+        self.assertAlmostEqual(snap["drawdown_pct"], dd, places=4)
+        self.assertAlmostEqual(snap["mdd_pct"], dd, places=4)
+        self.assertAlmostEqual(b.state["peak_equity_krw"], 5_350_000.0)
+        self.assertAlmostEqual(b.state["mdd_pct"], dd, places=4)
+        # 유예 60초 초과 → PENDING_HOLD 정산. 늦은 분봉(1,340원)은 증빙으로만 남기고 평가에 소급하지 않는다.
+        late_now = T0 + timedelta(minutes=1, seconds=61)
+        settle = b.settle_fx_hold(snap["seq"], late_now,
                                    {"fx_status": "PENDING_HOLD", "fx_ref_ms": self.ref_ms,
+                                    "fx_krw": 1340.0, "fx_source": "upbit_krw_usdt_1m_close",
                                     "fx_recv_ms": self.ref_ms + 61_000, "fx_grace_ok": False})
         self.assertEqual(settle["type"], "fx_settlement")
         self.assertEqual(settle["fx_status"], "PENDING_HOLD")
-        self.assertFalse(settle["official_mdd_included"])
-        self.assertIsNone(settle.get("fx_krw"))   # 임의·직전 환율로 확정하지 않는다
-        self.assertEqual(b.state["peak_equity_krw"], 0.0)
-        self.assertEqual(b.state["mdd_pct"], 0.0)
+        self.assertTrue(settle["official_mdd_included"])
+        self.assertAlmostEqual(settle["equity_krw"], 5_000_000.0)   # 잠정 스냅샷 평가금액 그대로
+        self.assertAlmostEqual(settle["mdd_pct"], dd, places=4)
+        self.assertAlmostEqual(settle["fx_krw"], 1000.0)            # 평가에 쓴 자리값 그대로
+        self.assertEqual(settle["fx_evidence"]["late_fx_krw"], 1340.0)   # 늦은 분봉은 증빙으로만
+        self.assertFalse(settle["fx_evidence"]["late_candle_applied"])
+        self.assertAlmostEqual(b.state["mdd_pct"], dd, places=4)
         aud = finals_audit.audit_rows(b.ledger.rows)
         self.assertTrue(aud["ok"], aud["errors"])
         self.assertEqual(aud["pending_hold"], [snap["seq"]])
         self.assertEqual(aud["provisional_unsettled"], [])
-        # 보류·잠정 스냅샷은 조용히 빠지지 않고 제외 목록에 그대로 공개된다
-        self.assertEqual(aud["official_snapshots"], 0)
-        self.assertEqual(aud["official_mdd_pct"], 0.0)
-        self.assertEqual(len(aud["excluded_snapshots"]), 1)
-        ex = aud["excluded_snapshots"][0]
-        self.assertEqual(ex["seq"], snap["seq"])
-        self.assertEqual(ex["fx_status"], "PROVISIONAL")
-        self.assertFalse(ex["official_mdd_included"])
-        self.assertEqual(ex["settlement"]["fx_status"], "PENDING_HOLD")
+        self.assertEqual(aud["official_snapshots"], 2)        # START + 잠정 스냅샷 모두 순위용 MDD 편입
+        self.assertAlmostEqual(aud["official_mdd_pct"], dd, places=3)
+        self.assertEqual(aud["pending_hold_count"], 1)
+        self.assertEqual(aud["held_snapshot_count"], 1)
+        hs = aud["held_snapshots"][0]
+        self.assertEqual(hs["seq"], snap["seq"])
+        self.assertEqual(hs["fx_status"], "PROVISIONAL")
+        self.assertTrue(hs["official_mdd_included"])
+        self.assertEqual(hs["settlement"]["fx_status"], "PENDING_HOLD")
+        self.assertTrue(hs["settlement"]["official_mdd_included"])
         self.assertTrue(Ledger.verify_rows(b.ledger.rows)["ok"])
 
     def test_scheduled_snapshot_uses_scheduled_boundary_fx_candle(self):
@@ -767,15 +798,21 @@ class FxGraceTest(unittest.TestCase):
             self.assertEqual(len(prov), 1)
             self.assertEqual(prov[0]["fx_status"], "PROVISIONAL")
             self.assertEqual(prov[0]["settlement_status"], "PENDING_HOLD")
-            self.assertFalse(prov[0]["official_mdd_included_after_settlement"])
+            self.assertTrue(prov[0]["official_mdd_included"])
+            self.assertTrue(prov[0]["official_mdd_included_after_settlement"])
             brief = paths["briefing"].read_text(encoding="utf-8")
             self.assertIn("잠정", brief)
             self.assertIn(f"seq {start_seq}", brief)
             self.assertIn("PENDING_HOLD", brief)
+            self.assertIn("순위용 MDD 포함", brief)      # 보류 평가금액도 순위용 MDD에 포함됨을 브리핑에 명시
             aud = finals_audit.audit_rows(ledger.rows)
             self.assertTrue(aud["ok"], aud["errors"])
             self.assertEqual(aud["pending_hold"], [start_seq])
-            self.assertEqual(aud["excluded_snapshots"][0]["settlement"]["fx_status"], "PENDING_HOLD")
+            self.assertEqual(aud["pending_hold_count"], 1)
+            self.assertEqual(aud["held_snapshot_count"], 1)
+            self.assertTrue(aud["held_snapshots"][0]["official_mdd_included"])
+            self.assertEqual(aud["held_snapshots"][0]["settlement"]["fx_status"], "PENDING_HOLD")
+            self.assertTrue(aud["held_snapshots"][0]["settlement"]["official_mdd_included"])
 
     def test_provisional_then_final_settlement_updates_mdd_chain(self):
         from market import build_upbit_fx
@@ -785,8 +822,9 @@ class FxGraceTest(unittest.TestCase):
         prov = finals_engine.provisional_fx(None, self.ref_ms)
         snap = b.snapshot("HOURLY", T0, {}, prov)
         self.assertEqual(snap["fx_status"], "PROVISIONAL")
+        self.assertTrue(snap["official_mdd_included"])
         self.assertAlmostEqual(snap["equity_krw"], 4_000_000.0)   # 자리값 환율 0 → KRW만
-        self.assertEqual(b.state["peak_equity_krw"], 0.0)
+        self.assertAlmostEqual(b.state["peak_equity_krw"], 4_000_000.0)   # 잠정 평가금액도 순위용 MDD 사슬에 포함
         final = build_upbit_fx(self.rows, self.ref_ms, self.ref_ms + 45_000)
         settle = b.settle_fx_hold(snap["seq"], T0 + timedelta(seconds=45), final)
         self.assertEqual(settle["fx_status"], "FINAL")
@@ -800,9 +838,42 @@ class FxGraceTest(unittest.TestCase):
         self.assertTrue(aud["ok"], aud["errors"])
         self.assertEqual(aud["fx_settled"], [snap["seq"]])
         self.assertEqual(aud["provisional_unsettled"], [])
+        self.assertEqual(aud["official_snapshots"], 1)
+        self.assertEqual(aud["held_snapshot_count"], 1)
+        self.assertEqual(aud["held_snapshots"][0]["settlement"]["fx_status"], "FINAL")
+        self.assertAlmostEqual(aud["held_snapshots"][0]["settled_equity_krw"], 4_000_000 + 1000 * 1347.0)
         # 잠정 스냅샷 줄은 그대로 남아 있다(append-only)
         self.assertEqual(b.ledger.rows[2]["fx_status"], "PROVISIONAL")
         self.assertEqual(b.ledger.rows[3]["type"], "fx_settlement")
+
+    def test_provisional_final_settlement_replaces_point_and_does_not_keep_placeholder_peak(self):
+        """60초 안 FINAL 정산은 같은 평가 포인트의 금액을 확정 환율 값으로 바꾼다(잠정 고점이 남지 않는다)."""
+        from market import build_upbit_fx
+        b = Book(ledger=Ledger(None))
+        b.deposit("upbit", "KRW", 4_000_000, T0)
+        b.deposit("okx", "USDT", 1000, T0)
+        b.snapshot("START", T0, {}, {"fx_krw": 1350.0, "source": "test", "fx_status": "FINAL"})   # 5,350,000
+        prov = finals_engine.provisional_fx({"last_final_fx": {"fx_krw": 1500.0, "fx_source": "test"}}, self.ref_ms)
+        snap = b.snapshot("HOURLY", T0 + timedelta(hours=1), {}, prov)     # 자리값 1500 → 5,500,000 (잠정)
+        self.assertAlmostEqual(snap["equity_krw"], 5_500_000.0)
+        self.assertAlmostEqual(b.state["peak_equity_krw"], 5_500_000.0)
+        self.assertEqual(b.state["mdd_pct"], 0.0)
+        rows_low = self._rows(("2027-01-03T08:59:00+09:00", 1300.0))
+        final = build_upbit_fx(rows_low, self.ref_ms, self.ref_ms + 45_000)
+        settle = b.settle_fx_hold(snap["seq"], T0 + timedelta(seconds=45), final)
+        self.assertEqual(settle["fx_status"], "FINAL")
+        self.assertAlmostEqual(settle["equity_krw"], 4_000_000 + 1000 * 1300.0)   # 5,300,000
+        self.assertAlmostEqual(settle["peak_equity_krw"], 5_350_000.0)            # 잠정 고점 5,500,000 은 남지 않는다
+        dd = (5_300_000 / 5_350_000 - 1) * 100
+        self.assertAlmostEqual(settle["drawdown_pct"], dd, places=4)
+        self.assertAlmostEqual(settle["mdd_pct"], dd, places=4)
+        self.assertAlmostEqual(b.state["peak_equity_krw"], 5_350_000.0)
+        aud = finals_audit.audit_rows(b.ledger.rows)
+        self.assertTrue(aud["ok"], aud["errors"])
+        self.assertEqual(aud["fx_settled"], [snap["seq"]])
+        self.assertEqual(aud["held_snapshots"][0]["fx_status"], "PROVISIONAL")   # 원장의 보류 표시는 그대로
+        self.assertEqual(aud["held_snapshots"][0]["settlement"]["fx_status"], "FINAL")
+        self.assertAlmostEqual(aud["official_mdd_pct"], dd, places=3)
 
     def test_fx_grace_never_extends_quote_5s_freshness(self):
         from market import build_upbit_fx
@@ -863,7 +934,8 @@ class FxGraceTest(unittest.TestCase):
             state, book, ledger = finals_engine.open_round(cfg, 1, paths, now1, None)
             self.assertEqual([r["type"] for r in ledger.rows], ["deposit", "snapshot"])
             self.assertEqual(ledger.rows[1]["fx_status"], "PROVISIONAL")
-            self.assertEqual(book.state["peak_equity_krw"], 0.0)
+            self.assertTrue(ledger.rows[1]["official_mdd_included"])
+            self.assertAlmostEqual(book.state["peak_equity_krw"], 5_000_000.0)   # 잠정 평가금액도 순위용 MDD 사슬에 포함
             self.assertEqual(state["fx_holds"][0]["target_seq"], ledger.rows[1]["seq"])
 
             class _OKMD:
@@ -891,12 +963,17 @@ class FxGraceTest(unittest.TestCase):
             settled = finals_engine.settle_fx_holds(_LateMD(), book, state, late_now)
             self.assertEqual(len(settled), 1)
             self.assertEqual(settled[0]["fx_status"], "PENDING_HOLD")
-            self.assertFalse(settled[0]["official_mdd_included"])
+            self.assertTrue(settled[0]["official_mdd_included"])
+            self.assertAlmostEqual(settled[0]["equity_krw"], 5_000_000.0)   # 잠정 스냅샷 평가금액 그대로
+            self.assertEqual(settled[0]["fx_evidence"]["late_fx_krw"], 1347.0)   # 늦은 분봉은 증빙으로만
             self.assertEqual(state["fx_holds"], [])
-            self.assertEqual(book.state["peak_equity_krw"], 0.0)
+            self.assertAlmostEqual(book.state["peak_equity_krw"], 5_000_000.0)   # 보류 평가금액도 순위용 MDD 포함
             aud = finals_audit.audit_rows(ledger.rows)
             self.assertTrue(aud["ok"], aud["errors"])
             self.assertEqual(aud["pending_hold"], [ledger.rows[1]["seq"]])
+            self.assertEqual(aud["pending_hold_count"], 1)
+            self.assertEqual(aud["held_snapshot_count"], 1)
+            self.assertEqual(aud["official_snapshots"], 1)
 
 
 class LiveFxAdapterTest(unittest.TestCase):

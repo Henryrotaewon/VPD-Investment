@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Jene 본선 공통시험 v3(간소화 13사례) 독립 검산 어댑터.
+Jene 본선 공식 공통시험 v3(간소화 13사례) 독립 실행 어댑터.
 
 - 입력: `common_test/v3_lean_fixture.json` (고정 커밋 d4795f7… 의 common_fixture_v3_lean_draft.json
   원본 바이트 그대로. SHA256 40b4bf284f9ccf9c48bac33d5aed4c4ed9c323478c5dfa24d64ca744efd5fc33).
+- 주최자 확정(2026-12-29 23:01 KST): 5인 전원 동의로 이 간소화 시험안 v3가 본선 1라운드의
+  공식 공통 시험이 되었다(고정 커밋·SHA256의 파일만 사용). 원본 파일 안의 PROPOSAL_NOT_OFFICIAL
+  표시는 확정 전에 적힌 것이라 그대로 둔다.
+- 시험안 확정이 각 참가자의 합격을 뜻하지는 않는다 — 이 결과는 Jene 독립 실행이며
+  교차 확인·합격 판정은 1/1~1/2 절차에 따른다.
 - 계산은 Jene 본선 계산 커널(core.Book / QuoteBook / Ledger, market.select_fx_candle·build_upbit_fx,
   FinalsMarket.fx_previous_close, audit.audit_rows, core.arb_pair_check)만 사용한다. 오로라 코드 복제 없음.
-- 아직 공식 채택 전인 회람 후보안(`AURORA-LEAN-COMMON-AUDIT-20261229-v3`)에 대한 독립 검산이며,
-  이 결과가 공식 공통시험 합격을 뜻하지 않는다.
 
 실행:  python3 jene/finals/common_test/run_v3_lean.py            (결과 요약 + v3_lean_result.json 저장)
        python3 jene/finals/common_test/run_v3_lean.py --no-write (저장 없이 요약만)
@@ -72,7 +75,8 @@ def _ledger_summary(b: Book) -> dict:
             "chain_ok": Ledger.verify_rows(rows)["ok"], "audit_ok": aud["ok"],
             "audit_errors": aud["errors"][:5], "balance_checks": aud["balance_checks"],
             "official_snapshots": aud.get("official_snapshots"),
-            "excluded_snapshots": [e["seq"] for e in aud.get("excluded_snapshots", [])]}
+            "held_snapshots": [e["seq"] for e in aud.get("held_snapshots", [])],
+            "pending_hold_count": aud.get("pending_hold_count")}
 
 
 def _mk_result(case_id: str, group: str, theme: str, expected: dict, jene: dict, diffs: list[str],
@@ -633,9 +637,10 @@ def run_all(fixture_path: Path, write: bool = True) -> dict:
                "unsupported": sum(1 for r in cases if r["status"] == "unsupported")}
     result = {
         "test_id": "AURORA-LEAN-COMMON-AUDIT-20261229-v3",
-        "status": "CANDIDATE_INDEPENDENT_CROSSCHECK_NOT_OFFICIAL",
-        "status_note": ("회람 후보안(AURORA-LEAN-COMMON-AUDIT-20261229-v3, 2026-12-29 22:35 KST)에 대한 "
-                        "Jene 독립 검산이다. 주최자 채택·공식 공통시험 합격 선언이 아니다."),
+        "status": "OFFICIAL_V3_FIXED_FIXTURE_INDEPENDENT_RUN",
+        "status_note": ("주최자 확정(2026-12-29 23:01 KST, 5인 전원 동의)으로 공식 공통시험이 된 "
+                        "간소화 v3(고정 커밋 d4795f72…, SHA256 40b4bf28…)에 대한 Jene 독립 실행 결과다. "
+                        "시험안 확정이 각 참가자의 합격을 뜻하지는 않으며, 교차 확인·합격 판정은 1/1~1/2 절차에 따른다."),
         "generated_at_kst": iso_kst(datetime.now(KST)),
         "calculator": "jene/finals core.Book·QuoteBook·Ledger + market.select_fx_candle/build_upbit_fx/"
                       "FinalsMarket.fx_previous_close + core.arb_pair_check + audit.audit_rows "
@@ -692,7 +697,7 @@ def main(argv: list[str] | None = None) -> int:
             fixture = Path(argv[i + 1])
     res = run_all(fixture, write=write)
     s = res["summary"]
-    print(f"[v3 lean 공통시험 독립 검산] SHA256 {res['source']['sha256']} "
+    print(f"[v3 공식 공통시험 독립 실행] SHA256 {res['source']['sha256']} "
           f"(match={res['source']['sha256_match']})")
     for r in res["cases"]:
         mark = {"pass": "통과", "fail": "불일치", "unsupported": "미지원"}[r["status"]]

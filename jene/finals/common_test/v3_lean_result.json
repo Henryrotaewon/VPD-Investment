@@ -1,8 +1,8 @@
 {
   "test_id": "AURORA-LEAN-COMMON-AUDIT-20261229-v3",
-  "status": "CANDIDATE_INDEPENDENT_CROSSCHECK_NOT_OFFICIAL",
-  "status_note": "회람 후보안(AURORA-LEAN-COMMON-AUDIT-20261229-v3, 2026-12-29 22:35 KST)에 대한 Jene 독립 검산이다. 주최자 채택·공식 공통시험 합격 선언이 아니다.",
-  "generated_at_kst": "2026-12-29T22:54:44+09:00",
+  "status": "OFFICIAL_V3_FIXED_FIXTURE_INDEPENDENT_RUN",
+  "status_note": "주최자 확정(2026-12-29 23:01 KST, 5인 전원 동의)으로 공식 공통시험이 된 간소화 v3(고정 커밋 d4795f72…, SHA256 40b4bf28…)에 대한 Jene 독립 실행 결과다. 시험안 확정이 각 참가자의 합격을 뜻하지는 않으며, 교차 확인·합격 판정은 1/1~1/2 절차에 따른다.",
+  "generated_at_kst": "2026-12-30T09:32:54+09:00",
   "calculator": "jene/finals core.Book·QuoteBook·Ledger + market.select_fx_candle/build_upbit_fx/FinalsMarket.fx_previous_close + core.arb_pair_check + audit.audit_rows (engine f2.0.0-preflight, 독립 어댑터 run_v3_lean.py)",
   "source": {
     "commit": "d4795f72ea5e7c5bc95c3db208cf7b09bfc90aa8",
@@ -158,7 +158,8 @@
         "audit_errors": [],
         "balance_checks": 3,
         "official_snapshots": 0,
-        "excluded_snapshots": []
+        "held_snapshots": [],
+        "pending_hold_count": 0
       },
       "theme_group": "capital_cost"
     },
@@ -317,7 +318,8 @@
         "audit_errors": [],
         "balance_checks": 4,
         "official_snapshots": 0,
-        "excluded_snapshots": []
+        "held_snapshots": [],
+        "pending_hold_count": 0
       },
       "theme_group": "depth"
     },
@@ -457,7 +459,8 @@
         "audit_errors": [],
         "balance_checks": 5,
         "official_snapshots": 0,
-        "excluded_snapshots": []
+        "held_snapshots": [],
+        "pending_hold_count": 0
       },
       "theme_group": "transfer"
     },
@@ -585,7 +588,8 @@
         "audit_errors": [],
         "balance_checks": 3,
         "official_snapshots": 0,
-        "excluded_snapshots": []
+        "held_snapshots": [],
+        "pending_hold_count": 0
       },
       "theme_group": "arbitrage"
     },
@@ -744,7 +748,8 @@
         "audit_errors": [],
         "balance_checks": 1,
         "official_snapshots": 0,
-        "excluded_snapshots": []
+        "held_snapshots": [],
+        "pending_hold_count": 0
       },
       "theme_group": "arbitrage"
     },
@@ -794,7 +799,8 @@
         "audit_errors": [],
         "balance_checks": 2,
         "official_snapshots": 0,
-        "excluded_snapshots": []
+        "held_snapshots": [],
+        "pending_hold_count": 0
       },
       "theme_group": "derivative"
     },
@@ -847,7 +853,8 @@
         "audit_errors": [],
         "balance_checks": 3,
         "official_snapshots": 0,
-        "excluded_snapshots": []
+        "held_snapshots": [],
+        "pending_hold_count": 0
       },
       "theme_group": "derivative"
     },
@@ -900,7 +907,8 @@
         "audit_errors": [],
         "balance_checks": 3,
         "official_snapshots": 0,
-        "excluded_snapshots": []
+        "held_snapshots": [],
+        "pending_hold_count": 0
       },
       "theme_group": "derivative"
     },
@@ -963,7 +971,8 @@
         "audit_errors": [],
         "balance_checks": 5,
         "official_snapshots": 0,
-        "excluded_snapshots": []
+        "held_snapshots": [],
+        "pending_hold_count": 0
       },
       "theme_group": "derivative"
     },

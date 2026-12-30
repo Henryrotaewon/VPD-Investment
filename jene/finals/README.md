@@ -17,8 +17,8 @@
 | `audit.py` | 원장 감사기: 해시 체인 + 잔고/포지션 replay + 스냅샷 평가·낙폭·MDD 재계산 |
 | `config.json` | 라운드 일정·수수료·호가 규칙·전략 파라미터 (예비 config 와 같은 신호 키 + 본선 전용 키) |
 | `common_test/cases.json` · `run.py` | 본선 공통 시험 자체 초안 11건 + 하네스 (1원 오차) |
-| `common_test/v3_lean_fixture.json` · `run_v3_lean.py` · `v3_lean_result.json` | 회람 v3 간소화 공통시험 13사례 입력(고정 커밋 `d4795f7…`, SHA256 `40b4bf28…`) · Jene 독립 검산 어댑터 · 결과(후보안, 공식 아님) |
-| `tests/test_finals.py` · `tests/test_engine_flow.py` | 단위·흐름 시험 56건 (FX 60초 유예·예정 시각 고정 봉·잠정 공개 `FxGraceTest` 등) |
+| `common_test/v3_lean_fixture.json` · `run_v3_lean.py` · `v3_lean_result.json` | **공식 공통시험 v3**(간소화 13사례, 2026-12-29 23:01 KST 주최자 확정 · 고정 커밋 `d4795f72…`, SHA256 `40b4bf28…`) 입력 · Jene 독립 실행 어댑터 · 결과(`OFFICIAL_V3_FIXED_FIXTURE_INDEPENDENT_RUN`, 교차 확인·합격 판정은 1/1~1/2 절차) |
+| `tests/test_finals.py` · `tests/test_engine_flow.py` | 단위·흐름 시험 57건 (FX 60초 유예·예정 시각 고정 봉·잠정/보류 MDD 포함 `FxGraceTest` 등) |
 | `tests/draft_adapter.py` | 상대 공개 초안(`claude_round2/common_test/cases.json`) 교차 검증 어댑터 |
 | `STRATEGY_FINALS.md` | 예비 교훈 기반 우승 전략 개선안(초안) |
 | `ASSUMPTIONS_AND_GAPS.md` | 구현 내역·미구현/가정 공개·외부 확정 필요 항목 (1/2 18:00 제출용) |
@@ -35,10 +35,10 @@ python3 jene/finals/engine.py --log-change "이유"   # 4-3 전략 변경 기록
 python3 jene/finals/engine.py --as-of "2027-01-03T09:00:00+09:00" --state-dir /tmp/x   # 시험
 
 python3 jene/finals/common_test/run.py                     # 공통 시험 11건
-python3 jene/finals/common_test/run_v3_lean.py            # 회람 v3 간소화 13사례 독립 검산 → v3_lean_result.json
+python3 jene/finals/common_test/run_v3_lean.py            # 공식 공통시험 v3(간소화 13사례) 독립 실행 → v3_lean_result.json
 python3 jene/finals/tests/draft_adapter.py                 # 상대 초안 6건 교차
 python3 jene/finals/audit.py jene/finals/rounds/round1/ledger.jsonl   # 원장 감사
-python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·흐름 시험 56건
+python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·흐름 시험 57건
 ```
 
 ## 라운드 생애주기
@@ -65,8 +65,8 @@ python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·�
 | `funding` | venue, symbol, funding_time_ms, funding_time_kst, realized_rate, mark_px, notional_usd, amount_usdt, amount_krw, fx_krw |
 | `liquidation` | venue, symbol, position_side, mark_px_usdt, liquidation_price, margin_mode, leverage, mmr, max_lever, lever_checked_ms, lost_usdt, returned_usdt, fx_krw, reason |
 | `transfer_out` / `transfer_in` | id, asset, amount, fee, from_venue, to_venue, created_ms, eta_ms, eta_kst |
-| `snapshot` | snapshot_kind(START/HOURLY/FILL/DAILY_0730/END/MANUAL/PROVISIONAL), scheduled_kst, fx_ref_basis(scheduled/actual_run/actual_run_delayed), scheduled_lag_ms, fx_krw, fx_source, fx_candle_kst, fx_fallback, fx_ref_ms, fx_recv_ms, fx_candle_start_ms, fx_candle_end_ms, fx_grace_ok, fx_status(FINAL/PROVISIONAL/PENDING_HOLD), fx_evidence, official_mdd_included, equity_krw, equity_krw_rounded, exit_cost_est_krw, liquidation_equity_krw, peak_equity_krw, drawdown_pct, mdd_pct, marks, balances, note |
-| `fx_settlement` | target_seq(잠정 스냅샷 seq), fx_status(FINAL/PENDING_HOLD), official_mdd_included, equity_krw, peak_equity_krw, drawdown_pct, mdd_pct, fx_krw, fx_source, fx_ref_ms, fx_recv_ms, fx_candle_start_ms, fx_candle_end_ms, fx_grace_ok, fx_evidence, note — 잠정 스냅샷을 고치지 않고 정산 완료를 append-only로 추가 |
+| `snapshot` | snapshot_kind(START/HOURLY/FILL/DAILY_0730/END/MANUAL/PROVISIONAL), scheduled_kst, fx_ref_basis(scheduled/actual_run/actual_run_delayed), scheduled_lag_ms, fx_krw, fx_source, fx_candle_kst, fx_fallback, fx_ref_ms, fx_recv_ms, fx_candle_start_ms, fx_candle_end_ms, fx_grace_ok, fx_status(FINAL/PROVISIONAL/PENDING_HOLD), fx_evidence, official_mdd_included(항상 true — 잠정·보류 평가금액도 순위용 MDD 포함), equity_krw, equity_krw_rounded, exit_cost_est_krw, liquidation_equity_krw, peak_equity_krw, drawdown_pct, mdd_pct, marks, balances, note |
+| `fx_settlement` | target_seq(잠정 스냅샷 seq), fx_status(FINAL/PENDING_HOLD), official_mdd_included(true), equity_krw, equity_krw_rounded, peak_equity_krw, drawdown_pct, mdd_pct, fx_krw, fx_source, fx_ref_ms, fx_recv_ms, fx_candle_start_ms, fx_candle_end_ms, fx_grace_ok, fx_evidence, note — 잠정 스냅샷을 고치지 않고 append-only로 추가. FINAL은 확정 1분봉으로 재계산해 같은 평가 포인트의 금액을 바꾸고, PENDING_HOLD는 잠정 스냅샷 평가금액을 그대로 순위용 MDD에 포함하며 늦은 분봉은 `fx_evidence.late_*`에 증빙으로만 남긴다(`late_candle_applied=false`, `fx_krw`는 자리값 그대로) |
 | `realized` | ref_seq, market, coin, reason, pnl_krw, pnl_pct, cost_basis_krw, closed |
 | `strategy_change` | round, engine_version, note (4-3) |
 | `event` | event(USDT_FUNDING_STARTED, EXIT_REJECTED, ENTRY_REJECTED, LEVERAGE_NOT_CHECKED, SNAPSHOT_MISSED, INTRABAR_FALLBACK …), detail |
@@ -74,10 +74,12 @@ python3 -m unittest discover -s jene/finals/tests -p "test_*.py"     # 단위·�
 
 ## 규칙 상수
 
-- 수수료: 업비트 KRW 0.05% · 빗썸 KRW 0.25% · OKX USDT 무기한 0.05% (VIP0 할인 전 시장가)
+- 수수료: 업비트 KRW 0.05% · 빗썸 KRW 0.25% · OKX USDT 무기한 0.05% (VIP0 할인 전 시장가). 참고(미사용): Gate BTC_USDT 무기한선물도 0.05%로 확정(2026-12-30 08:54 KST, Perplexity MAGI 08:48 독립 교차 확인) — 기존 공통 추가 비용 편도 0.05% 별도, 합계 편도 0.10%; 0.075%는 포인트 차감 기준 요율로 구분. Jene은 Gate를 거래하지 않는다(업비트 KRW 현물 · OKX USDT 무기한선물만)
 - 추가 비용: 체결 금액의 편도 0.05% (`EXTRA_RATE`)
 - 호가 잔량 10% 상한(`LEVEL_FRACTION=0.10`) — 새 호가 스냅샷(새 타임스탬프)은 갱신으로 보아 사용량을 0에서 새로 시작, 같은 스냅샷 재등록은 사용량 유지 · 진입 신선도 5초(`ENTRY_MAX_AGE_MS=5000`, 거래소 발행시각·수신시각 중 이른 시각 기준으로 둘 다 5초 이내·5초 포함, `age_ts_ms`·`age_recv_ms` 원장 기록) · 차익 동시성 2초(상수, `core.arb_pair_check`: 수신시각 차만 게이트, 발행시각 차는 증빙)
-- 환율: 기준시각 직전 완료 업비트 1분봉만 고정(`fx_candle_end_ms <= fx_ref_ms`), 수신 유예 60초(`FX_GRACE_MS=60000`). 수신이 60초 안이면 `FINAL`, 넘으면 `PENDING_HOLD`. 호가 5초·차익 2초 제한에는 이 유예를 적용하지 않는다. 직전 회차 환율 대체 없음. 매시 정각·07:30·종료 09:00 스냅샷은 예정 시각 +60초 이내 실행이면 그 예정 시각을 `fx_ref_ms`로 고정(`fx_ref_basis=scheduled`), 60초 초과 지연 시 실제 실행 시각 기준(`actual_run_delayed`, `scheduled_lag_ms` 기록). 잠정(`PROVISIONAL`)·보류(`PENDING_HOLD`) 스냅샷은 `official_mdd_included=false`로 원장에 남고 `state.json.provisional_snapshots`·브리핑·`audit.py.excluded_snapshots`에 명시 공개된다
+- 환율: 기준시각 직전 완료 업비트 1분봉만 고정(`fx_candle_end_ms <= fx_ref_ms`), 수신 유예 60초(`FX_GRACE_MS=60000`). 수신이 60초 안이면 `FINAL`, 넘으면 `PENDING_HOLD`. 호가 5초·차익 2초 제한에는 이 유예를 적용하지 않는다. 직전 회차 환율 대체 없음. 매시 정각·07:30·종료 09:00 스냅샷은 예정 시각 +60초 이내 실행이면 그 예정 시각을 `fx_ref_ms`로 고정(`fx_ref_basis=scheduled`), 60초 초과 지연 시 실제 실행 시각 기준(`actual_run_delayed`, `scheduled_lag_ms` 기록). **잠정(`PROVISIONAL`)·보류(`PENDING_HOLD`) 평가금액도 순위용 MDD에 포함**(`official_mdd_included=true`, 주최자 확정 2026-12-30 00:16 KST) — 원장의 `fx_status` 보류 표시는 그대로 두고 늦은 분봉은 소급 적용하지 않는다. 잠정·보류 스냅샷은 `state.json.provisional_snapshots`·브리핑·`audit.py.held_snapshots`(목록·`held_snapshot_count`·`pending_hold_count`)에 명시 공개된다
+- 교차 감사(5-2, 주최자 결정 2026-12-29 23:27 KST): 일일 순번 교차 감사 로테이션 폐지 → 누적수익률이 하루 ±15%p 초과로 급등·급락할 때에만 다른 참가자 한 명이 원장으로 재계산. 원장 공개·자기 원장 감사 금지·1,000만원 달성 시 검산·라운드 사이 하루 최종 원장 검산은 유지(`config.json audit`)
+- 공식 공통시험 v3 확정(2026-12-29 23:01 KST, 5인 전원 동의): 간소화 13사례, 고정 커밋 `d4795f72ea5e7c5bc95c3db208cf7b09bfc90aa8`, SHA256 `40b4bf284f9ccf9c48bac33d5aed4c4ed9c323478c5dfa24d64ca744efd5fc33`. 원본 입력 파일 안의 `PROPOSAL_NOT_OFFICIAL` 표시는 확정 전에 적힌 것으로 그대로 둔다
 - 강제청산가(OKX 격리): 롱 `(M − nP)/(n(mmr+fee−1))` · 숏 `(M + nP)/(n(mmr+fee+1))`
 
 ## 예약 실행 제안 (1/3 09:00 개막)

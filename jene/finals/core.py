@@ -16,11 +16,14 @@ Jene 본선 엔진 — 계산 커널 (회계·호가 체결·원장·MDD)  · PA
         호가가 갱신되기 전까지(같은 가격·같은 표시 잔량이면) 다시 쓰지 않는다.
 - 2-5  5초 신선도: recv_ms 기준 5초를 넘긴 호가로는 새로 진입하지 않는다.
 - 3-1  수수료: 거래소별 VIP0 할인 전 시장가(업비트 0.05%, 빗썸 0.25%, OKX USDT 무기한 0.05%).
+        Gate BTC_USDT 무기한선물도 0.05%로 확정(2026-12-30 08:54 KST)됐으나 Jene은 Gate를 거래하지 않는다(참고).
 - 3-2  추가 비용: 체결 금액의 편도 0.05%를 수수료와 별도로 뺀다.
 - 3-3  선물: 격리(OKX 공식) 강제청산가, 유지증거금률(mmr), 배율·거래소 한도·확인 시각 기록.
         한도를 확인하지 못했거나 한도 초과면 진입하지 않는다.
 - 5-1  append-only 원장: 감사 순번(seq) + 해시 체인(prev_hash) + 호가/수신 시각/잔고 스냅샷.
 - 6-5  MDD: 시작 500만원·매시 정각·체결 직후·매일 07:30·종료 09:00 평가 스냅샷의 고점 대비 최대 하락률.
+        60초 유예 초과로 잠정 보류(PENDING_HOLD)·잠정(PROVISIONAL)된 평가금액도 순위용 MDD에 포함(주최자 확정 2026-12-30 00:16 KST).
+        원장의 보류 표시(fx_status)는 유지하고, 늦은 1분봉은 증빙으로만 쓰며 평가에 소급 적용하지 않는다.
 
 숫자 규칙: 중간 계산은 반올림하지 않는다(부동소수 그대로). 계약 수는 주문 단위(lotSz)로 내림(절사).
 원장·평가 표시만 원 단위로 반올림한다(원 단위 오차 ≤ 1원).
@@ -364,6 +367,9 @@ def new_book_state() -> dict:
         "peak_equity_krw": 0.0,
         "mdd_pct": 0.0,
         "last_equity_krw": 0.0,
+        # 순위용 MDD 사슬: 모든 평가 포인트(FINAL·PROVISIONAL·PENDING_HOLD 포함)를 시점 순서대로.
+        # 항목: {"seq", "kind", "fx_status", "eq"} — seq 는 그 평가 포인트의 snapshot 줄 seq.
+        "mdd_chain": [],
         "counts": {"fills": 0, "closed": 0, "wins": 0, "losses": 0},
     }
 
@@ -970,27 +976,64 @@ class Book:
                 "transit_krw": transit_val, "coins": coin_detail, "positions": pos_detail, "fx_krw": fx}
 
     # ---------- 8. MDD 스냅샷 ----------
+    # 2026-12-30 00:16 KST 주최자 확정(매매원칙 6-5): 3-4에 따라 60초 유예를 넘겨 잠정 보류
+    # (PENDING_HOLD)된 평가금액과 잠정(PROVISIONAL) 스냅샷의 평가금액도 순위용 MDD에 포함한다.
+    # 원장에는 보류 표시(fx_status)를 그대로 남기고, 늦은 1분봉은 증빙으로만 쓰며 평가에 소급 적용하지 않는다.
+    # 순위용 MDD 사슬은 모든 평가 포인트를 시점 순서대로 담은 state["book"]["mdd_chain"] 하나다.
+    # PROVISIONAL 포인트가 60초 안에 FINAL 정산되면 같은 포인트의 평가금액만 확정 환율로 바꿔 다시 계산한다.
+    def _mdd_chain(self) -> list[dict]:
+        chain = self.state.get("mdd_chain")
+        if not isinstance(chain, list):
+            chain = []
+            self.state["mdd_chain"] = chain
+        return chain
+
+    @staticmethod
+    def _mdd_walk(points: list[dict]) -> tuple[float, float, float]:
+        """(마지막 포인트까지의 고점, 마지막 포인트의 현재 낙폭%, 그때까지의 MDD%) — 시점 순서대로."""
+        peak = 0.0
+        mdd = 0.0
+        dd = 0.0
+        for p in points:
+            eq = float(p.get("eq") or 0.0)
+            peak = max(peak, eq)
+            dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
+            mdd = min(mdd, dd)
+        return peak, dd, mdd
+
+    def _mdd_point_index(self, seq) -> int | None:
+        if seq is None:
+            return None
+        for i, p in enumerate(self._mdd_chain()):
+            if p.get("seq") is not None and int(p["seq"]) == int(seq):
+                return i
+        return None
+
+    def _mdd_apply(self) -> tuple[float, float, float]:
+        peak, dd, mdd = self._mdd_walk(self._mdd_chain())
+        self.state["peak_equity_krw"] = peak
+        self.state["mdd_pct"] = mdd
+        return peak, dd, mdd
+
     def snapshot(self, kind: str, now: datetime | str, marks: dict, fx_info,
                  scheduled_kst: str | None = None, note: str = "", extra: dict | None = None) -> dict:
         """평가 스냅샷 1줄을 append 하고 고점·낙폭·MDD를 갱신한다.
 
-        kind: START / HOURLY / FILL / DAILY_0730 / END / MANUAL
+        kind: START / HOURLY / FILL / DAILY_0730 / END / MANUAL / PROVISIONAL
+        모든 fx_status(FINAL·PROVISIONAL·PENDING_HOLD)의 평가금액이 순위용 MDD 사슬에 들어간다
+        (official_mdd_included=True). 잠정 스냅샷의 환율 자리값은 직전 FINAL 환율(없으면 0)이다.
         """
         val = self.valuation(marks, fx_info)
         eq = float(val["equity_krw"])
         meta = self._fx_meta(fx_info)
         fx_status = meta.get("fx_status") or FX_FINAL
-        official = (fx_status == FX_FINAL)   # PROVISIONAL/PENDING_HOLD 는 공식 순위 MDD 사슬에서 제외
-        if official:
-            peak = max(float(self.state.get("peak_equity_krw") or 0.0), eq)
-            dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
-            mdd = min(float(self.state.get("mdd_pct") or 0.0), dd)
-            self.state["peak_equity_krw"] = peak
-            self.state["mdd_pct"] = mdd
+        if self.ledger is not None:
+            seq = (int(self.ledger.rows[-1]["seq"]) + 1) if self.ledger.rows else 1
         else:
-            peak = float(self.state.get("peak_equity_krw") or 0.0)
-            dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
-            mdd = float(self.state.get("mdd_pct") or 0.0)
+            seq = None
+        # 순위용 MDD 사슬에 이 평가 포인트를 시점 순서대로 넣는다(잠정·보류 포함).
+        self._mdd_chain().append({"seq": seq, "kind": kind, "fx_status": fx_status, "eq": eq})
+        peak, dd, mdd = self._mdd_apply()
         self.state["last_equity_krw"] = eq
         # 참고값: '모두 팔았을 때' 비용(수수료+추가비용) 추정 — 원칙 6-2 문구의 해석 차이를 투명하게 남긴다.
         exit_cost = 0.0
@@ -1012,7 +1055,7 @@ class Book:
             fx_ref_ms=meta.get("fx_ref_ms"), fx_recv_ms=meta.get("fx_recv_ms"),
             fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
             fx_grace_ok=meta.get("fx_grace_ok"), fx_status=fx_status, fx_evidence=meta.get("fx_evidence"),
-            official_mdd_included=official,
+            official_mdd_included=True,   # 잠정·보류 포함 순위용 MDD 편입(주최자 확정 2026-12-30 00:16 KST)
             equity_krw=round(eq, 6), equity_krw_rounded=int(round(eq)),
             exit_cost_est_krw=round(exit_cost, 6), liquidation_equity_krw=round(eq - exit_cost, 6),
             peak_equity_krw=round(peak, 6), drawdown_pct=round(dd, 6), mdd_pct=round(mdd, 6),
@@ -1023,9 +1066,10 @@ class Book:
         """잠정(PROVISIONAL) 스냅샷의 환율 정산 완료 줄을 append-only 로 남긴다 (회람 ③).
 
         - fx_info["fx_status"] == FINAL: 그 고정 1분봉 환율로 같은 잔고·시세의 평가를 다시 계산해
-          고점·낙폭·MDD 사슬에 넣는다. 원래 스냅샷 줄은 고치지 않는다.
-        - fx_info["fx_status"] == PENDING_HOLD: 유예 60초 안에 고정 분봉을 확보하지 못한 사실만 남기고
-          공식 MDD 사슬에서는 계속 제외한다(임의·직전 환율로 확정하지 않는다).
+          잠정 포인트의 평가금액을 확정 값으로 바꾸고 사슬을 다시 계산한다. 원래 스냅샷 줄은 고치지 않는다.
+        - fx_info["fx_status"] == PENDING_HOLD: 유예 60초 안에 고정 분봉을 확보하지 못한 사실을 남긴다.
+          평가금액은 잠정 스냅샷의 값(그 줄의 자리값 환율)을 그대로 순위용 MDD에 포함하고,
+          늦게 받은 1분봉은 증빙으로만 남기며 평가에 소급 적용하지 않는다(임의·직전 환율로 확정하지 않는다).
         """
         target = None
         if self.ledger is not None:
@@ -1043,11 +1087,21 @@ class Book:
         if status == FX_FINAL:
             fx = float(meta["fx_krw"])
             eq = snapshot_equity(target.get("balances") or {}, target.get("marks") or {}, fx)
-            peak = max(float(self.state.get("peak_equity_krw") or 0.0), eq)
-            dd = (eq / peak - 1.0) * 100.0 if peak > 0 else 0.0
-            mdd = min(float(self.state.get("mdd_pct") or 0.0), dd)
-            self.state["peak_equity_krw"] = peak
-            self.state["mdd_pct"] = mdd
+            chain = self._mdd_chain()
+            idx = self._mdd_point_index(target_seq)
+            if idx is None:
+                # 구버전 상태 호환: 사슬에 포인트가 없으면 확정 평가금액으로 새로 넣는다
+                chain.append({"seq": int(target_seq), "kind": target.get("snapshot_kind"),
+                              "fx_status": FX_FINAL, "eq": eq, "settled": True})
+                idx = len(chain) - 1
+            else:
+                chain[idx]["eq"] = eq                 # 같은 평가 포인트를 확정 환율 값으로 바꾼다
+                chain[idx]["fx_status"] = FX_FINAL
+                chain[idx]["settled"] = True
+            peak_all, _, mdd_all = self._mdd_walk(chain)
+            peak, dd, mdd = self._mdd_walk(chain[:idx + 1])
+            self.state["peak_equity_krw"] = peak_all
+            self.state["mdd_pct"] = mdd_all
             self.state["last_equity_krw"] = eq
             return self._row(
                 "fx_settlement", now, target_seq=int(target_seq), fx_status=FX_FINAL,
@@ -1058,14 +1112,39 @@ class Book:
                 fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
                 fx_grace_ok=meta.get("fx_grace_ok"), fx_evidence=meta.get("fx_evidence"),
                 note=note or "잠정 스냅샷 환율 정산 완료 (FINAL)")
+        # PENDING_HOLD — 잠정 스냅샷의 평가금액(그 줄의 자리값 환율)을 그대로 순위용 MDD에 포함한다.
+        # 늦게 받은 1분봉(meta)은 증빙으로만 남기고 평가에 소급 적용하지 않는다.
+        eq = snapshot_equity(target.get("balances") or {}, target.get("marks") or {},
+                             float(target.get("fx_krw") or 0.0))
+        chain = self._mdd_chain()
+        idx = self._mdd_point_index(target_seq)
+        if idx is None:
+            chain.append({"seq": int(target_seq), "kind": target.get("snapshot_kind"),
+                          "fx_status": FX_PENDING_HOLD, "eq": eq, "settled": FX_PENDING_HOLD})
+            idx = len(chain) - 1
+        else:
+            chain[idx]["fx_status"] = FX_PENDING_HOLD
+            chain[idx]["settled"] = FX_PENDING_HOLD
+        peak_all, _, mdd_all = self._mdd_walk(chain)
+        peak, dd, mdd = self._mdd_walk(chain[:idx + 1])
+        self.state["peak_equity_krw"] = peak_all
+        self.state["mdd_pct"] = mdd_all
         return self._row(
             "fx_settlement", now, target_seq=int(target_seq), fx_status=FX_PENDING_HOLD,
-            official_mdd_included=False,
-            fx_krw=meta.get("fx_krw"), fx_source=meta.get("fx_source") or meta.get("source"),
-            fx_ref_ms=meta.get("fx_ref_ms"), fx_recv_ms=meta.get("fx_recv_ms"),
-            fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
-            fx_grace_ok=False, fx_evidence=meta.get("fx_evidence"),
-            note=note or f"유예 {FX_GRACE_MS // 1000}초 초과 — 고정 1분봉 미확보, 잠정 보류(PENDING_HOLD)")
+            official_mdd_included=True,
+            equity_krw=round(eq, 6), equity_krw_rounded=int(round(eq)),
+            peak_equity_krw=round(peak, 6), drawdown_pct=round(dd, 6), mdd_pct=round(mdd, 6),
+            fx_krw=target.get("fx_krw"), fx_source=target.get("fx_source") or target.get("source"),
+            fx_ref_ms=target.get("fx_ref_ms"), fx_recv_ms=target.get("fx_recv_ms"),
+            fx_candle_start_ms=target.get("fx_candle_start_ms"), fx_candle_end_ms=target.get("fx_candle_end_ms"),
+            fx_grace_ok=False,
+            fx_evidence={"held_equity_fx_source": target.get("fx_source"), "late_candle_applied": False,
+                         "late_candle_evidence": meta.get("fx_evidence"),
+                         "late_fx_krw": meta.get("fx_krw"), "late_fx_recv_ms": meta.get("fx_recv_ms"),
+                         "late_fx_candle_start_ms": meta.get("fx_candle_start_ms"),
+                         "late_fx_candle_end_ms": meta.get("fx_candle_end_ms"),
+                         "late_fx_source": meta.get("fx_source") or meta.get("source")},
+            note=note or f"유예 {FX_GRACE_MS // 1000}초 초과 — 고정 1분봉 미확보, 잠정 보류(PENDING_HOLD) — 잠정 평가금액은 순위용 MDD에 포함(늦은 분봉 소급 적용 안 함)")
 
 
 # --------------------------------------------------------------------------

@@ -147,7 +147,19 @@ def open_round(cfg: dict, round_no: int, paths: dict, now: datetime, fx_info: di
         initial = float(cfg["rounds"][str(round_no)]["initial_krw"])
         book = Book(ledger=ledger, fee_rates=fee_rates(cfg), extra_rate=extra_rate(cfg))
         book.deposit("upbit", "KRW", initial, start, reason="ROUND_INIT: 본선 라운드 시작 전액 현금 500만원")
-        fx_meta = fx_info or provisional_fx(None, ts_ms(now), note="fx_unavailable_at_init")
+        if fx_info is not None and fx_info.get("fx_status") == FX_FINAL:
+            fx_meta = fx_info
+        else:
+            # START 스냅샷도 확정 환율이 없으면 잠정(PROVISIONAL)로 두고 유예 60초 안에 정산한다.
+            # (PENDING_HOLD 로 늦게 받은 분봉이 들어와도 그 값은 증빙으로만 남기고 자리값으로 쓴다)
+            note = "fx_unavailable_at_init" if fx_info is None else f"fx_status={fx_info.get('fx_status')}"
+            fx_meta = provisional_fx(None, ts_ms(now), note=note)
+            if fx_info is not None:
+                fx_meta["fx_evidence"] = {**fx_meta.get("fx_evidence", {}),
+                                           "late_fx_status": fx_info.get("fx_status"),
+                                           "late_fx_recv_ms": fx_info.get("fx_recv_ms"),
+                                           "late_fx_candle_end_ms": fx_info.get("fx_candle_end_ms"),
+                                           "late_fx_evidence": fx_info.get("fx_evidence")}
         start_row = book.snapshot("START", start, {}, fx_meta, scheduled_kst=iso_kst(start),
                                   note=f"START 스냅샷 (초기화 실행 시각 {iso_kst(now)})",
                                   extra={"initialized_at_kst": iso_kst(now)})
@@ -181,7 +193,8 @@ def provisional_fx(state: dict | None, ref_ms: int, note: str = "FX_AWAITING_FIX
     """고정 1분봉을 아직 받지 못했을 때의 잠정(PROVISIONAL) 환율 메타.
 
     fx_krw 자리값은 직전 FINAL 환율(없으면 0)을 쓰되 fx_status=PROVISIONAL 로 표시해
-    절대 확정(FINAL) 값으로 쓰지 않는다. 공식 MDD 사슬에서는 제외된다.
+    절대 확정(FINAL) 값으로 쓰지 않는다. 다만 잠정 평가금액도 순위용 MDD 사슬에 포함된다
+    (주최자 확정 2026-12-30 00:16 KST — 원장에는 보류 표시 fx_status=PROVISIONAL 유지).
     """
     last = (state or {}).get("last_final_fx") or {}
     fx = float(last.get("fx_krw") or 0.0)
@@ -237,9 +250,10 @@ def fx_for_boundary(md, fx_info: dict | None, boundary: datetime, now: datetime)
 
 
 def _provisional_summary(ledger: Ledger, book: Book | None = None) -> list[dict]:
-    """공식 순위 MDD 에서 제외된 잠정(PROVISIONAL)·보류(PENDING_HOLD) 스냅샷 현황 (감사 보완 4항).
+    """잠정(PROVISIONAL)·보류(PENDING_HOLD) 스냅샷 현황 (감사 보완 4항 · 2026-12-30 00:16 KST 확정 반영).
 
-    조용히 사라지지 않도록 상태·브리핑·원장에 그대로 공개한다. FINAL 정산이 붙은 잠정 스냅샷은
+    이 스냅샷들의 평가금액도 순위용 MDD에 포함된다(official_mdd_included=True).
+    조용히 사라지지 않도록 상태·브리핑·원장에 그대로 명시 공개한다. FINAL 정산이 붙은 잠정 스냅샷은
     정산 줄 seq 와 편입 여부를 함께 적는다.
     """
     settles: dict[int, dict] = {}
@@ -257,10 +271,11 @@ def _provisional_summary(ledger: Ledger, book: Book | None = None) -> list[dict]
         out.append({"seq": int(r.get("seq")), "snapshot_kind": r.get("snapshot_kind"),
                     "scheduled_kst": r.get("scheduled_kst"), "ts_kst": r.get("ts_kst"),
                     "fx_status": st, "fx_ref_ms": r.get("fx_ref_ms"),
-                    "official_mdd_included": False,
+                    "equity_krw": r.get("equity_krw"),
+                    "official_mdd_included": True,
                     "settlement_seq": (int(s["seq"]) if s else None),
                     "settlement_status": (s.get("fx_status") if s else None),
-                    "official_mdd_included_after_settlement": (bool(s.get("official_mdd_included")) if s else False)})
+                    "official_mdd_included_after_settlement": True})
     return out
 
 
@@ -268,7 +283,8 @@ def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
     """이전 회차에서 잠정(PROVISIONAL) 스냅샷으로 남긴 환율 보류를 append-only 정산 줄로 마무리한다.
 
     - 기준시각 + 60초 이내: 그 기준시각에 고정된 1분봉만 다시 조회해 받으면 FINAL 정산.
-    - 60초 초과: 임의·직전 환율로 확정하지 않고 PENDING_HOLD 정산(공식 MDD 제외).
+    - 60초 초과: 임의·직전 환율로 확정하지 않고 PENDING_HOLD 정산 — 잠정 스냅샷의 평가금액을
+      그대로 순위용 MDD에 포함하고, 늦게 받은 1분봉은 증빙으로만 남긴다(소급 적용 안 함).
     """
     holds = list(state.get("fx_holds") or [])
     if not holds:
@@ -967,11 +983,11 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
                                    "late_fx_candle_end_ms": fx_info.get("fx_candle_end_ms"),
                                    "late_fx_evidence": fx_info.get("fx_evidence")}
         snap = book.snapshot("PROVISIONAL", now, {}, prov,
-                             note="환율 고정 1분봉 미확보 — 잠정 스냅샷 (공식 MDD·거래 제외)")
+                             note="환율 고정 1분봉 미확보 — 잠정 스냅샷 (거래·확정 스냅샷 보류, 평가금액은 순위용 MDD 포함)")
         state.setdefault("fx_holds", []).append({"ref_ms": ref_ms, "target_seq": int(snap["seq"]),
                                                  "kind": "PROVISIONAL", "created_kst": iso_kst(now)})
         _event(book, now, "FX_PROVISIONAL",
-               f"기준시각 {ref_ms}ms 직전 완료 1분봉 미확보 — 잠정 스냅샷 seq {snap['seq']}, 거래·공식 스냅샷 보류",
+               f"기준시각 {ref_ms}ms 직전 완료 1분봉 미확보 — 잠정 스냅샷 seq {snap['seq']} (평가금액은 순위용 MDD 포함), 거래·확정 스냅샷 보류",
                target_seq=int(snap["seq"]), fx_ref_ms=ref_ms)
         # 유예가 이미 지났으면(첫 수신이 +60초 밖) 같은 회차에서 PENDING_HOLD 로 닫는다
         if ts_ms(now) > ref_ms + FX_GRACE_MS:
@@ -1165,10 +1181,10 @@ def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: di
         f"**누적수익률 {cum:+.2f}% · 평가금액 {eq:,.0f}원 (시작 {meta['initial_krw']:,.0f}원)**",
         "",
         f"- MDD {book.state.get('mdd_pct', 0.0):.2f}% · 현재 낙폭 {dd:+.2f}% · 최고 평가 {book.state.get('peak_equity_krw', 0.0):,.0f}원",
-        f"- MDD 기준: 공식(FINAL) 스냅샷·FINAL 정산만 포함 · 잠정(PROVISIONAL)·보류(PENDING_HOLD) 스냅샷 "
-        f"{len(state.get('provisional_snapshots') or [])}건은 아래에 명시 공개(공식 MDD 제외)",
+        f"- MDD 기준: 공식(FINAL) 스냅샷·FINAL 정산과 잠정(PROVISIONAL)·보류(PENDING_HOLD) 평가금액을 모두 포함(주최자 확정 2026-12-30 00:16 KST) · 잠정/보류 "
+        f"{len(state.get('provisional_snapshots') or [])}건은 원장에 fx_status 보류 표시를 유지한 채 아래에 명시 공개(순위용 MDD 포함)",
         *[f"  - 잠정/보류 seq {p['seq']} [{p['snapshot_kind']}] {p['ts_kst']} fx_status {p['fx_status']} "
-          f"(scheduled {p.get('scheduled_kst')}) → 정산 {p.get('settlement_status') or '미정산'}"
+          f"평가 {p.get('equity_krw')}원(scheduled {p.get('scheduled_kst')}) → 정산 {p.get('settlement_status') or '미정산'} · 순위 MDD 포함"
           for p in (state.get('provisional_snapshots') or [])],
         f"- BTC 국면 {regime.get('regime')} (24h {regime.get('chg24_pct'):+.2f}%, 3일 {regime.get('chg3_pct'):+.2f}%, 20일선 대비 {regime.get('ma20_gap_pct'):+.2f}%)",
         f"- USDT/KRW {fx_info.get('fx_krw')} ({fx_info.get('fx_source') or fx_info.get('source')}, 봉 {fx_info.get('candle_kst')}, 상태 {fx_info.get('fx_status')}, 수신 {fx_info.get('fx_recv_ms')})",
