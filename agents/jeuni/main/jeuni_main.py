@@ -58,11 +58,46 @@ def get(url):
         return json.loads(r.read().decode())
 
 
+_CURRENT_STATE = [None]
 def log_event(ev):
     ev = {"ts": now().isoformat(), "event_id": ev.get("event_id") or __import__("uuid").uuid4().hex, **ev}
-    with open(LEDGER_PATH, "a", encoding="utf-8") as f:
-        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    journal = os.path.join(HERE, f"journal_{ROUND}.json")
+    if _CURRENT_STATE[0] is not None:
+        tmp = journal + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"event": ev, "state": _CURRENT_STATE[0]}, f, ensure_ascii=False)
+        os.replace(tmp, journal)
+    seen = set()
+    if os.path.exists(LEDGER_PATH):
+        with open(LEDGER_PATH, encoding="utf-8") as f:
+            for line in f:
+                try: seen.add(json.loads(line).get("event_id"))
+                except Exception: pass
+    if ev["event_id"] not in seen:
+        with open(LEDGER_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    if _CURRENT_STATE[0] is not None:
+        save_state(_CURRENT_STATE[0])
     return ev
+
+def recover_journal():
+    journal = os.path.join(HERE, f"journal_{ROUND}.json")
+    if not os.path.exists(journal):
+        return
+    with open(journal, encoding="utf-8") as f:
+        data = json.load(f)
+    ev, st = data["event"], data["state"]
+    seen = set()
+    if os.path.exists(LEDGER_PATH):
+        with open(LEDGER_PATH, encoding="utf-8") as f:
+            for line in f:
+                try: seen.add(json.loads(line).get("event_id"))
+                except Exception: pass
+    if ev.get("event_id") not in seen:
+        with open(LEDGER_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    save_state(st)
+    os.remove(journal)
 
 
 def load_state():
