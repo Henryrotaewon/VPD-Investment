@@ -11,9 +11,11 @@ until_() { while [ "$(date +%s)" -lt "$1" ]; do sleep 1; done; }
 broken() { python3 claude_round2/bot.py --out "$L/$1" --settings "$S" --dry --seconds 280 > "$L/$1.txt" 2>&1; until_ $((h + $2)); python3 claude_round2/bot.py --out "$L/$1" --settings "$S" --dry --seconds 100 >> "$L/$1.txt" 2>&1; }
 hidden() { python3 claude_round2/rehearsal/late_live.py "$h" "$2" -- --out "$L/$1" --settings "$S" --dry --seconds "$3" > "$L/$1.txt" 2>&1; }
 broken cut 150 & sleep 3; broken long 420 & sleep 3; hidden skip -1,0 $((330 + 200)) & sleep 3; hidden none -6,-5,-1,0,1,2,3,4 $((330 + 440)) & sleep 3; hidden deep -3,-2,-1,0,1,2,3,4 $((330 + 440)) & wait
+# none에서 진입 체결이 분을 넘기면, 뒤쪽 체결은 감춘 분봉 둘을 건너뛴다. 실제 업비트 기록에는 그 봉이 있으므로 검산이 잡아내는 것이 맞다
+crossed() { python3 -c 'import json,sys; sys.exit(not any(json.loads(x)["usdtkrw"].get("earlier", 0) > 1 for x in open(sys.argv[1] + "/fill_fx.jsonl")))' "$1" 2>/dev/null; }
 bad=0
 for x in cut long skip none deep; do
-  python3 claude_round2/audit.py --out "$L/$x" --settings "$S" --online | cut -c1-900; [ "${PIPESTATUS[0]}" = "$([ "$x" = deep ] && echo 2 || echo 0)" ] || { echo "검산 결과가 기대와 다름"; bad=1; }
+  python3 claude_round2/audit.py --out "$L/$x" --settings "$S" --online | cut -c1-900; [ "${PIPESTATUS[0]}" = "$([ "$x" = deep ] || crossed "$L/$x" && echo 2 || echo 0)" ] || { echo "검산 결과가 기대와 다름"; bad=1; }
   python3 - "$L/$x" "$x" <<'P' || bad=1
 import json, os, sys
 rd = lambda n: [json.loads(x) for x in open(f"{sys.argv[1]}/{n}")] if os.path.exists(f"{sys.argv[1]}/{n}") else []
