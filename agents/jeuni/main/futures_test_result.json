@@ -1,0 +1,8 @@
+{
+  "funding_fail": "breaks, stop works",
+  "long_close": "bids VWAP 10% cap",
+  "short_close": "asks VWAP 10% cap",
+  "funding_two": "history fundingTime rates",
+  "book_5s": "enter",
+  "book_5_001s": "reject"
+}

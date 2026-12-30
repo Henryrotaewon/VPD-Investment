@@ -463,7 +463,7 @@ def manage_lev(st, fx):
         try:
             rate = okx_swap_funding(lev["asset"])
         except Exception:
-            continue  # 확정 요율 조회 불가 시 나중에 정산
+            break  # 조회 실패 시 반복 종료, 다음 실행 때 정산
         funding = lev["margin"] * lev["leverage"] * rate
         lev["margin"] -= funding if lev["side"] == "long" else -funding
         st["fees_paid"] += abs(funding)
