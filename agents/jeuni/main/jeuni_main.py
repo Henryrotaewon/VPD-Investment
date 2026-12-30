@@ -502,26 +502,19 @@ def lev_margin_value(st):
     return max(0.0, lev["margin"] * (1 + pnl_pct) - close_cost)
 
 
-def manage_lev(st, fx):
+def settle_funding(st):
     lev = st["lev"]
     if not lev:
         return
-    try:
-        px = okx_swap_mark(lev["asset"])
-    except Exception:
-        return
-    direction = 1 if lev["side"] == "long" else -1
-    pnl_pct = direction * (px / lev["entry"] - 1) * lev["leverage"]
-    lev["peak_pnl_pct"] = max(lev.get("peak_pnl_pct", pnl_pct), pnl_pct)
-    # 실제 펀딩비율로 8시간 정산
     last = datetime.fromisoformat(lev["last_funding"])
+    ends = datetime.fromisoformat(st["ends_at"])
     try:
         hist = get(f"https://www.okx.com/api/v5/public/funding-rate-history?instId={lev['asset']}-USDT-SWAP&limit=100")["data"]
     except Exception:
         hist = []
     for h in sorted(hist, key=lambda x: int(x["fundingTime"])):
         ft = datetime.fromtimestamp(int(h["fundingTime"]) / 1000, tz=last.tzinfo)
-        if ft <= last or ft > now():
+        if ft <= last or ft > now() or ft > ends:
             continue
         rate = float(h["fundingRate"])
         funding = lev["margin"] * lev["leverage"] * rate
@@ -533,6 +526,22 @@ def manage_lev(st, fx):
                    "funding_time": ft.isoformat(), "krw": funding,
                    "price_source": "okx_funding_rate_history"})
     lev["last_funding"] = last.isoformat()
+
+
+def manage_lev(st, fx):
+    lev = st["lev"]
+    if not lev:
+        return
+    try:
+        px = okx_swap_mark(lev["asset"])
+    except Exception:
+        return
+    direction = 1 if lev["side"] == "long" else -1
+    pnl_pct = direction * (px / lev["entry"] - 1) * lev["leverage"]
+    lev["peak_pnl_pct"] = max(lev.get("peak_pnl_pct", pnl_pct), pnl_pct)
+    settle_funding(st)
+    if now() >= datetime.fromisoformat(st["ends_at"]):
+        return
     # 유지증거금/강제청산: OKX 공식 구간표 우선, 확인 불가 시 유지증거금률 2.5% (원칙 3-3)
     # 유지증거금 계산: 명목금액(마크가격 기준) x 2.5% (공식 구간표 확인 불가 시 대체값)
     notional_krw = lev["margin"] * lev["leverage"] * (px / lev["entry"])
@@ -850,6 +859,11 @@ if __name__ == "__main__":
                 st["status"] = "finished"
                 late = (now() - datetime.fromisoformat(st["ends_at"])).total_seconds() > 120
                 try:
+                    for _ in range(12):
+                        settle_funding(st)
+                        if not st["lev"] or datetime.fromisoformat(st["lev"]["last_funding"]) >= datetime.fromisoformat(st["ends_at"]):
+                            break
+                        time.sleep(5)
                     if late:
                         log_event({"type": "end_eval_missing", "note": "09:00 evaluation missing, late run"})
                         record_equity(st, kind="end_late")
