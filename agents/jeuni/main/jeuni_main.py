@@ -508,7 +508,7 @@ def manage_lev(st, fx):
 def maybe_open_lev(st, eq, fx):
     if st["lev"] or eq <= 0:
         return
-    # 추세 신호: OKX 스왑 24시간 변동률
+    # 추세 신호: OKX 스왑 24시간 변동률. 수량은 ctVal·lotSz에 맞춰 내림 (원칙 2-6)
     best = None
     for asset in ["BTC", "ETH", "SOL", "XRP", "DOGE"]:
         try:
