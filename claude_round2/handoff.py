@@ -56,7 +56,7 @@ class Handoff:
         except subprocess.TimeoutExpired:
             raise Wait(f"git {a[0]}이 90초 안에 끝나지 않음")
         if ok and p.returncode:
-            raise Wait(f"git {a[0]} 실패: {' '.join((p.stderr or p.stdout).split())[-160:]}")
+            raise Wait(f"git {a[0]} 실패: {' '.join((p.stderr or p.stdout).split())[:160]}")
         return p
 
     def head(self):
