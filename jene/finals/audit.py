@@ -12,7 +12,11 @@ Jene 본선 원장 감사기 (교차 감사·자체 검산용)
 순위용 MDD (주최자 확정 2026-12-30 00:16 KST, 매매원칙 6-5):
 - 60초 유예를 넘겨 잠정 보류(PENDING_HOLD)된 평가금액과 잠정(PROVISIONAL) 스냅샷의 평가금액도
   순위용 MDD 사슬에 포함한다(official_mdd_included=true). 원장의 보류 표시(fx_status)는 그대로 두고,
-  늦게 받은 1분봉은 증빙으로만 쓰며 평가금액에 소급 적용하지 않는다.
+  PENDING_HOLD 확정 뒤의 늦은 1분봉은 증빙으로만 쓰며 평가금액에 소급 적용하지 않는다.
+- 평가의 5분 예외(주최자 확정 2026-12-30 11:06 KST, 매매원칙 3-4): 평가 스냅샷의 잠정 정산은 원래 분봉(offset 0)을
+  60초 안에 못 받았을 때 이어지는 1분봉 5개(offset 1~5, 각 봉 종료 뒤 60초까지) 중 시간이 가장 빠른 분봉으로
+  FINAL 가능(fx_candle_slot=eval_fallback·fx_candle_offset_min·fx_eval_exception_used). 매매 체결·펀딩·강제청산 줄에는
+  이 예외·기준시각 이후 분봉이 절대 없어야 한다(audit이 검증).
 - 60초 안에 FINAL 정산된 잠정 스냅샷은 같은 평가 포인트의 금액이 확정 환율 값으로 바뀐다(새 포인트 아님).
 - 보류·잠정 스냅샷은 held_snapshots(목록) · held_snapshot_count · pending_hold_count 로 투명 공개한다.
 
@@ -36,7 +40,8 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from core import Ledger, to_kst, snapshot_equity, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD, FX_GRACE_MS  # noqa: E402
+from core import (Ledger, to_kst, ts_ms, snapshot_equity, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD,
+                  FX_GRACE_MS, FX_EVAL_FALLBACK_CANDLES, FX_EVAL_POLICY, fx_eval_window_end_ms)  # noqa: E402
 
 
 def _bal(venues: dict, venue: str, asset: str) -> float:
@@ -103,6 +108,17 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
 
     for r in rows:
         t = r.get("type")
+        # 거래·펀딩·강제청산(매매 체결 환산)에는 평가의 5분 예외·기준시각 이후 분봉을 절대 쓰지 않는다.
+        if t in ("trade", "funding", "liquidation"):
+            if r.get("fx_eval_exception_used") is True or r.get("fx_candle_slot") == "eval_fallback":
+                errors.append(f"seq {r.get('seq')}: 매매 체결 환산에 평가 5분 예외(후속 분봉)를 썼다")
+            off = r.get("fx_candle_offset_min")
+            if off is not None and int(off) != 0:
+                errors.append(f"seq {r.get('seq')}: 매매 체결 환산에 offset {off} 분봉을 썼다")
+            fx_end = r.get("fx_candle_end_ms")
+            fx_ref = r.get("fx_ref_ms")
+            if fx_end is not None and fx_ref is not None and int(fx_end) > int(fx_ref):
+                errors.append(f"seq {r.get('seq')}: 매매 체결 환산에 기준시각 이후 완료된 분봉을 썼다")
         bal_after = r.get("balances_after")
         if t == "deposit":
             _add(venues, r["venue"], r["asset"], float(r["amount"]))
@@ -212,10 +228,32 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                     errors.append(f"seq {r.get('seq')}: FINAL 정산인데 official_mdd_included=true 가 아니다")
                 if r.get("fx_grace_ok") is not True:
                     errors.append(f"seq {r.get('seq')}: FINAL 정산인데 fx_grace_ok=true 가 아니다")
-                if ref_ms is not None and r.get("fx_recv_ms") is not None and int(r["fx_recv_ms"]) > int(ref_ms) + FX_GRACE_MS:
-                    errors.append(f"seq {r.get('seq')}: 유예 {FX_GRACE_MS // 1000}초 초과 수신을 FINAL 로 정산했다")
-                if r.get("fx_candle_end_ms") is not None and ref_ms is not None and int(r["fx_candle_end_ms"]) > int(ref_ms):
-                    errors.append(f"seq {r.get('seq')}: 기준시각 이후에 끝난 분봉을 정산에 썼다")
+                off = r.get("fx_candle_offset_min")
+                slot = r.get("fx_candle_slot")
+                is_eval_fb = (r.get("fx_eval_exception_used") is True or slot == "eval_fallback"
+                              or (off is not None and int(off) > 0))
+                if is_eval_fb:
+                    # 2026-12-30 11:06 KST 평가의 5분 예외: offset 1~5 분봉, 각 봉 종료 뒤 60초까지 수신.
+                    if off is None or not (1 <= int(off) <= FX_EVAL_FALLBACK_CANDLES):
+                        errors.append(f"seq {r.get('seq')}: 평가 5분 예외인데 offset {off} 가 1~{FX_EVAL_FALLBACK_CANDLES} 밖이다")
+                    elif slot != "eval_fallback" or r.get("fx_eval_exception_used") is not True:
+                        errors.append(f"seq {r.get('seq')}: 평가 5분 예외 분봉인데 slot/eval_exception 표시가 맞지 않는다")
+                    else:
+                        bucket = (int(ref_ms) // 60_000) * 60_000 if ref_ms is not None else None
+                        want_end = bucket + int(off) * 60_000 if bucket is not None else None
+                        if want_end is not None and r.get("fx_candle_end_ms") is not None and int(r["fx_candle_end_ms"]) != want_end:
+                            errors.append(f"seq {r.get('seq')}: 평가 예외 분봉 종료시각 {r.get('fx_candle_end_ms')} ≠ 기대 {want_end}")
+                        recv = r.get("fx_recv_ms"); cend = r.get("fx_candle_end_ms")
+                        if recv is not None and cend is not None:
+                            if int(recv) < int(cend):
+                                errors.append(f"seq {r.get('seq')}: 끝나지 않은 분봉을 평가 정산에 썼다")
+                            if int(recv) > int(cend) + FX_GRACE_MS:
+                                errors.append(f"seq {r.get('seq')}: 평가 예외 분봉 종료 +{FX_GRACE_MS // 1000}초 초과 수신을 FINAL 로 정산했다")
+                else:
+                    if ref_ms is not None and r.get("fx_recv_ms") is not None and int(r["fx_recv_ms"]) > int(ref_ms) + FX_GRACE_MS:
+                        errors.append(f"seq {r.get('seq')}: 유예 {FX_GRACE_MS // 1000}초 초과 수신을 FINAL 로 정산했다")
+                    if r.get("fx_candle_end_ms") is not None and ref_ms is not None and int(r["fx_candle_end_ms"]) > int(ref_ms):
+                        errors.append(f"seq {r.get('seq')}: 기준시각 이후에 끝난 분봉을 정산에 썼다")
                 fx = float(r.get("fx_krw") or 0.0)
                 eq = _snapshot_equity(tgt.get("balances") or {}, tgt.get("marks") or {}, fx)
                 if abs(eq - float(r.get("equity_krw", 0.0))) > tol_krw:
@@ -234,7 +272,11 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                 fx_settled.append(tsq)
                 if tsq in held:
                     held[tsq]["settlement"] = {"seq": int(r.get("seq")), "fx_status": FX_FINAL,
-                                               "official_mdd_included": True}
+                                               "official_mdd_included": True,
+                                               "fx_candle_slot": slot, "fx_candle_offset_min": off,
+                                               "fx_eval_exception_used": bool(r.get("fx_eval_exception_used") or False),
+                                               "fx_krw": r.get("fx_krw"),
+                                               "fx_candle_end_ms": r.get("fx_candle_end_ms")}
                     held[tsq]["settled_equity_krw"] = round(eq, 6)
             elif st == FX_PENDING_HOLD:
                 if r.get("official_mdd_included") is not True:
@@ -243,6 +285,11 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                     errors.append(f"seq {r.get('seq')}: PENDING_HOLD 정산인데 fx_grace_ok=true 가 아니다")
                 if ref_ms is not None and r.get("fx_recv_ms") is not None and int(r["fx_recv_ms"]) <= int(ref_ms) + FX_GRACE_MS:
                     errors.append(f"seq {r.get('seq')}: 유예 {FX_GRACE_MS // 1000}초 안 수신인데 PENDING_HOLD 로 닫았다")
+                if r.get("fx_eval_policy") == FX_EVAL_POLICY and ref_ms is not None and r.get("ts_kst"):
+                    deadline = int(r.get("fx_hold_deadline_ms") or fx_eval_window_end_ms(ref_ms))
+                    # ts_kst는 초 단위 표기라 기한 정각(예: 09:06:00.xxx)은 허용, 그보다 이른 초만 오류로 본다.
+                    if ts_ms(r["ts_kst"]) < deadline:
+                        errors.append(f"seq {r.get('seq')}: 평가 5분 예외 기한({deadline}ms) 전인데 PENDING_HOLD 로 닫았다")
                 # 잠정 보류: 늦은 분봉은 증빙으로만. 평가금액은 잠정 스냅샷의 값(그 줄의 자리값 환율)을
                 # 그대로 순위용 MDD에 포함한다(소급 적용 없음 — 정산 줄의 fx_krw를 평가에 쓰지 않는다).
                 eq = _snapshot_equity(tgt.get("balances") or {}, tgt.get("marks") or {},

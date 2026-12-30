@@ -27,7 +27,8 @@ try:
 except Exception:  # pragma: no cover
     requests = None
 
-from core import (make_quote, to_kst, iso_kst, ts_ms, KST, FX_GRACE_MS, FX_FINAL, FX_PENDING_HOLD)
+from core import (make_quote, to_kst, iso_kst, ts_ms, KST, FX_GRACE_MS, FX_FINAL, FX_PENDING_HOLD,
+                  FX_PROVISIONAL, FX_EVAL_FALLBACK_CANDLES, FX_EVAL_POLICY, fx_eval_window_end_ms)
 
 
 def fx_expected_bucket_end_ms(ref_ms: int) -> int:
@@ -67,6 +68,8 @@ def build_upbit_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
     """고정된 직전 완료 1분봉과 수신시각으로 환율 메타를 만든다.
 
     수신시각이 기준시각 + FX_GRACE_MS(60초) 이내면 FINAL, 넘으면 PENDING_HOLD(확정 불가).
+    이 함수는 매매 체결 환산과 원래 분봉(offset 0) 전용이다. 평가의 5분 예외(offset 1~5)는
+    build_eval_fx · select_eval_fx_candle 이 따로 만든다.
     """
     best = select_fx_candle(rows, ref_ms)
     if best is None:
@@ -85,12 +88,121 @@ def build_upbit_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
         "fx_recv_ms": recv_ms,
         "fx_candle_start_ms": best["start_ms"],
         "fx_candle_end_ms": best["end_ms"],
+        "fx_candle_slot": "primary",
+        "fx_candle_offset_min": 0,
+        "fx_eval_exception_used": False,
+        "fx_hold_deadline_ms": fx_eval_window_end_ms(ref_ms),
         "fx_grace_ok": grace_ok,
         "fx_status": FX_FINAL if grace_ok else FX_PENDING_HOLD,
         "fallback": False,
         "fx_evidence": {"api": "upbit /v1/candles/minutes/1?market=KRW-USDT",
                         "candle_date_time_kst": best["candle_date_time_kst"],
-                        "trade_price": best["fx_krw"], "timestamp": best["candle_ts_ms"]},
+                        "trade_price": best["fx_krw"], "timestamp": best["candle_ts_ms"],
+                        "fx_candle_slot": "primary", "fx_candle_offset_min": 0,
+                        "fx_eval_rule": FX_EVAL_POLICY},
+    }
+
+
+def _parse_candle_row(r: dict):
+    txt = str(r.get("candle_date_time_kst") or "")
+    if not txt:
+        return None
+    try:
+        start = datetime.fromisoformat(txt).replace(tzinfo=KST)
+        px = float(r["trade_price"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    if px <= 0:
+        return None
+    start_ms = int(round(start.timestamp() * 1000))
+    return {"start_ms": start_ms, "end_ms": start_ms + 60_000, "fx_krw": px,
+            "candle_ts_ms": int(r["timestamp"]) if r.get("timestamp") else None,
+            "candle_date_time_kst": txt}
+
+
+def describe_eval_fx_candidates(rows: list[dict], ref_ms: int, recv_ms: int) -> list[dict]:
+    """ref_ms(분 경계) 직전 원래 분봉(k=0)과 이어지는 1분봉 5개(k=1..5)의 수신 가능 여부
+    (평가 5분 예외 · 2026-12-30 11:06 KST)를 투명하게 목록화한다."""
+    ref_ms = int(ref_ms)
+    recv_ms = int(recv_ms)
+    bucket = fx_expected_bucket_end_ms(ref_ms)
+    out: list[dict] = []
+    for r in rows or []:
+        c = _parse_candle_row(r)
+        if c is None:
+            continue
+        diff = c["end_ms"] - bucket
+        if diff % 60_000 != 0:
+            continue
+        k = diff // 60_000
+        if k < 0 or k > FX_EVAL_FALLBACK_CANDLES:
+            continue
+        if k == 0:
+            deadline = ref_ms + FX_GRACE_MS
+            reason_ok = (recv_ms <= deadline)
+            reason = "ok_primary_within_60s" if reason_ok else "primary_deadline_missed"
+        else:
+            deadline = c["end_ms"] + FX_GRACE_MS
+            if c["end_ms"] > recv_ms:
+                reason_ok, reason = False, "candle_not_completed_yet"
+            elif recv_ms > deadline:
+                reason_ok, reason = False, "fallback_deadline_missed"
+            else:
+                reason_ok, reason = True, "ok_eval_fallback_within_candle_end_plus_60s"
+        out.append({"fx_candle_offset_min": int(k), "fx_candle_start_ms": c["start_ms"],
+                    "fx_candle_end_ms": c["end_ms"], "fx_krw": c["fx_krw"],
+                    "deadline_ms": int(deadline), "valid": bool(reason_ok), "reason": reason,
+                    "candle_date_time_kst": c["candle_date_time_kst"], "candle_ts_ms": c["candle_ts_ms"]})
+    out.sort(key=lambda x: x["fx_candle_offset_min"])
+    return out
+
+
+def select_eval_fx_candle(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
+    """평가 전용 5분 예외: 원래 분봉(k=0)을 60초 안에 받았으면 그것을, 아니면 이어지는 1분봉
+    5개(k=1..5) 가운데 시간이 가장 빠른(offset 최소) 유효 수신 분봉을 고른다.
+
+    - 각 분봉 k>=1은 '끝난 뒤 60초'까지 받을 수 있다(다섯 번째 봉 종료 + 60초 = 기준 분 경계 + 360초).
+    - 아직 끝나지 않은 분봉(end > recv_ms)과 기한이 지난 분봉은 고르지 않는다.
+    - 확정 후 불변은 호출 측(engine.settle_fx_holds가 보류 목록에서 제거)이 보장한다.
+    """
+    cands = [d for d in describe_eval_fx_candidates(rows, ref_ms, recv_ms) if d["valid"]]
+    if not cands:
+        return None
+    return cands[0]
+
+
+def build_eval_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
+    """평가 전용 환율 메타(2026-12-30 11:06 KST 평가 5분 예외). 매매 체결에는 절대 쓰지 않는다."""
+    best = select_eval_fx_candle(rows, ref_ms, recv_ms)
+    if best is None:
+        return None
+    ref_ms = int(ref_ms)
+    recv_ms = int(recv_ms)
+    k = int(best["fx_candle_offset_min"])
+    slot = "primary" if k == 0 else "eval_fallback"
+    src = "upbit_krw_usdt_1m_close" if k == 0 else "upbit_krw_usdt_1m_close_eval_fallback"
+    return {
+        "fx_krw": best["fx_krw"],
+        "source": src, "fx_source": src,
+        "candle_kst": iso_kst(datetime.fromtimestamp(best["fx_candle_start_ms"] / 1000.0, KST)),
+        "candle_ts_ms": best.get("candle_ts_ms"),
+        "candle_end_kst": iso_kst(datetime.fromtimestamp(best["fx_candle_end_ms"] / 1000.0, KST)),
+        "fx_ref_ms": ref_ms, "fx_recv_ms": recv_ms,
+        "fx_candle_start_ms": best["fx_candle_start_ms"], "fx_candle_end_ms": best["fx_candle_end_ms"],
+        "fx_candle_slot": slot, "fx_candle_offset_min": k,
+        "fx_eval_exception_used": bool(k >= 1),
+        "fx_hold_deadline_ms": fx_eval_window_end_ms(ref_ms),
+        "fx_grace_ok": True,
+        "fx_status": FX_FINAL,
+        "fallback": False,
+        "fx_evidence": {"api": "upbit /v1/candles/minutes/1?market=KRW-USDT",
+                        "candle_date_time_kst": best.get("candle_date_time_kst"),
+                        "trade_price": best["fx_krw"], "timestamp": best.get("candle_ts_ms"),
+                        "fx_candle_slot": slot, "fx_candle_offset_min": k,
+                        "candle_deadline_ms": best.get("deadline_ms"),
+                        "fx_eval_rule": FX_EVAL_POLICY,
+                        "eval_exception_2026_12_30_1106": (k >= 1),
+                        "for_trade_conversion": False},
     }
 
 
@@ -438,6 +550,22 @@ class FinalsMarket:
             except Exception as e:  # noqa: BLE001
                 upbit_error = f"{upbit_error} | bithumb: {type(e).__name__}: {e}"
         return None
+
+    def fx_eval_candles(self, ref_ms: int, recv_ms: int | None = None) -> tuple[dict | None, list[dict], str | None]:
+        """평가 5분 예외용 1분봉 후보 조회. (최선 유효 후보 메타, 전체 후보 진단 목록, 오류).
+
+        업비트 KRW-USDT 1분봉 최근 10개를 받아 k=0(원래 분봉)·k=1..5(이어지는 분봉)의 수신 가능 여부를
+        판정한다. 업비트 호출 예외면 (None, [], 오류문자열)을 돌려주고 보류를 유지한다.
+        """
+        recv = int(time.time() * 1000) if recv_ms is None else int(recv_ms)
+        try:
+            rows = self._get(f"{self.upbit}/v1/candles/minutes/1", {"market": "KRW-USDT", "count": 10},
+                             timeout=10, retries=2)
+        except Exception as e:  # noqa: BLE001
+            return None, [], f"{type(e).__name__}: {e}"
+        desc = describe_eval_fx_candidates(rows, ref_ms, recv)
+        best = build_eval_fx(rows, ref_ms, recv)
+        return best, desc, None
 
     # ------------------------------------------------------------------
     # 호가 Quote (실제 호가 스냅샷) — Upbit / OKX

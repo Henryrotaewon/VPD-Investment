@@ -40,7 +40,8 @@ if str(HERE) not in sys.path:
 from core import (  # noqa: E402
     KST, Reject, QuoteBook, Ledger, Book, new_book_state, iso_kst, to_kst, ts_ms, floor_step,
     atomic_write_json, atomic_write_text, ENTRY_MAX_AGE_MS,
-    FX_GRACE_MS, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD,
+    FX_GRACE_MS, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD, FX_CARRY_LAST_FINAL,
+    FX_EVAL_FALLBACK_CANDLES, FX_EVAL_WINDOW_MS, FX_EVAL_POLICY, FX_META_KEYS, fx_eval_window_end_ms,
 )
 import strategy as st  # noqa: E402
 from market import FinalsMarket  # noqa: E402
@@ -167,12 +168,15 @@ def open_round(cfg: dict, round_no: int, paths: dict, now: datetime, fx_info: di
         state["book"] = book.state
         state["last_fx"] = fx_meta if fx_meta.get("fx_krw") else None
         if fx_meta.get("fx_status") == FX_FINAL:
-            state["last_final_fx"] = {k: fx_meta.get(k) for k in (
-                "fx_krw", "fx_source", "fx_ref_ms", "fx_recv_ms", "fx_candle_start_ms", "fx_candle_end_ms", "fx_status")}
+            _start_meta = {k: fx_meta.get(k) for k in FX_META_KEYS}
+            state["last_final_fx"] = _start_meta
+            state["last_eval_fx"] = _start_meta
         else:
             # START 스냅샷도 확정 환율이 없으면 잠정(PROVISIONAL)로 두고 유예 60초 안에 정산한다
-            state["fx_holds"] = [{"ref_ms": int(fx_meta.get("fx_ref_ms") or ts_ms(now)),
-                                  "target_seq": int(start_row["seq"]), "kind": "START", "created_kst": iso_kst(now)}]
+            _start_ref = int(fx_meta.get("fx_ref_ms") or ts_ms(now))
+            state["fx_holds"] = [{"ref_ms": _start_ref, "target_seq": int(start_row["seq"]), "kind": "START",
+                                  "created_kst": iso_kst(now), "deadline_ms": fx_eval_window_end_ms(_start_ref),
+                                  "fx_exception": FX_EVAL_POLICY}]
         save_state(paths, state)
         return state, book, ledger
     if state is None:
@@ -196,40 +200,121 @@ def provisional_fx(state: dict | None, ref_ms: int, note: str = "FX_AWAITING_FIX
     절대 확정(FINAL) 값으로 쓰지 않는다. 다만 잠정 평가금액도 순위용 MDD 사슬에 포함된다
     (주최자 확정 2026-12-30 00:16 KST — 원장에는 보류 표시 fx_status=PROVISIONAL 유지).
     """
-    last = (state or {}).get("last_final_fx") or {}
+    last = (state or {}).get("last_final_fx") or (state or {}).get("last_eval_fx") or {}
     fx = float(last.get("fx_krw") or 0.0)
     return {"fx_krw": fx, "source": "provisional_placeholder",
             "fx_source": "provisional_placeholder:" + str(last.get("fx_source") or "none"),
             "candle_kst": None, "candle_ts_ms": None, "candle_end_kst": None, "fallback": False,
             "fx_ref_ms": int(ref_ms), "fx_recv_ms": None,
             "fx_candle_start_ms": None, "fx_candle_end_ms": None,
+            "fx_candle_slot": None, "fx_candle_offset_min": None, "fx_eval_exception_used": False,
+            "fx_hold_deadline_ms": fx_eval_window_end_ms(ref_ms),
             "fx_grace_ok": False, "fx_status": FX_PROVISIONAL,
             "fx_evidence": {"note": note, "placeheld_from_ref_ms": last.get("fx_ref_ms"),
-                            "placeheld_fx_krw": fx if fx > 0 else None}}
+                            "placeheld_fx_krw": fx if fx > 0 else None,
+                            "fx_eval_policy": FX_EVAL_POLICY,
+                            "fx_eval_window_end_ms": fx_eval_window_end_ms(ref_ms),
+                            "eval_5min_fallback_pending": True}}
+
+
+def _with_fx_slot_defaults(fx: dict | None, ref: int | None = None) -> dict | None:
+    """구버전·공통시험 입력에도 분봉 슬롯·offset·평가 예외 여부 기본값을 채운다(원래 분봉=offset 0)."""
+    if fx is None:
+        return None
+    fx = dict(fx)
+    fx.setdefault("fx_candle_slot", "primary")
+    fx.setdefault("fx_candle_offset_min", 0)
+    fx.setdefault("fx_eval_exception_used", False)
+    if fx.get("fx_ref_ms") is None and ref is not None:
+        fx["fx_ref_ms"] = int(ref)
+    if fx.get("fx_hold_deadline_ms") is None and fx.get("fx_ref_ms") is not None:
+        fx["fx_hold_deadline_ms"] = fx_eval_window_end_ms(fx["fx_ref_ms"])
+    if fx.get("fx_source") is None:
+        fx["fx_source"] = fx.get("source")
+    return fx
 
 
 def get_fx(md: FinalsMarket, state: dict, now: datetime, ref_ms: int | None = None) -> dict | None:
-    """기준시각 직전 완료 업비트 1분봉 환율만 반환한다. 직전 회차 환율(last_known) 대체는 없다.
+    """기준시각 직전 완료 업비트 1분봉 환율만 반환한다(매매 체결·원래 분봉 전용, 직전 회차 대체 없음).
 
-    반환된 fx_status 가 FINAL 이 아니면(유예 초과 PENDING_HOLD) 또는 None 이면 확정 환율이 없다.
+    반환된 fx_status 가 FINAL 이 아니면(유예 초과 PENDING_HOLD) 또는 None 이면 원래 분봉을 확보하지 못한 것이다.
+    평가는 이 경우에도 5분 예외(이어지는 1분봉 5개)를 받을 수 있고, 매매 체결 환산은 더 늦은 분봉을 쓰지 않는다.
     """
     ref = ts_ms(now) if ref_ms is None else int(ref_ms)
     try:
         fx = md.fx_previous_close(ref_ms=ref)
     except Exception:  # noqa: BLE001
         fx = None
+    fx = _with_fx_slot_defaults(fx, ref)
     if fx is not None and fx.get("fx_status") == FX_FINAL:
-        state["last_final_fx"] = {k: fx.get(k) for k in (
-            "fx_krw", "fx_source", "fx_ref_ms", "fx_recv_ms", "fx_candle_start_ms", "fx_candle_end_ms", "fx_status")}
+        state["last_final_fx"] = {k: fx.get(k) for k in FX_META_KEYS}
     return fx
 
 
-def fx_for_boundary(md, fx_info: dict | None, boundary: datetime, now: datetime) -> tuple[dict | None, str, int]:
+def _remember_final_eval_fx(state: dict, fx_meta: dict) -> None:
+    """평가가 FINAL 로 확정되면 직전 평가 환율로 기억한다.
+
+    - last_eval_fx: 원래 분봉·평가 5분 예외 분봉 모두(평가 참고용).
+    - last_final_fx: 원래 분봉(offset 0)으로 확인된 FINAL 만. 매매 체결 환산 캐리의 재료이므로
+      평가 5분 예외 분봉은 절대 여기에 넣지 않는다(매매 환산에 평가 예외를 간접 사용 금지).
+    """
+    meta = {k: fx_meta.get(k) for k in FX_META_KEYS}
+    state["last_eval_fx"] = meta
+    state["last_fx"] = meta
+    if not meta.get("fx_eval_exception_used"):
+        state["last_final_fx"] = meta
+
+
+def trade_fx_for(state: dict, primary: dict | None, now: datetime) -> tuple[dict, bool]:
+    """매매 체결 환산 전용 환율. 평가의 5분 예외(후속 분봉)는 절대 쓰지 않는다.
+
+    1) 이번 회차 원래 분봉(offset 0)이 60초 안에 FINAL 로 있으면 그것을 쓴다.
+    2) 없으면 직전 FINAL 환율을 '캐리(뒤 분봉·평가 예외 미사용)'로 표시해 체결 환산에만 쓴다.
+    3) 직전 FINAL 도 없으면 자리값(PROVISIONAL)을 쓰고 반환 플래그 False(신규 진입 보류용).
+    """
+    now_ms = ts_ms(now)
+    if primary is not None and primary.get("fx_status") == FX_FINAL and not primary.get("fx_eval_exception_used"):
+        fx = _with_fx_slot_defaults(primary, now_ms)
+        return fx, True
+    last = (state or {}).get("last_final_fx") or {}
+    if last.get("fx_krw"):
+        cend = last.get("fx_candle_end_ms")
+        if cend is not None and int(cend) > now_ms:
+            cend = None
+        carry = {"fx_krw": float(last["fx_krw"]), "source": "carry_last_final_fx",
+                 "fx_source": "carry_last_final_fx:" + str(last.get("fx_source") or last.get("source") or "none"),
+                 "candle_kst": None, "candle_ts_ms": None, "candle_end_kst": None, "fallback": False,
+                 "fx_ref_ms": now_ms, "fx_recv_ms": now_ms,
+                 "fx_candle_start_ms": last.get("fx_candle_start_ms") if cend is not None else None,
+                 "fx_candle_end_ms": cend,
+                 "fx_candle_slot": "carry_last_final", "fx_candle_offset_min": 0,
+                 "fx_eval_exception_used": False, "fx_hold_deadline_ms": fx_eval_window_end_ms(now_ms),
+                 "fx_grace_ok": False, "fx_status": FX_CARRY_LAST_FINAL,
+                 "fx_evidence": {"carry_of_ref_ms": last.get("fx_ref_ms"),
+                                 "carry_of_source": last.get("fx_source") or last.get("source"),
+                                 "carry_of_candle_slot": last.get("fx_candle_slot"),
+                                 "carry_of_candle_offset_min": last.get("fx_candle_offset_min"),
+                                 "carry_of_candle_end_ms": last.get("fx_candle_end_ms"),
+                                 "later_candle_used_for_trade": False,
+                                 "eval_exception_used_for_trade": False,
+                                 "note": "원래 분봉 미확보 시 매매 체결 환산만 직전 FINAL 캐리 — 기준시각 뒤 분봉·평가 5분 예외 미사용"}}
+        return carry, True
+    prov = provisional_fx(state, now_ms, note="no_confirmed_fx_for_trade")
+    prov["fx_candle_slot"] = "placeholder"
+    prov["fx_candle_offset_min"] = 0
+    prov["fx_eval_exception_used"] = False
+    return prov, False
+
+
+def fx_for_boundary(md, fx_info: dict | None, boundary: datetime, now: datetime,
+                    state: dict | None = None) -> tuple[dict | None, str, int]:
     """예정 평가시각(boundary) 직전 고정 1분봉을 우선 적용한다 (회람 ③ · 감사 보완 2항).
 
     - lag = now - boundary 가 FX_GRACE_MS(60초) 이내면: 경계 시각을 기준시각(ref_ms)으로
       업비트 KRW-USDT 1분봉을 조회해 그 직전 완료 봉(예: 10:00 → 09:59~10:00)을 고정한다.
       수신시각이 경계 + 60초 이내이므로 FINAL. basis="scheduled".
+      아직 그 봉을 못 받았으면 잠정 스냅샷용 PROVISIONAL 메타(ref=b_ms)를 돌려주고, 호출 측이 보류를 등록해
+      2026-12-30 11:06 KST 평가 5분 예외(이어지는 1분봉 5개)로 정산한다.
     - 60초를 넘긴 실행이면: 경계 봉은 유예 밖에 받은 것이라 규칙상 확정(FINAL)할 수 없고, 그 시각의
       시세(마크)도 소급 재현할 수 없다. 따라서 실제 실행 시각 기준 fx_info 로 평가하되
       basis="actual_run_delayed" 와 scheduled_lag_ms 를 원장에 남긴다(잠정 누락 없이 FINAL 포함).
@@ -241,12 +326,63 @@ def fx_for_boundary(md, fx_info: dict | None, boundary: datetime, now: datetime)
             fx = md.fx_previous_close(ref_ms=b_ms)
         except Exception:  # noqa: BLE001
             fx = None
+        fx = _with_fx_slot_defaults(fx, b_ms)
         if fx is not None and fx.get("fx_status") == FX_FINAL:
             recv = fx.get("fx_recv_ms")
             if recv is None or int(recv) <= b_ms + FX_GRACE_MS:
                 return fx, "scheduled", lag
+        prov = provisional_fx(state, b_ms, note="scheduled_boundary_primary_missing_eval_5min_exception")
+        prov["fx_ref_basis"] = "scheduled"
+        prov["scheduled_lag_ms"] = int(lag)
+        return prov, "scheduled", lag
     basis = "actual_run_delayed" if lag > FX_GRACE_MS else "actual_run"
     return fx_info, basis, lag
+
+
+def _hold_entry(ref_ms: int, target_seq: int, kind: str, now: datetime, note: str = "") -> dict:
+    ref_ms = int(ref_ms)
+    return {"ref_ms": ref_ms, "target_seq": int(target_seq), "kind": kind,
+            "created_kst": iso_kst(now), "deadline_ms": fx_eval_window_end_ms(ref_ms),
+            "fx_exception": FX_EVAL_POLICY, "note": note}
+
+
+def _register_provisional_hold(book: Book, state: dict, snap_row: dict, fx_meta: dict,
+                               now: datetime, kind: str = "PROVISIONAL") -> dict | None:
+    if snap_row.get("fx_status") != FX_PROVISIONAL:
+        return None
+    ref = fx_meta.get("fx_ref_ms") if fx_meta.get("fx_ref_ms") is not None else snap_row.get("fx_ref_ms")
+    ref = int(ref) if ref is not None else ts_ms(now)
+    h = _hold_entry(ref, int(snap_row["seq"]), kind, now,
+                    note="평가 5분 예외 감시 — 원래 분봉 60초, 이어지는 1분봉 5개(각 봉 종료 뒤 60초)")
+    state.setdefault("fx_holds", []).append(h)
+    _event(book, now, "FX_PROVISIONAL",
+           f"{kind} 스냅샷 seq {snap_row['seq']} 기준시각 {ref}ms 직전 완료 1분봉 미확보 — 잠정(PROVISIONAL) 기록, "
+           f"평가 5분 예외 감시 시작(기한 {iso_kst(datetime.fromtimestamp(h['deadline_ms'] / 1000.0, KST))}). "
+           f"평가금액은 순위용 MDD 포함, 매매·청산 확인은 중단하지 않음",
+           target_seq=int(snap_row["seq"]), fx_ref_ms=ref, deadline_ms=h["deadline_ms"],
+           fx_eval_policy=FX_EVAL_POLICY)
+    return h
+
+
+def _register_missing_provisional_holds(book: Book, state: dict, now: datetime) -> int:
+    """이 회차에 생긴 모든 PROVISIONAL 스냅샷(체결 직후 FILL 등)을 빠짐없이 5분 예외 보류 목록에 올린다."""
+    held = {int(h.get("target_seq")) for h in (state.get("fx_holds") or [])}
+    settled = {int(r.get("target_seq")) for r in (book.ledger.rows if book.ledger else [])
+               if r.get("type") == "fx_settlement"}
+    added = 0
+    for r in (book.ledger.rows if book.ledger else []):
+        if r.get("type") != "snapshot" or (r.get("fx_status") or FX_FINAL) != FX_PROVISIONAL:
+            continue
+        seq = int(r.get("seq"))
+        if seq in held or seq in settled:
+            continue
+        ref = int(r.get("fx_ref_ms")) if r.get("fx_ref_ms") is not None else ts_ms(now)
+        h = _hold_entry(ref, seq, r.get("snapshot_kind") or "PROVISIONAL", now,
+                        note="PROVISIONAL 스냅샷 자동 보류 등록(5분 예외)")
+        state.setdefault("fx_holds", []).append(h)
+        held.add(seq)
+        added += 1
+    return added
 
 
 def _provisional_summary(ledger: Ledger, book: Book | None = None) -> list[dict]:
@@ -280,11 +416,15 @@ def _provisional_summary(ledger: Ledger, book: Book | None = None) -> list[dict]
 
 
 def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
-    """이전 회차에서 잠정(PROVISIONAL) 스냅샷으로 남긴 환율 보류를 append-only 정산 줄로 마무리한다.
+    """잠정(PROVISIONAL) 스냅샷의 평가 환율을 append-only 정산 줄로 마무리한다.
 
-    - 기준시각 + 60초 이내: 그 기준시각에 고정된 1분봉만 다시 조회해 받으면 FINAL 정산.
-    - 60초 초과: 임의·직전 환율로 확정하지 않고 PENDING_HOLD 정산 — 잠정 스냅샷의 평가금액을
-      그대로 순위용 MDD에 포함하고, 늦게 받은 1분봉은 증빙으로만 남긴다(소급 적용 안 함).
+    2026-12-30 11:06 KST 주최자 확정(매매원칙 3-4 평가의 5분 예외):
+    - 원래 분봉(k=0)을 기준시각 + 60초 안에 받으면 그 종가로 FINAL.
+    - 못 받으면 이어지는 1분봉 5개(k=1..5) 가운데 시간이 가장 빠른 유효 수신 분봉으로 바로 확정.
+      각 봉은 끝난 뒤 60초까지 받을 수 있다(다섯 번째 봉 = 기준 분 경계 + 360초까지).
+    - 확정 전에 원래 분봉이 들어오면 원래 분봉을 먼저 쓰고(k 최소 우선), 확정 후에는 바꾸지 않는다(목록에서 제거).
+    - k=0..5 모두 기한 안에 못 받았을 때만 PENDING_HOLD. 잠정 평가금액은 그대로 순위용 MDD에 포함.
+    - 구버전 md(fx_eval_candles 없음)는 종전 60초 규칙으로 동작한다.
     """
     holds = list(state.get("fx_holds") or [])
     if not holds:
@@ -292,9 +432,58 @@ def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
     now_ms = ts_ms(now)
     out: list[dict] = []
     remaining: list[dict] = []
+    has_eval = md is not None and hasattr(md, "fx_eval_candles")
     for h in holds:
         ref = int(h["ref_ms"])
         target = int(h["target_seq"])
+        kind = h.get("kind") or "PROVISIONAL"
+        deadline = int(h.get("deadline_ms") or fx_eval_window_end_ms(ref))
+        if has_eval:
+            try:
+                cand, cands, err = md.fx_eval_candles(ref, now_ms)
+            except Exception as e:  # noqa: BLE001
+                cand, cands, err = None, [], f"{type(e).__name__}: {e}"
+            if cand is not None:
+                row = book.settle_fx_hold(
+                    target, now, cand,
+                    note=(f"잠정 스냅샷 seq {target} 평가 환율 FINAL 확정 — 평가 5분 예외 "
+                          f"offset {cand.get('fx_candle_offset_min')} ({cand.get('fx_candle_slot')}) 분봉 종가"))
+                _event(book, now, "FX_SETTLED",
+                       f"잠정 스냅샷 seq {target} 환율 정산 FINAL — 분봉 offset {cand.get('fx_candle_offset_min')} "
+                       f"({cand.get('fx_candle_slot')}), 봉 {cand.get('fx_candle_start_ms')}~{cand.get('fx_candle_end_ms')}ms, "
+                       f"수신 {cand.get('fx_recv_ms')}ms, 평가 예외 사용 {bool(cand.get('fx_eval_exception_used'))}",
+                       target_seq=target, fx_ref_ms=ref, fx_recv_ms=cand.get("fx_recv_ms"),
+                       fx_candle_start_ms=cand.get("fx_candle_start_ms"), fx_candle_end_ms=cand.get("fx_candle_end_ms"),
+                       fx_candle_offset_min=cand.get("fx_candle_offset_min"),
+                       fx_candle_slot=cand.get("fx_candle_slot"),
+                       fx_eval_exception_used=bool(cand.get("fx_eval_exception_used")),
+                       eval_rule=FX_EVAL_POLICY)
+                _remember_final_eval_fx(state, cand)
+                out.append(row)
+                continue
+            if now_ms > deadline:
+                pend: dict = {"fx_status": FX_PENDING_HOLD, "fx_ref_ms": ref, "fx_grace_ok": False,
+                              "source": "pending_hold_no_eval_candle", "fx_source": "pending_hold_no_eval_candle",
+                              "fx_eval_policy": FX_EVAL_POLICY, "fx_hold_deadline_ms": deadline,
+                              "fx_evidence": {"fx_eval_policy": FX_EVAL_POLICY, "ref_ms": ref, "deadline_ms": deadline,
+                                              "checked_ms": now_ms, "checked_kst": iso_kst(now),
+                                              "eval_candidates_checked": cands, "upbit_error": err,
+                                              "late_candle_applied": False}}
+                row = book.settle_fx_hold(
+                    target, now, pend,
+                    note=(f"FX_EVAL_WINDOW_EXPIRED: 기준시각 {ref}ms — 원래 분봉 60초·이어지는 1분봉 5개"
+                          f"(각 봉 종료 뒤 60초, 최종 기한 {iso_kst(datetime.fromtimestamp(deadline / 1000.0, KST))})"
+                          f" 안에 어느 분봉도 받지 못해 잠정 보류(PENDING_HOLD) — 잠정 평가금액은 순위용 MDD 포함"))
+                _event(book, now, "FX_PENDING_HOLD",
+                       f"잠정 스냅샷 seq {target} 기준시각 {ref}ms — 원래 분봉+이어지는 1분봉 5개 모두 기한 내 미수신, "
+                       f"잠정 보류(PENDING_HOLD). 잠정 평가금액은 순위용 MDD 포함(늦은 분봉 소급 미적용)",
+                       target_seq=target, fx_ref_ms=ref, deadline_ms=deadline,
+                       eval_candidates_checked=len(cands), upbit_error=err)
+                out.append(row)
+                continue
+            remaining.append(h)
+            continue
+        # --- 구버전 md 호환: 종전 60초 규칙 그대로 ---
         if now_ms <= ref + FX_GRACE_MS:
             try:
                 fx = md.fx_previous_close(ref_ms=ref) if md is not None else None
@@ -317,7 +506,7 @@ def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
                 late = md.fx_previous_close(ref_ms=ref)
             except Exception:  # noqa: BLE001
                 late = None
-        pend: dict = {"fx_status": FX_PENDING_HOLD, "fx_ref_ms": ref, "fx_grace_ok": False}
+        pend = {"fx_status": FX_PENDING_HOLD, "fx_ref_ms": ref, "fx_grace_ok": False}
         if late:
             for k in ("fx_krw", "source", "fx_source", "fx_recv_ms", "fx_candle_start_ms",
                       "fx_candle_end_ms", "fx_evidence"):
@@ -339,8 +528,9 @@ def settle_fx_holds(md, book: Book, state: dict, now: datetime) -> list[dict]:
 # 선물 포지션 관리
 # --------------------------------------------------------------------------
 def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict,
-                  marks: dict, qs: QuoteBook) -> list[dict]:
+                  marks: dict, qs: QuoteBook, eval_fx: dict | None = None) -> list[dict]:
     pk = cfg["perp"]
+    sfx = eval_fx if eval_fx is not None else fx_info   # 평가 스냅샷=FILL용, 체결 환산=fx_info(매매 전용)
     done: list[dict] = []
     if not pk.get("enabled") or not book.state["positions"]:
         return done
@@ -387,7 +577,7 @@ def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
     liq_rows = book.check_liquidation({k: v for k, v in marks.items() if k.startswith("okx:")}, now, fx_info)
     for r in liq_rows:
         done.append(r)
-        _snap(book, "FILL", now, marks, fx_info, note=f"강제청산 {r.get('symbol')}")
+        _snap(book, "FILL", now, marks, sfx, note=f"강제청산 {r.get('symbol')}")
 
     # (4) 손절·익절·트레일링 (OKX 1분봉 종가 확인 → 실제 호가로 청산)
     for key in list(book.state["positions"].keys()):
@@ -416,7 +606,7 @@ def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
             done.append(row)
             if res["reason"] == "TAKE_PROFIT_1":
                 pos["tp1_done"] = True
-            _snap(book, "FILL", now, marks, fx_info, note=f"선물 {res['reason']} {inst}")
+            _snap(book, "FILL", now, marks, sfx, note=f"선물 {res['reason']} {inst}")
             if book.state["positions"].get(key) is None:
                 break
         pos = book.state["positions"].get(key)
@@ -433,7 +623,7 @@ def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
                 done.append(row)
                 if reason == "TAKE_PROFIT_1":
                     pos["tp1_done"] = True
-                _snap(book, "FILL", now, marks, fx_info, note=f"선물 {reason} {inst}")
+                _snap(book, "FILL", now, marks, sfx, note=f"선물 {reason} {inst}")
             except Reject as e:
                 _event(book, now, "EXIT_REJECTED", f"{inst} {reason} 거절: {e.code} {e.detail}")
     return done
@@ -489,8 +679,9 @@ def _apply_spot_sell(cfg: dict, state: dict, pos: dict, row: dict, reason: str, 
 
 
 def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
-                  qs: QuoteBook, tickers: dict, regime: dict) -> list[dict]:
+                  qs: QuoteBook, tickers: dict, regime: dict, eval_fx: dict | None = None) -> list[dict]:
     rk = cfg["risk"]
+    sfx = eval_fx if eval_fx is not None else fx_info
     done: list[dict] = []
     if not state["spot_positions"]:
         return done
@@ -517,7 +708,7 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
         realized = _apply_spot_sell(cfg, state, pos, row, reason, now)
         done.append(row)
         book._row("realized", now, ref_seq=row.get("seq"), market=market, coin=pos.get("coin"), reason=reason, **realized)
-        _snap(book, "FILL", now, marks, fx_info, note=f"현물 {reason} {market}")
+        _snap(book, "FILL", now, marks, sfx, note=f"현물 {reason} {market}")
         return row
 
     for pos in list(state["spot_positions"]):
@@ -584,9 +775,10 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
 # 신규 진입 (현물 + 선물)
 # --------------------------------------------------------------------------
 def _ensure_okx_usdt(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, qs: QuoteBook,
-                     need_usdt: float, marks: dict) -> bool:
+                     need_usdt: float, marks: dict, eval_fx: dict | None = None) -> bool:
     """OKX USDT 가 모자라면 업비트 KRW-USDT 호가로 USDT 를 사서 TRC-20(가정)으로 전송한다."""
     tx = cfg.get("transfers") or {}
+    sfx = eval_fx if eval_fx is not None else fx_info
     if not tx.get("enabled", True):
         return False
     fx = float(fx_info["fx_krw"])
@@ -615,7 +807,7 @@ def _ensure_okx_usdt(cfg: dict, md, book: Book, state: dict, now: datetime, fx_i
         _event(book, now, "USDT_FUNDING_REJECTED", f"KRW-USDT 매수 거절: {e.code} {e.detail}")
         return False
     marks["upbit:USDT"] = q["bids"][0][0] if q.get("bids") else ask
-    _snap(book, "FILL", now, marks, fx_info, note="선물 증거금용 USDT 매수")
+    _snap(book, "FILL", now, marks, sfx, note="선물 증거금용 USDT 매수")
     bought = float(row["qty"])
     try:
         book.transfer("upbit", "okx", "USDT", bought, float(tx.get("withdrawal_fee_usdt", 0.0)),
@@ -629,8 +821,10 @@ def _ensure_okx_usdt(cfg: dict, md, book: Book, state: dict, now: datetime, fx_i
 
 
 def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
-                 qs: QuoteBook, tickers: dict, regime: dict, passed: list[dict]) -> list[dict]:
+                 qs: QuoteBook, tickers: dict, regime: dict, passed: list[dict],
+                 eval_fx: dict | None = None) -> list[dict]:
     rk = cfg["risk"]
+    sfx = eval_fx if eval_fx is not None else fx_info
     done: list[dict] = []
     if regime.get("regime") == "CRASH":
         return done
@@ -663,7 +857,7 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             done.append(row)
             book._row("realized", now, ref_seq=row.get("seq"), market=pos["market"], coin=pos.get("coin"),
                       reason="SLOT_ROTATION", **realized)
-            _snap(book, "FILL", now, marks, fx_info, note=f"현물 SLOT_ROTATION {pos['market']}")
+            _snap(book, "FILL", now, marks, sfx, note=f"현물 SLOT_ROTATION {pos['market']}")
             held.discard(pos["market"])
 
     held = {p["market"] for p in state["spot_positions"]}
@@ -714,13 +908,15 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         state["spot_positions"].append(pos)
         held.add(m)
         marks[f"upbit:{cand['coin']}"] = float(q["bids"][0][0]) if q.get("bids") else ask1
-        _snap(book, "FILL", now, marks, fx_info, note=f"현물 진입 {m} score {cand['score']}")
+        _snap(book, "FILL", now, marks, sfx, note=f"현물 진입 {m} score {cand['score']}")
     return done
 
 
 def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
-                 qs: QuoteBook, regime: dict, scan_rows: list[dict]) -> list[dict]:
+                 qs: QuoteBook, regime: dict, scan_rows: list[dict],
+                 eval_fx: dict | None = None) -> list[dict]:
     pk = cfg["perp"]
+    sfx = eval_fx if eval_fx is not None else fx_info
     done: list[dict] = []
     if not pk.get("enabled") or regime.get("regime") == "CRASH":
         return done
@@ -813,7 +1009,7 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             fee_rates(cfg)["okx"] + extra_rate(cfg))
         # USDT 부족 → 업비트에서 USDT 매수·전송(잠금) 후 다음 회차부터 거래
         if book.asset_balance("okx", "USDT") + 1e-9 < need_usdt:
-            _ensure_okx_usdt(cfg, md, book, state, now, fx_info, qs, need_usdt, marks)
+            _ensure_okx_usdt(cfg, md, book, state, now, fx_info, qs, need_usdt, marks, eval_fx=sfx)
             break
         try:
             row = book.swap_open("okx", inst, side, contracts, lev, qs, now, fx_info, spec=spec,
@@ -834,16 +1030,17 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         pos["extreme_px_usdt"] = float(row["price"])
         open_coins.add(coin)
         marks[f"okx:{inst}"] = float(row["price"])
-        _snap(book, "FILL", now, marks, fx_info, note=f"선물 {side} 진입 {inst} score {score}")
+        _snap(book, "FILL", now, marks, sfx, note=f"선물 {side} 진입 {inst} score {score}")
     return done
 
 
 def _round_lock_check(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
-                      qs: QuoteBook) -> None:
+                      qs: QuoteBook, eval_fx: dict | None = None) -> None:
     """누적수익률이 락 기준에 닿으면 신규 중지(+15%) 또는 전량 청산(+22%) (profit_lock)."""
     pl = cfg.get("profit_lock") or {}
     if not pl.get("enabled") or state["meta"].get("round_lock") == "LIQUIDATED":
         return
+    sfx = eval_fx if eval_fx is not None else fx_info
     initial = float(state["meta"]["initial_krw"])
     eq = float(book.valuation(marks, fx_info)["equity_krw"])
     ret = (eq / initial - 1.0) * 100.0 if initial > 0 else 0.0
@@ -859,7 +1056,7 @@ def _round_lock_check(cfg: dict, md, book: Book, state: dict, now: datetime, fx_
                 realized = _apply_spot_sell(cfg, state, pos, row, "PROFIT_LOCK", now)
                 book._row("realized", now, ref_seq=row.get("seq"), market=pos["market"], coin=pos.get("coin"),
                           reason="PROFIT_LOCK", **realized)
-                _snap(book, "FILL", now, marks, fx_info, note=f"이익 락 전량 청산 {pos['market']}")
+                _snap(book, "FILL", now, marks, sfx, note=f"이익 락 전량 청산 {pos['market']}")
             except Reject as e:
                 _event(book, now, "EXIT_REJECTED", f"{pos['market']} PROFIT_LOCK 거절: {e.code}")
         for key in list(book.state["positions"].keys()):
@@ -873,7 +1070,7 @@ def _round_lock_check(cfg: dict, md, book: Book, state: dict, now: datetime, fx_
             try:
                 row = book.swap_close(pos["venue"], inst, pos["contracts"], qs, now, fx_info, reason="PROFIT_LOCK",
                                       now_ms=ts_ms(now), is_entry=False)
-                _snap(book, "FILL", now, marks, fx_info, note=f"이익 락 전량 청산 {inst}")
+                _snap(book, "FILL", now, marks, sfx, note=f"이익 락 전량 청산 {inst}")
             except Reject as e:
                 _event(book, now, "EXIT_REJECTED", f"{inst} PROFIT_LOCK 거절: {e.code}")
         state["meta"]["round_lock"] = "LIQUIDATED"
@@ -903,10 +1100,12 @@ def scheduled_snapshots(cfg: dict, book: Book, state: dict, now: datetime, marks
     while b <= hour:
         if start < b < end:
             if (now - b) <= timedelta(minutes=35):
-                fx_b, basis, lag = fx_for_boundary(md, fx_info, b, now)
-                out.append(book.snapshot("HOURLY", now, marks, fx_b, scheduled_kst=iso_kst(b),
-                                         note="매시 정각 스냅샷 (예정 시각 기준 고정 환율 — fx_ref_basis 참조)",
-                                         extra={"fx_ref_basis": basis, "scheduled_lag_ms": int(lag)}))
+                fx_b, basis, lag = fx_for_boundary(md, fx_info, b, now, state=state)
+                row = book.snapshot("HOURLY", now, marks, fx_b, scheduled_kst=iso_kst(b),
+                                    note="매시 정각 스냅샷 (예정 시각 기준 고정 환율 — fx_ref_basis 참조)",
+                                    extra={"fx_ref_basis": basis, "scheduled_lag_ms": int(lag)})
+                out.append(row)
+                _register_provisional_hold(book, state, row, fx_b if fx_b is not None else {}, now, kind="HOURLY")
             else:
                 if book.ledger is not None:
                     book.ledger.append({"type": "event", "ts_kst": iso_kst(now), "event": "SNAPSHOT_MISSED",
@@ -918,10 +1117,12 @@ def scheduled_snapshots(cfg: dict, book: Book, state: dict, now: datetime, marks
     d0730 = now.replace(hour=7, minute=30, second=0, microsecond=0)
     if now >= d0730 and start <= d0730 < end and meta.get("last_0730_date") != now.date().isoformat():
         if (now - d0730) <= timedelta(hours=3):
-            fx_d, basis, lag = fx_for_boundary(md, fx_info, d0730, now)
-            out.append(book.snapshot("DAILY_0730", now, marks, fx_d, scheduled_kst=iso_kst(d0730),
-                                     note="매일 07:30 스냅샷 (예정 시각 기준 고정 환율 — fx_ref_basis 참조)",
-                                     extra={"fx_ref_basis": basis, "scheduled_lag_ms": int(lag)}))
+            fx_d, basis, lag = fx_for_boundary(md, fx_info, d0730, now, state=state)
+            row = book.snapshot("DAILY_0730", now, marks, fx_d, scheduled_kst=iso_kst(d0730),
+                                note="매일 07:30 스냅샷 (예정 시각 기준 고정 환율 — fx_ref_basis 참조)",
+                                extra={"fx_ref_basis": basis, "scheduled_lag_ms": int(lag)})
+            out.append(row)
+            _register_provisional_hold(book, state, row, fx_d if fx_d is not None else {}, now, kind="DAILY_0730")
         meta["last_0730_date"] = now.date().isoformat()
     return out
 
@@ -931,10 +1132,12 @@ def finalize_end(book: Book, state: dict, now: datetime, marks: dict, fx_info: d
     end = to_kst(meta["end_kst"])
     if now < end or meta.get("status") == "ENDED":
         return None
-    fx_e, basis, lag = fx_for_boundary(md, fx_info, end, now)
+    fx_e, basis, lag = fx_for_boundary(md, fx_info, end, now, state=state)
     row = book.snapshot("END", now, marks, fx_e, scheduled_kst=iso_kst(end),
                         note="라운드 종료 스냅샷 (종료 시각 09:00 이후 첫 실행 — 예정 시각 기준 고정 환율)",
                         extra={"fx_ref_basis": basis, "scheduled_lag_ms": int(lag)})
+    if row.get("fx_status") == FX_PROVISIONAL:
+        _register_provisional_hold(book, state, row, fx_e if fx_e is not None else {}, now, kind="END")
     meta["status"] = "ENDED"
     meta["ended_kst"] = iso_kst(now)
     return row
@@ -959,50 +1162,54 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
     dry = bool(getattr(args, "dry_run", False))
 
     state_pre = load_state(paths["state"]) or {"last_fx": None}
-    fx_info = get_fx(md, state_pre, now)          # 기준시각=실행 시각, 직전 완료 1분봉 고정. 직전 회차 대체 없음.
-    state, book, ledger = open_round(cfg, round_no, paths, now, fx_info)
+    fx_primary = get_fx(md, state_pre, now)       # 기준시각=실행 시각, 직전 완료 1분봉(offset 0) 고정. 직전 회차 대체 없음.
+    state, book, ledger = open_round(cfg, round_no, paths, now, fx_primary)
     if dry:
         ledger.path = None
 
-    # 이전 회차의 잠정(PROVISIONAL) 스냅샷 환율 보류 정산 (append-only 줄)
+    # 이전 회차의 잠정(PROVISIONAL) 스냅샷 환율 보류 정산 (append-only 줄, 평가 5분 예외 포함)
     settle_fx_holds(md, book, state, now)
 
     if state["meta"].get("status") == "ENDED":
+        if not dry:
+            save_state(paths, state)
         print(f"[ENDED] 라운드 {round_no} 종료 상태 (종료 {state['meta']['end_kst']}). 추가 처리 없음.")
         return 0
 
-    # ---- 회람 ③: 기준시각 직전 완료 1분봉이 60초 유예 안에 확보되지 않으면 거래·공식 평가를 보류한다 ----
-    if fx_info is None or fx_info.get("fx_status") != FX_FINAL:
+    # ---- 2026-12-30 11:06 KST: 원래 분봉 미확보 시 평가만 5분 예외로 기다리고, 매매·청산 확인은 멈추지 않는다 ----
+    eval_primary_ok = (fx_primary is not None and fx_primary.get("fx_status") == FX_FINAL
+                       and not fx_primary.get("fx_eval_exception_used"))
+    trade_fx, trade_fx_ok = trade_fx_for(state, fx_primary, now)
+    prov_for_eval: dict | None = None
+    if eval_primary_ok:
+        state["last_fx"] = fx_primary
+        state["last_final_fx"] = {k: fx_primary.get(k) for k in FX_META_KEYS}
+        state["last_eval_fx"] = {k: fx_primary.get(k) for k in FX_META_KEYS}
+        val_fx = fx_primary
+    else:
         ref_ms = ts_ms(now)
-        note = "fx_fetch_failed" if fx_info is None else f"fx_status={fx_info.get('fx_status')}"
+        note = "fx_fetch_failed" if fx_primary is None else f"fx_status={fx_primary.get('fx_status')}"
         prov = provisional_fx(state, ref_ms, note=note)
-        if fx_info is not None:
+        if fx_primary is not None:
             prov["fx_evidence"] = {**prov.get("fx_evidence", {}),
-                                   "late_fx_status": fx_info.get("fx_status"),
-                                   "late_fx_recv_ms": fx_info.get("fx_recv_ms"),
-                                   "late_fx_candle_end_ms": fx_info.get("fx_candle_end_ms"),
-                                   "late_fx_evidence": fx_info.get("fx_evidence")}
-        snap = book.snapshot("PROVISIONAL", now, {}, prov,
-                             note="환율 고정 1분봉 미확보 — 잠정 스냅샷 (거래·확정 스냅샷 보류, 평가금액은 순위용 MDD 포함)")
-        state.setdefault("fx_holds", []).append({"ref_ms": ref_ms, "target_seq": int(snap["seq"]),
-                                                 "kind": "PROVISIONAL", "created_kst": iso_kst(now)})
-        _event(book, now, "FX_PROVISIONAL",
-               f"기준시각 {ref_ms}ms 직전 완료 1분봉 미확보 — 잠정 스냅샷 seq {snap['seq']} (평가금액은 순위용 MDD 포함), 거래·확정 스냅샷 보류",
-               target_seq=int(snap["seq"]), fx_ref_ms=ref_ms)
-        # 유예가 이미 지났으면(첫 수신이 +60초 밖) 같은 회차에서 PENDING_HOLD 로 닫는다
-        if ts_ms(now) > ref_ms + FX_GRACE_MS:
-            settle_fx_holds(md, book, state, now)
-        state["meta"]["last_run_kst"] = iso_kst(now)
-        state["meta"]["runs"] = int(state["meta"].get("runs", 0)) + 1
-        state["decision_note"] = "환율 보류(PROVISIONAL) — 신규 진입·청산·공식 스냅샷 중단"
-        placeholder_regime = {"regime": "UNKNOWN", "chg24_pct": 0.0, "chg3_pct": 0.0, "ma20_gap_pct": 0.0}
-        _write_outputs(cfg, paths, state, book, ledger, now, placeholder_regime, {}, prov, dry, state["decision_note"])
-        print(f"[{iso_kst(now)}] 본선 라운드 {round_no} | FX {prov['fx_status']} (기준시각 {iso_kst(datetime.fromtimestamp(ref_ms / 1000.0, KST))}) — 잠정 스냅샷 seq {snap['seq']} · 거래 보류")
-        return 0
-
-    state["last_fx"] = fx_info
-    state["last_final_fx"] = {k: fx_info.get(k) for k in (
-        "fx_krw", "fx_source", "fx_ref_ms", "fx_recv_ms", "fx_candle_start_ms", "fx_candle_end_ms", "fx_status")}
+                                   "late_fx_status": fx_primary.get("fx_status"),
+                                   "late_fx_recv_ms": fx_primary.get("fx_recv_ms"),
+                                   "late_fx_candle_end_ms": fx_primary.get("fx_candle_end_ms"),
+                                   "late_fx_evidence": fx_primary.get("fx_evidence")}
+        prov_for_eval = prov
+        val_fx = prov
+        state["last_fx"] = prov
+        if trade_fx_ok:
+            _event(book, now, "FX_TRADE_CARRY",
+                   f"평가 환율 5분 예외 감시(PROVISIONAL) 중 — 매매 체결 환산은 직전 FINAL 환율 "
+                   f"{trade_fx.get('fx_krw')} 캐리(기준시각 이후 분봉·평가 예외 미사용). 매매·청산 확인 계속",
+                   fx_ref_ms=ref_ms, fx_krw=trade_fx.get("fx_krw"),
+                   carry_of_ref_ms=(trade_fx.get("fx_evidence") or {}).get("carry_of_ref_ms"),
+                   later_candle_used_for_trade=False, eval_exception_used_for_trade=False)
+        else:
+            _event(book, now, "FX_TRADE_NO_CARRY",
+                   "직전 FINAL 환율도 없어 신규 진입은 보류하되 보유 포지션 청산·강제청산 확인은 계속",
+                   fx_ref_ms=ref_ms)
 
     # ---- 시장 데이터 ----
     markets = md.krw_markets()
@@ -1031,13 +1238,22 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
     if state["spot_positions"]:
         for m, q in md.upbit_quotes([p["market"] for p in state["spot_positions"]]).items():
             qs.put(q)
+
+    # 평가할 때만 5분 예외: 원래 분봉 미확보 → 현재 시세(marks)로 잠정 스냅샷을 append하고 보류 등록(비차단)
+    if prov_for_eval is not None:
+        snap = book.snapshot("PROVISIONAL", now, marks, prov_for_eval,
+                             note="환율 고정 1분봉 미확보 — 잠정 스냅샷 (평가 5분 예외 감시, 매매·청산 확인 비차단 계속, 평가금액은 순위용 MDD 포함)")
+        _register_provisional_hold(book, state, snap, prov_for_eval, now, kind="PROVISIONAL")
+
     # ---- 종료 시각이면 거래 없이 마무리 ----
     if now >= to_kst(state["meta"]["end_kst"]):
         for key, pos in book.state["positions"].items():
             mk = md.okx_mark_price(pos["inst_id"]) or pos.get("mark_px_usdt") or pos["entry_px_usdt"]
             marks[key] = float(mk)
-        row = finalize_end(book, state, now, marks, fx_info, md=md)
-        _write_outputs(cfg, paths, state, book, ledger, now, regime, marks, fx_info, dry, "종료 스냅샷")
+        row = finalize_end(book, state, now, marks, val_fx, md=md)
+        if not dry:
+            _register_missing_provisional_holds(book, state, now)
+        _write_outputs(cfg, paths, state, book, ledger, now, regime, marks, val_fx, dry, "종료 스냅샷")
         print(f"[END] 라운드 {round_no} 종료 스냅샷 equity {row['equity_krw']:.2f}원 mdd {row['mdd_pct']:.2f}%")
         return 0
 
@@ -1047,8 +1263,8 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
 
     # ---- 2. 보유 포지션 관리 ----
     done: list[dict] = []
-    done += _manage_perps(cfg, md, book, state, now, fx_info, marks, qs)
-    done += _manage_spots(cfg, md, book, state, now, fx_info, marks, qs, tickers, regime)
+    done += _manage_perps(cfg, md, book, state, now, trade_fx, marks, qs, eval_fx=val_fx)
+    done += _manage_spots(cfg, md, book, state, now, trade_fx, marks, qs, tickers, regime, eval_fx=val_fx)
 
     # ---- 3. 후보 스캔 (VPD 스캔 신선도 가중치 — VPD 가중치 0%라 프로파일 무관 동일) ----
     vpd = prelim.load_vpd(cfg)
@@ -1075,7 +1291,7 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
     up_q = md.upbit_quotes([r["market"] for r in cand_top]) if cand_top else {}
     for m, q in up_q.items():
         qs.put(q)
-    val0 = book.valuation(marks, fx_info)
+    val0 = book.valuation(marks, trade_fx)
     st.apply_spot_finals_filters(scan_rows, up_q, cfg, ts_ms(now), float(val0["equity_krw"]),
                                  state.get("cooldowns"), now)
     passed = [r for r in scan_rows if r.get("passed")]
@@ -1085,20 +1301,22 @@ def run_cycle(cfg: dict, args, md=None, now: datetime | None = None) -> int:
                                                   "rejects")} for r in scan_rows[:15]]
 
     # ---- 4. 이익 락 확인 → 신규 진입 ----
-    _round_lock_check(cfg, md, book, state, now, fx_info, marks, qs)
-    if state["meta"].get("status") == "ACTIVE" and regime.get("regime") != "CRASH":
-        done += _enter_spots(cfg, md, book, state, now, fx_info, marks, qs, tickers, regime, passed)
-        done += _enter_perps(cfg, md, book, state, now, fx_info, marks, qs, regime, scan_rows)
+    _round_lock_check(cfg, md, book, state, now, trade_fx, marks, qs, eval_fx=val_fx)
+    if trade_fx_ok and state["meta"].get("status") == "ACTIVE" and regime.get("regime") != "CRASH":
+        done += _enter_spots(cfg, md, book, state, now, trade_fx, marks, qs, tickers, regime, passed, eval_fx=val_fx)
+        done += _enter_perps(cfg, md, book, state, now, trade_fx, marks, qs, regime, scan_rows, eval_fx=val_fx)
 
     # ---- 5. 스케줄 스냅샷 ----
-    scheduled_snapshots(cfg, book, state, now, marks, fx_info, md=md)
+    scheduled_snapshots(cfg, book, state, now, marks, val_fx, md=md)
 
     # ---- 6. 상태·기록 ----
     state["meta"]["last_run_kst"] = iso_kst(now)
     state["meta"]["runs"] = int(state["meta"].get("runs", 0)) + 1
     state["decision_note"] = _decision_note(regime, scan_rows, passed, done)
-    _write_outputs(cfg, paths, state, book, ledger, now, regime, marks, fx_info, dry, state["decision_note"])
-    val = book.valuation(marks, fx_info)
+    if not dry:
+        _register_missing_provisional_holds(book, state, now)
+    _write_outputs(cfg, paths, state, book, ledger, now, regime, marks, val_fx, dry, state["decision_note"])
+    val = book.valuation(marks, val_fx)
     fills = [r for r in done if r.get("type") == "trade"]
     print(f"[{iso_kst(now)}] 본선 라운드 {round_no} | {regime['regime']} | 평가 {val['equity_krw']:,.0f}원 "
           f"({(val['equity_krw']/float(state['meta']['initial_krw'])-1)*100:+.2f}%) | MDD {book.state['mdd_pct']:.2f}% "

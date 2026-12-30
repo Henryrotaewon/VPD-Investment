@@ -23,7 +23,9 @@ Jene 본선 엔진 — 계산 커널 (회계·호가 체결·원장·MDD)  · PA
 - 5-1  append-only 원장: 감사 순번(seq) + 해시 체인(prev_hash) + 호가/수신 시각/잔고 스냅샷.
 - 6-5  MDD: 시작 500만원·매시 정각·체결 직후·매일 07:30·종료 09:00 평가 스냅샷의 고점 대비 최대 하락률.
         60초 유예 초과로 잠정 보류(PENDING_HOLD)·잠정(PROVISIONAL)된 평가금액도 순위용 MDD에 포함(주최자 확정 2026-12-30 00:16 KST).
-        원장의 보류 표시(fx_status)는 유지하고, 늦은 1분봉은 증빙으로만 쓰며 평가에 소급 적용하지 않는다.
+        평가의 5분 예외(주최자 확정 2026-12-30 11:06 KST, 매매원칙 3-4): 평가만 원래 분봉을 60초 안에 못 받으면
+        이어지는 1분봉 5개(각 봉 종료 뒤 60초, 최대 +360초) 중 가장 빠른 유효 수신 분봉으로 확정하고 어느 분봉을 썼는지
+        원장에 적는다. 매매 체결·펀딩·강제청산 환산에는 이 예외·기준시각 뒤 분봉을 절대 쓰지 않는다(validate_trade_fx).
 
 숫자 규칙: 중간 계산은 반올림하지 않는다(부동소수 그대로). 계약 수는 주문 단위(lotSz)로 내림(절사).
 원장·평가 표시만 원 단위로 반올림한다(원 단위 오차 ≤ 1원).
@@ -56,9 +58,59 @@ FX_GRACE_MS = 60_000       # 회람 ③ USDT/KRW 고정 1분봉 수신·정산 �
 FX_FINAL = "FINAL"
 FX_PROVISIONAL = "PROVISIONAL"
 FX_PENDING_HOLD = "PENDING_HOLD"
+FX_CARRY_LAST_FINAL = "CARRY_LAST_FINAL"   # 매매 체결 환산 전용: 직전 FINAL 환율 캐리(뒤 분봉·평가 예외 미사용)
+# 2026-12-30 11:06 KST 주최자 확정(매매원칙 3-4 평가의 5분 예외): 평가에 한해 원래 분봉을 60초 안에
+# 못 받으면 이어지는 1분봉 5개를 쓴다. 다섯 번째 봉 종료 뒤 60초(기준시각 + 360초)가 전체 기한이다.
+FX_EVAL_FALLBACK_CANDLES = 5
+FX_EVAL_WINDOW_MS = (FX_EVAL_FALLBACK_CANDLES + 1) * FX_GRACE_MS   # ref(분 경계) + 360초
+FX_EVAL_POLICY = "5min_eval_fallback_v1"
 FX_META_KEYS = ("fx_krw", "source", "fx_source", "candle_kst", "candle_ts_ms", "candle_end_kst",
                 "fallback", "fx_ref_ms", "fx_recv_ms", "fx_candle_start_ms", "fx_candle_end_ms",
+                "fx_candle_slot", "fx_candle_offset_min", "fx_eval_exception_used", "fx_hold_deadline_ms",
                 "fx_grace_ok", "fx_status", "fx_evidence")
+
+
+def fx_eval_window_end_ms(ref_ms: int) -> int:
+    """평가 5분 예외의 전체 기한(ms): 원래 분봉 분 경계 + 360초(다섯 번째 봉 종료 + 60초)."""
+    bucket = (int(ref_ms) // 60_000) * 60_000
+    return max(int(ref_ms) + FX_GRACE_MS, bucket + FX_EVAL_WINDOW_MS)
+
+
+def validate_trade_fx(fx_info) -> None:
+    """매매 체결 환산에는 평가의 5분 예외(후속 분봉)를 절대 쓰지 못하게 강제한다."""
+    if not isinstance(fx_info, dict):
+        return
+    if fx_info.get("fx_eval_exception_used") is True or fx_info.get("fx_candle_slot") == "eval_fallback":
+        raise Reject("EVAL_FX_EXCEPTION_FORBIDDEN_FOR_TRADE",
+                     {"fx_candle_slot": fx_info.get("fx_candle_slot"),
+                      "fx_candle_offset_min": fx_info.get("fx_candle_offset_min")})
+    off = fx_info.get("fx_candle_offset_min")
+    if off is not None and int(off) != 0:
+        raise Reject("LATER_CANDLE_FORBIDDEN_FOR_TRADE", {"fx_candle_offset_min": off})
+    end = fx_info.get("fx_candle_end_ms")
+    ref = fx_info.get("fx_ref_ms")
+    if end is not None and ref is not None and int(end) > int(ref):
+        raise Reject("LATER_CANDLE_FORBIDDEN_FOR_TRADE",
+                     {"fx_candle_end_ms": end, "fx_ref_ms": ref})
+
+
+def _trade_fx_fields(fx_info) -> dict:
+    """체결·펀딩·청산 줄에 남기는 환율 메타(어느 분봉을 쓴 매매 환산인지 증빙)."""
+    out: dict[str, Any] = {"fx_trade_later_candle_forbidden": True}
+    if isinstance(fx_info, dict):
+        out.update({
+            "fx_source": fx_info.get("fx_source") or fx_info.get("source"),
+            "fx_ref_ms": fx_info.get("fx_ref_ms"),
+            "fx_recv_ms": fx_info.get("fx_recv_ms"),
+            "fx_candle_start_ms": fx_info.get("fx_candle_start_ms"),
+            "fx_candle_end_ms": fx_info.get("fx_candle_end_ms"),
+            "fx_candle_slot": fx_info.get("fx_candle_slot"),
+            "fx_candle_offset_min": fx_info.get("fx_candle_offset_min"),
+            "fx_eval_exception_used": bool(fx_info.get("fx_eval_exception_used") or False),
+            "fx_status": fx_info.get("fx_status") or FX_FINAL,
+            "fx_evidence": fx_info.get("fx_evidence"),
+        })
+    return out
 
 VENUES = ("upbit", "bithumb", "okx")
 EPS = 1e-9
@@ -526,6 +578,7 @@ class Book:
                  check_cash: bool = True, extra: dict | None = None) -> dict:
         """현물 매수. symbol 예: 'KRW-BTC' → 코인 BTC. 수량은 코인 수량(qty)."""
         now_ms = ts_ms(now) if now_ms is None else int(now_ms)
+        validate_trade_fx(fx_info)
         fx = self._fx(fx_info)
         coin = symbol.split("-")[-1].upper()
         q = qty if not lot_step else floor_step(qty, lot_step)
@@ -555,7 +608,7 @@ class Book:
             total_cost=total, levels=res["levels"], partial=bool(res["partial"]),
             quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
             age_ms=res["age_ms"], age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
-            fx_krw=fx, reason=reason, note=note,
+            fx_krw=fx, reason=reason, note=note, **_trade_fx_fields(fx_info),
             balances_after=self.balances_view(), **(extra or {}))
         return row
 
@@ -565,6 +618,7 @@ class Book:
                   extra: dict | None = None) -> dict:
         """현물 매도. 보유 코인이 모자라면 거절(1-4: 없는 코인을 팔 수 없음)."""
         now_ms = ts_ms(now) if now_ms is None else int(now_ms)
+        validate_trade_fx(fx_info)
         fx = self._fx(fx_info)
         coin = symbol.split("-")[-1].upper()
         q = qty if not lot_step else floor_step(qty, lot_step)
@@ -595,7 +649,7 @@ class Book:
             proceeds=proceeds, levels=res["levels"], partial=bool(res["partial"]),
             quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
             age_ms=res["age_ms"], age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
-            fx_krw=fx, reason=reason, note=note,
+            fx_krw=fx, reason=reason, note=note, **_trade_fx_fields(fx_info),
             balances_after=self.balances_view(), **(extra or {}))
         return row
 
@@ -609,6 +663,7 @@ class Book:
         spec 필수 키: ct_val, lot_sz, min_sz, mmr, max_lever, lever_checked_ms, tier(선택), margin_mode(선택)
         """
         now_ms = ts_ms(now) if now_ms is None else int(now_ms)
+        validate_trade_fx(fx_info)
         fx = self._fx(fx_info)
         if side not in ("long", "short"):
             raise Reject("BAD_SIDE", side)
@@ -700,7 +755,7 @@ class Book:
             liquidation_price=liq, levels=res["levels"], partial=bool(res["partial"]),
             quote_id=res["quote_id"], quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"],
             age_ms=res["age_ms"], age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
-            fx_krw=fx, reason=reason, note=note,
+            fx_krw=fx, reason=reason, note=note, **_trade_fx_fields(fx_info),
             balances_after=self.balances_view(), **(extra or {}))
         return row
 
@@ -710,6 +765,7 @@ class Book:
                    extra: dict | None = None) -> dict:
         """선물 청산(부분 청산 가능). contracts 를 생략하거나 보유보다 크면 전량 청산."""
         now_ms = ts_ms(now) if now_ms is None else int(now_ms)
+        validate_trade_fx(fx_info)
         fx = self._fx(fx_info)
         key = f"{venue}:{inst}"
         pos = self.state["positions"].get(key)
@@ -795,13 +851,15 @@ class Book:
             levels=res["levels"], partial=bool(res["partial"]), quote_id=res["quote_id"],
             quote_ts_ms=res["quote_ts_ms"], quote_recv_ms=res["quote_recv_ms"], age_ms=res["age_ms"],
             age_ts_ms=res["age_ts_ms"], age_recv_ms=res["age_recv_ms"],
-            fx_krw=fx, reason=reason, note=note, balances_after=self.balances_view(), **(extra or {}))
+            fx_krw=fx, reason=reason, note=note, **_trade_fx_fields(fx_info),
+            balances_after=self.balances_view(), **(extra or {}))
         return row
 
     # ---------- 4. 펀딩 정산 (실현 펀딩률 · 정산 시각) ----------
     def settle_funding(self, venue: str, inst: str, funding_time_ms: int, realized_rate: float,
                        mark_px: float, now: datetime, fx_info, note: str = "") -> dict:
         """OKX funding-rate-history 의 실현율(realizedRate)로 정산. 양수 요율이면 롱이 지급·숏이 수취."""
+        validate_trade_fx(fx_info)
         fx = self._fx(fx_info)
         key = f"{venue}:{inst}"
         pos = self.state["positions"].get(key)
@@ -820,11 +878,12 @@ class Book:
             funding_time_ms=int(funding_time_ms), funding_time_kst=iso_kst(ft_kst),
             realized_rate=float(realized_rate), mark_px=float(mark_px), notional_usd=notional_usd,
             amount_usdt=round(amount, 10), amount_krw=round(amount * fx, 6), fx_krw=fx, note=note,
-            balances_after=self.balances_view())
+            **_trade_fx_fields(fx_info), balances_after=self.balances_view())
 
     # ---------- 5. 강제청산 ----------
     def check_liquidation(self, marks: dict, now: datetime, fx_info) -> list[dict]:
         """보유 선물 포지션의 강제청산 판정. marks: 'okx:INST' 또는 INST 또는 inst_id → 표시가격(USDT)."""
+        validate_trade_fx(fx_info)
         fx = self._fx(fx_info)
         out: list[dict] = []
         for key in list(self.state["positions"].keys()):
@@ -882,7 +941,7 @@ class Book:
             margin_mode=pos["margin_mode"], leverage=pos["leverage"], mmr=pos["mmr"],
             max_lever=pos["max_lever"], lever_checked_ms=pos["lever_checked_ms"],
             lost_usdt=round(lost, 8), lost_krw=round(lost * fx, 4), returned_usdt=returned, fx_krw=fx,
-            reason="LIQUIDATION", balances_after=self.balances_view())
+            reason="LIQUIDATION", **_trade_fx_fields(fx_info), balances_after=self.balances_view())
         return row
 
     # ---------- 6. 거래소 간 전송 (전송 중 잠금) ----------
@@ -978,9 +1037,10 @@ class Book:
     # ---------- 8. MDD 스냅샷 ----------
     # 2026-12-30 00:16 KST 주최자 확정(매매원칙 6-5): 3-4에 따라 60초 유예를 넘겨 잠정 보류
     # (PENDING_HOLD)된 평가금액과 잠정(PROVISIONAL) 스냅샷의 평가금액도 순위용 MDD에 포함한다.
-    # 원장에는 보류 표시(fx_status)를 그대로 남기고, 늦은 1분봉은 증빙으로만 쓰며 평가에 소급 적용하지 않는다.
+    # 원장에는 보류 표시(fx_status)를 그대로 남기고, PENDING_HOLD 확정 뒤의 늦은 분봉은 증빙으로만 쓴다.
     # 순위용 MDD 사슬은 모든 평가 포인트를 시점 순서대로 담은 state["book"]["mdd_chain"] 하나다.
-    # PROVISIONAL 포인트가 60초 안에 FINAL 정산되면 같은 포인트의 평가금액만 확정 환율로 바꿔 다시 계산한다.
+    # PROVISIONAL 포인트가 원래 분봉(60초) 또는 평가 5분 예외 분봉(offset 1~5, 각 봉 종료 뒤 60초)으로 FINAL 정산되면
+    # 같은 포인트의 평가금액만 확정 환율로 바꿔 다시 계산한다.
     def _mdd_chain(self) -> list[dict]:
         chain = self.state.get("mdd_chain")
         if not isinstance(chain, list):
@@ -1054,6 +1114,9 @@ class Book:
             fx_candle_kst=meta.get("candle_kst"), fx_fallback=meta.get("fallback"),
             fx_ref_ms=meta.get("fx_ref_ms"), fx_recv_ms=meta.get("fx_recv_ms"),
             fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
+            fx_candle_slot=meta.get("fx_candle_slot"), fx_candle_offset_min=meta.get("fx_candle_offset_min"),
+            fx_eval_exception_used=bool(meta.get("fx_eval_exception_used") or False),
+            fx_hold_deadline_ms=meta.get("fx_hold_deadline_ms"),
             fx_grace_ok=meta.get("fx_grace_ok"), fx_status=fx_status, fx_evidence=meta.get("fx_evidence"),
             official_mdd_included=True,   # 잠정·보류 포함 순위용 MDD 편입(주최자 확정 2026-12-30 00:16 KST)
             equity_krw=round(eq, 6), equity_krw_rounded=int(round(eq)),
@@ -1065,8 +1128,9 @@ class Book:
     def settle_fx_hold(self, target_seq: int, now: datetime | str, fx_info: dict, note: str = "") -> dict:
         """잠정(PROVISIONAL) 스냅샷의 환율 정산 완료 줄을 append-only 로 남긴다 (회람 ③).
 
-        - fx_info["fx_status"] == FINAL: 그 고정 1분봉 환율로 같은 잔고·시세의 평가를 다시 계산해
-          잠정 포인트의 평가금액을 확정 값으로 바꾸고 사슬을 다시 계산한다. 원래 스냅샷 줄은 고치지 않는다.
+        - fx_info["fx_status"] == FINAL: 확정 분봉(원래 분봉 offset 0 또는 평가 5분 예외 offset 1~5) 환율로
+          같은 잔고·시세의 평가를 다시 계산해 잠정 포인트의 평가금액을 확정 값으로 바꾸고 사슬을 다시 계산한다.
+          원래 스냅샷 줄은 고치지 않는다. 확정 뒤에는 바꾸지 않는다.
         - fx_info["fx_status"] == PENDING_HOLD: 유예 60초 안에 고정 분봉을 확보하지 못한 사실을 남긴다.
           평가금액은 잠정 스냅샷의 값(그 줄의 자리값 환율)을 그대로 순위용 MDD에 포함하고,
           늦게 받은 1분봉은 증빙으로만 남기며 평가에 소급 적용하지 않는다(임의·직전 환율로 확정하지 않는다).
@@ -1103,6 +1167,8 @@ class Book:
             self.state["peak_equity_krw"] = peak_all
             self.state["mdd_pct"] = mdd_all
             self.state["last_equity_krw"] = eq
+            off = meta.get("fx_candle_offset_min")
+            slot = meta.get("fx_candle_slot") or ("eval_fallback" if off not in (None, 0) else "primary")
             return self._row(
                 "fx_settlement", now, target_seq=int(target_seq), fx_status=FX_FINAL,
                 official_mdd_included=True, equity_krw=round(eq, 6), equity_krw_rounded=int(round(eq)),
@@ -1110,8 +1176,12 @@ class Book:
                 fx_krw=meta.get("fx_krw"), fx_source=meta.get("fx_source") or meta.get("source"),
                 fx_ref_ms=meta.get("fx_ref_ms"), fx_recv_ms=meta.get("fx_recv_ms"),
                 fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
+                fx_candle_slot=slot, fx_candle_offset_min=off,
+                fx_eval_exception_used=bool(meta.get("fx_eval_exception_used") or False),
+                fx_hold_deadline_ms=meta.get("fx_hold_deadline_ms"),
                 fx_grace_ok=meta.get("fx_grace_ok"), fx_evidence=meta.get("fx_evidence"),
-                note=note or "잠정 스냅샷 환율 정산 완료 (FINAL)")
+                fx_eval_policy=FX_EVAL_POLICY,
+                note=note or ("잠정 스냅샷 환율 정산 완료 (FINAL · 평가 5분 예외)" if off not in (None, 0) else "잠정 스냅샷 환율 정산 완료 (FINAL)"))
         # PENDING_HOLD — 잠정 스냅샷의 평가금액(그 줄의 자리값 환율)을 그대로 순위용 MDD에 포함한다.
         # 늦게 받은 1분봉(meta)은 증빙으로만 남기고 평가에 소급 적용하지 않는다.
         eq = snapshot_equity(target.get("balances") or {}, target.get("marks") or {},
@@ -1129,6 +1199,12 @@ class Book:
         peak, dd, mdd = self._mdd_walk(chain[:idx + 1])
         self.state["peak_equity_krw"] = peak_all
         self.state["mdd_pct"] = mdd_all
+        extra_hold = {}
+        hold_ref = meta.get("fx_ref_ms") if meta.get("fx_ref_ms") is not None else target.get("fx_ref_ms")
+        if meta.get("fx_eval_policy") == FX_EVAL_POLICY or meta.get("fx_hold_deadline_ms") is not None:
+            extra_hold = {"fx_eval_policy": FX_EVAL_POLICY,
+                          "fx_hold_deadline_ms": meta.get("fx_hold_deadline_ms") or (
+                              fx_eval_window_end_ms(hold_ref) if hold_ref is not None else None)}
         return self._row(
             "fx_settlement", now, target_seq=int(target_seq), fx_status=FX_PENDING_HOLD,
             official_mdd_included=True,
@@ -1137,14 +1213,17 @@ class Book:
             fx_krw=target.get("fx_krw"), fx_source=target.get("fx_source") or target.get("source"),
             fx_ref_ms=target.get("fx_ref_ms"), fx_recv_ms=target.get("fx_recv_ms"),
             fx_candle_start_ms=target.get("fx_candle_start_ms"), fx_candle_end_ms=target.get("fx_candle_end_ms"),
-            fx_grace_ok=False,
+            fx_candle_slot=target.get("fx_candle_slot"), fx_candle_offset_min=target.get("fx_candle_offset_min"),
+            fx_eval_exception_used=False, fx_grace_ok=False,
             fx_evidence={"held_equity_fx_source": target.get("fx_source"), "late_candle_applied": False,
                          "late_candle_evidence": meta.get("fx_evidence"),
+                         "eval_evidence": meta.get("fx_evidence"),
                          "late_fx_krw": meta.get("fx_krw"), "late_fx_recv_ms": meta.get("fx_recv_ms"),
                          "late_fx_candle_start_ms": meta.get("fx_candle_start_ms"),
                          "late_fx_candle_end_ms": meta.get("fx_candle_end_ms"),
                          "late_fx_source": meta.get("fx_source") or meta.get("source")},
-            note=note or f"유예 {FX_GRACE_MS // 1000}초 초과 — 고정 1분봉 미확보, 잠정 보류(PENDING_HOLD) — 잠정 평가금액은 순위용 MDD에 포함(늦은 분봉 소급 적용 안 함)")
+            note=note or f"유예 {FX_GRACE_MS // 1000}초 초과 — 고정 1분봉 미확보, 잠정 보류(PENDING_HOLD) — 잠정 평가금액은 순위용 MDD에 포함(늦은 분봉 소급 적용 안 함)",
+            **extra_hold)
 
 
 # --------------------------------------------------------------------------
@@ -1152,7 +1231,9 @@ class Book:
 # --------------------------------------------------------------------------
 __all__ = [
     "KST", "FEE_RATES", "EXTRA_RATE", "LEVEL_FRACTION", "ENTRY_MAX_AGE_MS", "ARB_SIMULTANEITY_MS",
-    "FX_GRACE_MS", "FX_FINAL", "FX_PROVISIONAL", "FX_PENDING_HOLD", "snapshot_equity", "arb_pair_check",
+    "FX_GRACE_MS", "FX_FINAL", "FX_PROVISIONAL", "FX_PENDING_HOLD", "FX_CARRY_LAST_FINAL",
+    "FX_EVAL_FALLBACK_CANDLES", "FX_EVAL_WINDOW_MS", "FX_EVAL_POLICY", "FX_META_KEYS",
+    "fx_eval_window_end_ms", "validate_trade_fx", "snapshot_equity", "arb_pair_check",
     "Reject", "to_kst", "iso_kst", "ts_ms", "floor_step", "fmt_px", "atomic_write_text",
     "atomic_write_json", "make_quote", "QuoteBook", "Ledger", "canonical", "row_hash",
     "Book", "new_book_state", "perp_liquidation_price",
