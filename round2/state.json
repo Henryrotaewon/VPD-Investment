@@ -1,15 +1,24 @@
 {
  "dry_run": true,
  "book": {
-  "n": 2,
-  "prev": "13d8c67f3abf47b0032e9c578fb9fc02faec013b441a7e27229464c81490645d",
+  "n": 3,
+  "prev": "cf5133da6baa4aa1c7cccf49202cdc446be1072cdcdc41dd018e0c0df514a990",
   "bal": {
    "upbit": {
     "KRW": 0.07187679968774319,
-    "USDT": 3710.9992
+    "USDT": 0.0
    }
   },
-  "transit": [],
+  "transit": [
+   {
+    "src": "upbit",
+    "to": "binance",
+    "asset": "USDT",
+    "amount": 3710.9992,
+    "sent": 1798626553838,
+    "arrive": 1798626613838
+   }
+  ],
   "pos": {},
   "used": {
    "upbit|USDT|buy": {
@@ -57,7 +66,7 @@
     "unit": 1
    },
    "status": "확정",
-   "basis_kst": "2026-12-30T19:29:06.527+09:00"
+   "basis_kst": "2026-12-30T19:29:53.844+09:00"
   },
   "marked": 1798626540000,
   "closed": false,
@@ -78,9 +87,10 @@
   "over": null,
   "late": null,
   "by": {
-   "upbit": 4990010
+   "upbit": 0,
+   "이동 중": 4990010
   },
-  "equity_at": 1798626546527,
+  "equity_at": 1798626593844,
   "csv": 1798626543056,
   "scan": null,
   "orders": 0,
