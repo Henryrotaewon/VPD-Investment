@@ -506,6 +506,7 @@ def manage_lev(st, fx):
 
 
 def maybe_open_lev(st, eq, fx):
+    return  # 선물 미사용(검증 중): 본선 1라운드는 선물 없이 시작
     if st["lev"] or eq <= 0:
         return
     # 추세 신호: OKX 스왑 24시간 변동률. 수량은 ctVal·lotSz에 맞춰 내림 (원칙 2-6)
