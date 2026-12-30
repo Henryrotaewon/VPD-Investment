@@ -1,8 +1,31 @@
 {
-  "funding_fail": "breaks, stop works",
-  "long_close": "bids VWAP 10% cap",
-  "short_close": "asks VWAP 10% cap",
-  "funding_two": "history fundingTime rates",
-  "book_5s": "enter",
-  "book_5_001s": "reject"
+  "book_ts": "1798622397154",
+  "funding_history": [
+    {
+      "fundingTime": "1798617600000",
+      "rate": "0.0000272050133412"
+    },
+    {
+      "fundingTime": "1798588800000",
+      "rate": "0.0000345876389324"
+    },
+    {
+      "fundingTime": "1798560000000",
+      "rate": "0.0000234706026756"
+    }
+  ],
+  "long_close": {
+    "px": 48602.1,
+    "sz_contracts": 528.33,
+    "ctVal": 0.01,
+    "cap_qty": 0.5283300000000001
+  },
+  "short_close": {
+    "px": 48602.2,
+    "sz_contracts": 135.75,
+    "ctVal": 0.01,
+    "cap_qty": 0.13575
+  },
+  "book_5s": "enter if age<=5",
+  "book_5_001s": "reject if age>5"
 }

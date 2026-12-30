@@ -459,17 +459,22 @@ def manage_lev(st, fx):
     lev["peak_pnl_pct"] = max(lev.get("peak_pnl_pct", pnl_pct), pnl_pct)
     # 실제 펀딩비율로 8시간 정산
     last = datetime.fromisoformat(lev["last_funding"])
-    while now() - last >= timedelta(hours=8):
-        try:
-            rate = okx_swap_funding(lev["asset"])
-        except Exception:
-            break  # 조회 실패 시 반복 종료, 다음 실행 때 정산
+    try:
+        hist = get(f"https://www.okx.com/api/v5/public/funding-rate-history?instId={lev['asset']}-USDT-SWAP&limit=100")["data"]
+    except Exception:
+        hist = []
+    for h in sorted(hist, key=lambda x: int(x["fundingTime"])):
+        ft = datetime.fromtimestamp(int(h["fundingTime"]) / 1000, tz=last.tzinfo)
+        if ft <= last or ft > now():
+            continue
+        rate = float(h["fundingRate"])
         funding = lev["margin"] * lev["leverage"] * rate
         lev["margin"] -= funding if lev["side"] == "long" else -funding
         st["fees_paid"] += abs(funding)
-        last += timedelta(hours=8)
+        last = ft
         log_event({"type": "funding", "asset": lev["asset"], "rate": rate,
-                   "krw": funding, "price_source": "okx_swap"})
+                   "funding_time": ft.isoformat(), "krw": funding,
+                   "price_source": "okx_funding_rate_history"})
     lev["last_funding"] = last.isoformat()
     # 유지증거금/강제청산: OKX 공식 구간표 우선, 확인 불가 시 유지증거금률 2.5% (원칙 3-3)
     # 유지증거금 계산: 명목금액(마크가격 기준) x 2.5% (공식 구간표 확인 불가 시 대체값)
@@ -492,14 +497,34 @@ def manage_lev(st, fx):
     elif pnl_pct >= 2.00:
         reason = "lev_take_profit"
     if reason:
-        value = 0.0 if reason == "liquidation" else max(0.0, lev["margin"] * (1 + pnl_pct))
-        fee = lev["margin"] * lev["leverage"] * (FEES["okx_swap"] + EXTRA_COST) if value > 0 else 0.0
+        exit_px, close_book = px, None
+        if reason != "liquidation":
+            try:
+                _, _, ct_val, _, _ = okx_swap_max_leverage(lev["asset"])
+                close_book = get(f"https://www.okx.com/api/v5/market/books?instId={lev['asset']}-USDT-SWAP&sz=50")["data"][0]
+                levels = close_book["bids"] if lev["side"] == "long" else close_book["asks"]
+                qty = lev["margin"] * lev["leverage"] / lev["entry"] / (fx or 1450.0)
+                remaining, spent, got = qty, 0.0, 0.0
+                for bpx, sz, *_ in levels:
+                    bpx, sz = float(bpx), float(sz)
+                    take_qty = min(remaining, sz * ct_val * BOOK_CAP)
+                    spent += take_qty * bpx; got += take_qty; remaining -= take_qty
+                    if remaining <= 0:
+                        break
+                if got > 0:
+                    exit_px = spent / got
+            except Exception:
+                pass
+        close_pnl = direction * (exit_px / lev["entry"] - 1) * lev["leverage"]
+        value = 0.0 if reason == "liquidation" else max(0.0, lev["margin"] * (1 + close_pnl))
+        fee = (lev["margin"] * lev["leverage"] * (exit_px / lev["entry"])
+               * (FEES["okx_swap"] + EXTRA_COST)) if value > 0 else 0.0
         st["cash"]["okx"] += max(0.0, value - fee)
         st["realized_pnl"] += max(0.0, value - fee) - lev["margin"]
         st["fees_paid"] += fee; st["trades"] += 1
         log_event({"type": "lev_close", "asset": lev["asset"], "side": lev["side"],
                    "leverage": lev["leverage"], "entry": lev["entry"],
-                   "exit_mark": px, "pnl_pct_margin": pnl_pct, "value": value,
+                   "exit_mark": px, "exit_book_vwap": exit_px, "pnl_pct_margin": pnl_pct, "value": value,
                    "fee": fee, "reason": reason, "price_source": "okx_swap_mark",
                    "balances_after": balances_snapshot(st)})
         st["lev"] = None
@@ -528,6 +553,8 @@ def maybe_open_lev(st, eq, fx):
     try:
         max_lev, checked_at, ct_val, lot_sz, min_sz = okx_swap_max_leverage(asset)
         book = get(f"https://www.okx.com/api/v5/market/books?instId={asset}-USDT-SWAP&sz=50")["data"][0]
+        if now().timestamp() - int(book["ts"]) / 1000 > 5:
+            return  # 호가 5초 초과 시 진입하지 않음 (원칙 2-5)
     except Exception:
         return  # 한도/호가 확인 못하면 거래하지 않음 (3-3)
     leverage = min(LEV_MAX, max_lev)
