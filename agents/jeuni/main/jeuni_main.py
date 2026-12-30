@@ -59,7 +59,7 @@ def get(url):
 
 
 def log_event(ev):
-    ev = {"ts": now().isoformat(), **ev}
+    ev = {"ts": now().isoformat(), "event_id": ev.get("event_id") or __import__("uuid").uuid4().hex, **ev}
     with open(LEDGER_PATH, "a", encoding="utf-8") as f:
         f.write(json.dumps(ev, ensure_ascii=False) + "\n")
     return ev
