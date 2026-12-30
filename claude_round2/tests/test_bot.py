@@ -176,7 +176,7 @@ class Whole(unittest.TestCase):
     def test_funding_due_at_the_closing_time_is_paid_before_the_round_ends(self):
         b = self.make(close_before_end_s=0); self.run_min(b, 60); nf = b.m["trade"]["funding"]; b.m["end"] = nf; self.mk.t = nf - 30_000; late = self.mk.funding_history      # 미리 닫지 못해 종료 시각까지 들고 있던 경우
         self.mk.funding_history = lambda s, since: late(s, since) if self.mk.t > nf + 2 * M else {}                # 확정 요율은 2분 늦게 나옴
-        self.run_min(b, 1.2); self.assertFalse(b.b.s["pos"]); self.assertEqual(b.m["status"], "running"); self.run_min(b, 5)
+        self.run_min(b, 1.2); n = [x for x in self.rows() if x["kind"] == "swap"]; self.assertLess(n[-1]["ms"], nf); self.assertEqual(b.m["status"], "running"); self.run_min(b, 5); self.assertEqual([x for x in self.rows() if x["kind"] == "swap"], n)      # 종료 뒤에는 닫는 체결도 없음
         self.assertEqual(b.m["status"], "round_finished"); r = self.rows(); self.assertEqual(r[-1]["kind"], "funding"); self.assertEqual(B.ms(r[-1]["funding_time_kst"]), nf); self.assertEqual(sum(x["kind"] == "funding" for x in r), 1); self.clean()
 
 

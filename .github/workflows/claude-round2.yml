@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       rehearse: {description: '예행 시작 시각(유닉스 초). 비우면 본선. 예행은 다른 장부 브랜치에 쌓이고 성적이 아님', required: false, default: ''}
+      tested: {description: '앞 작업이 시험을 마친 코드의 지문. 사람이 켤 때는 비움', required: false, default: ''}
   schedule:
     - cron: '7,37 18-23 2,10,18 1 *'    # 1월 3일, 11일, 19일 03:07~08:37 KST. 깃허브 예약은 몇 시간 늦을 수 있어 일찍부터 여러 번 부른다
     - cron: '17 * 1-26 1 *'             # 이어 주기가 끊겼을 때의 예비. 시작 닷새 전부터는 켜진 작업이 09:00까지 이어 가며 기다린다
@@ -12,7 +13,7 @@ permissions:
   contents: write
   actions: write     # 다음 작업을 부르는 데만 씀
 concurrency:
-  group: claude-round2${{ inputs.rehearse && '-rehearsal' || '' }}
+  group: claude-round2${{ inputs.rehearse && format('-rehearsal-{0}', inputs.rehearse) || '' }}
   cancel-in-progress: false
 jobs:
   paper:
@@ -21,18 +22,30 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
-      - run: claude_round2/tests/run.sh        # 묶음을 나란히 돌려, 작업이 바뀌는 틈을 짧게 한다
+      - name: Tests                 # 앞 작업이 똑같은 코드로 이미 시험했으면 건너뛰어, 작업이 바뀌는 틈을 짧게 한다
+        env: {TESTED: '${{ inputs.tested }}'}
+        run: if [ "$TESTED" = "$(git rev-parse HEAD:claude_round2)" ]; then echo "앞 작업이 같은 코드로 시험을 마침"; else claude_round2/tests/run.sh; fi
       - name: Rehearsal settings
         if: inputs.rehearse != ''
         run: claude_round2/rehearsal/auto.sh '${{ inputs.rehearse }}'
       - run: claude_round2/open_ledger.sh "${LEDGER:-claude-finals-arena}"
       - id: loop
+        env: {GH_TOKEN: '${{ github.token }}'}
         run: claude_round2/run_contest.sh
+      - name: Keep ledger          # 실패하거나 취소돼도 돈다. 원격에 다 올리지 못한 장부가 있으면 남긴다. 단계 이름은 handoff.py가 찾는다
+        id: keep
+        if: ${{ always() && steps.loop.outcome != 'skipped' }}
+        run: python3 claude_round2/handoff.py keep
+      - name: Upload unsent ledger
+        if: ${{ always() && steps.keep.outputs.unsent == '1' }}
+        uses: actions/upload-artifact@v4
+        with: {name: 'unsent-ledger-${{ github.run_attempt }}', path: '${{ runner.temp }}/unsent', if-no-files-found: error, retention-days: 30}
       - name: Hand over
         # 앞 단계가 깨져 봇을 켜지도 못한 때도 2분 뒤 다시 부른다. 부르지 못하면 다섯 번까지 다시 해 본다
         if: ${{ !cancelled() && ((steps.loop.outcome == 'skipped' && !inputs.rehearse) || steps.loop.outputs.again == '1') }}
         env: {GH_TOKEN: '${{ github.token }}', SKIPPED: "${{ steps.loop.outcome == 'skipped' }}"}
         run: |
           if [ "$SKIPPED" = true ]; then [ "$(date +%s)" -lt 1800928800 ] || exit 0; sleep 120; fi        # 본선이 모두 끝난 뒤(1월 26일)에는 부르지 않음
-          for i in 1 2 3 4 5; do gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/claude-round2.yml/dispatches" -f ref=main -f "inputs[rehearse]=${{ inputs.rehearse }}" && exit 0; sleep 15; done
+          tested=; [ "$SKIPPED" = true ] || tested=$(git rev-parse HEAD:claude_round2)
+          for i in 1 2 3 4 5; do gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/claude-round2.yml/dispatches" -f ref=main -f "inputs[rehearse]=${{ inputs.rehearse }}" -f "inputs[tested]=$tested" && exit 0; sleep 15; done
           echo "::error::다음 작업을 부르지 못함"; exit 1

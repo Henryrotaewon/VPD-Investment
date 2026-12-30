@@ -17,6 +17,8 @@ from market import SOURCE, VENUE, Gap, Live, contract
 HERE = Path(__file__).parent
 MIN = 60_000
 HOUR = 60 * MIN
+AFTER_END = "늦은 평가 (종료 뒤)"      # 종료 시각을 놓친 뒤 실제로 본 값. 순위용 낙폭과 종료 평가금액에 넣지 않는다
+ON_TIME = 5_000          # 정각, 07:30, 종료 시각의 평가로 인정하는 호가: 그 시각부터 5초 안에 받은 것. 원칙의 호가 나이 5초(2-5)를 그대로 쓴 자체 기준이고, 넘으면 '누락'이다
 OWN_MIN_USDT = 10                                    # 자체 제한: 이보다 적은 증거금으로는 새로 열지 않는다. 탈락 기준이 아니다
 won = lambda x: math.floor(x + .5)                  # 마지막 원화 금액만 1원 단위로 반올림한다
 K = lambda sym: f"{VENUE}|{contract(sym)[0]}"      # OKX 종목 이름 -> 장부의 포지션 이름
@@ -152,15 +154,16 @@ class Bot:
         f = self.desk.get(at)
         if f and not self.desk.late(at):
             return dict(f, status="확정", basis_kst=iso(at))
-        x = next((k for k in reversed((self.m or {}).get("known") or []) if ms(k["candle_close_kst"]) <= at), self.fx)      # 끊겼다 이어진 뒤에는 지금 환율이 at보다 뒤의 것일 수 있다
-        if not x or x.get("rate") is None:                          # 라운드 시작부터 환율이 끊김. 원화만 있는 동안은 환율 없이도 평가금액이 정해지고, 첫 환율을 받기 전에는 거래하지 않는다
+        ok = lambda k: bool(k) and k.get("rate") is not None and k.get("candle_close_kst") and ms(k["candle_close_kst"]) <= at      # 끊겼다 이어진 뒤에는 지금 환율이 at보다 뒤의 것일 수 있다. 기준시각 뒤에 끝난 분봉은 어떤 경우에도 쓰지 않는다
+        x = next((k for k in [*reversed((self.m or {}).get("known") or []), self.fx, *sorted([*self.desk.done.values(), *self.desk.prev.values()], key=lambda k: ms(k["candle_close_kst"]), reverse=True)] if ok(k)), None)
+        if not x:                                                   # 기준시각 전의 분봉을 하나도 모름: 라운드 시작부터 환율이 끊김. 원화만 있는 동안은 환율 없이도 평가금액이 정해지고, 첫 환율을 받기 전에는 거래하지 않는다
             return dict(rate=None, source=None, used="아직 받은 분봉이 없음", candle_close_kst=None, status="잠정", basis_kst=iso(at), fixed_close_kst=iso(at // MIN * MIN))
         return dict(rate=x["rate"], source=x["source"], used="그 전에 알던 마지막 분봉", candle_close_kst=x["candle_close_kst"], status="잠정", basis_kst=iso(at), fixed_close_kst=iso(at // MIN * MIN))
 
     def settle_fx(self, now):
         """기다리던 평가와 체결에 쓸 분봉이 정해졌으면 정산 줄을 더한다: 평가는 marks.jsonl, 체결은 fill_fx.jsonl. 앞줄은 고치지 않는다."""
         wait, fills, c = self.m["wait"], self.m["fills"], lambda p: p["at"] // MIN * MIN
-        self.desk.poke(now, [now // MIN * MIN] + [c(p) for p in wait + fills], {c(p) for p in wait if now > self.desk.limit(p["at"])} | {c(p) for p in fills if now > p["at"] + MIN})
+        self.desk.poke(now, [now // MIN * MIN] + [c(p) for p in wait + fills] + [int(k) for k, x in self.m.setdefault("snap", {}).items() if x], {c(p) for p in wait if now > self.desk.limit(p["at"])} | {int(k) for k, x in self.m["snap"].items() if x and now > self.desk.limit(int(k))} | {c(p) for p in fills if now > p["at"] + MIN})
         for p in list(fills):
             f = self.desk.pick_fill(p["at"], now)
             if f:
@@ -171,21 +174,28 @@ class Bot:
                 wait.remove(p); self.mark_row(p, dict(f, basis_kst=iso(p["at"])), "정산 완료", now)
 
     def equity(self, quotes, fx=None):
-        return self.b.value_krw((fx or self.rate())["rate"], quotes)
+        fx = fx or self.rate()
+        if fx["rate"] is None and (self.b.s["pos"] or self.b.s["transit"] or any(a != "KRW" and x > 1e-9 for b in self.b.s["bal"].values() for a, x in b.items())):
+            raise Gap("환율을 한 번도 받지 못해 원화로 잴 수 없음")
+        return self.b.value_krw(fx["rate"], quotes)
 
     def mark_equity(self, eq, by, now):
         """실행 중 약 2초마다 본 값. 성적에 쓰는 최대 낙폭은 point()의 것이고, 이것은 더 촘촘히 본 참고값이다."""
         m = self.m; m["live_peak"] = max(m["live_peak"], eq); m["live_mdd"] = max(m["live_mdd"], 1 - eq / m["live_peak"]); m["equity"], m["by"], m["equity_at"] = won(eq), by, now
 
-    def point(self, basis, eq, now, fx, at=None, how="호가", quotes=None):
+    def point(self, basis, eq, now, fx, at=None, how="호가", quotes=None, snap=None):
         """공통 기준의 평가 시점: 시작, 매시 정각, 체결 직후, 매일 07:30, 라운드 종료 (6-3). 장부 줄 번호와 닫는다고 본 가격, 쓴 호가의 시각을 남겨 누구나 다시 계산할 수 있다."""
         m = self.m; at = at or now; krw = sum(b.get("KRW", 0.0) for b in self.b.s["bal"].values())
         p = dict(no=m["marks"] + 1, basis=basis, at=at, ledger_n=self.b.s["n"], closes=self.b.closes, how=how, krw=krw, per=(eq - krw) / fx["rate"] if fx["rate"] else 0.0,      # 평가금액 = 원화 + 환율 x per
-                 quotes={k: dict(symbol=q["source_symbol"], exchange_time_kst=iso(q["ts"]), received_kst=iso(q["recv"]), best_bid=q["bids"][0][0], best_ask=q["asks"][0][0]) for k, q in (quotes or {}).items()})
-        m["tail"].append(dict(no=p["no"], vals=[], count=basis != "07:30" or bool(self.with_0730), done=False)); st = fx.get("status", "확정")
+                 quotes=self.seen(quotes))
+        p.update(snap or {})
+        m["tail"].append(dict(no=p["no"], vals=[], count=basis != AFTER_END and (basis != "07:30" or bool(self.with_0730)), done=False)); st = fx.get("status", "확정")
         if st == "잠정":
             m["wait"].append(p)
         self.mark_row(p, fx, st, now, eq)
+
+    def seen(self, quotes):
+        return {k: dict(symbol=q["source_symbol"], exchange_time_kst=iso(q["ts"]), received_kst=iso(q["recv"]), best_bid=q["bids"][0][0], best_ask=q["asks"][0][0]) for k, q in (quotes or {}).items()}
 
     def mark_row(self, p, fx, status, now, eq=None):
         """평가 줄 하나. 최대 낙폭은 시점 순서대로 모든 스냅샷을 센다. 환율이 잠정인 금액도 그대로 세고(6-3), 정산되면 같은 시점에 정산 금액을 하나 더 넣어 뒤의 시점까지 다시 센다."""
@@ -217,7 +227,7 @@ class Bot:
         m = self.m; m["marks"] += 1; m["late"] = f"{iso(at)[11:19]} {basis} 누락"; self.note(f"{basis} {iso(at)[:19]} 평가 누락: {why}")
         row = dict(at_kst=iso(at), time_kst=iso(self.mk.now()), equity_krw=None, usdtkrw=None, how=f"누락: {why}", no=m["marks"], status="누락", dry_run=self.dry)
         self.log("marks.jsonl", dict(basis=basis, ledger_n=self.b.s["n"], close_prices={}, peak_krw=won(m["peak"]), drawdown_pct=None, max_drawdown_pct=round(m["mdd"] * 100, 4), **row))
-        if basis == "07:30":
+        if basis in ("07:30", "라운드 종료"):
             self.log("daily.jsonl", dict(date=iso(at)[:10], return_pct=None, max_drawdown_pct=round(m["mdd"] * 100, 2), orders=m["orders"], **row))
         self.flush()
 
@@ -242,29 +252,68 @@ class Bot:
                     return self.miss("체결 직후", at or now, str(g))
         self.mark_equity(eq, by, now); self.point("체결 직후", eq, now, fx, at if self.fixed else None, quotes={k: q for k, q in quotes.items() if k in self.b.s["pos"]})
 
-    def due_points(self, now):
-        """지난 점검 뒤에 온 정각과 07:30, 종료 시각의 평가. 그 시각 뒤 2분 안에 받은 실제 호가로만 닫는다고 본다. 그보다 늦었으면 '누락'으로 적고 지금 실제 호가로 '늦은 평가'를 남긴다. 현금만 있던 시점은 호가가 필요 없다."""
+    def slots(self, now):
+        """아직 적지 않은 평가 시각 가운데 now까지 온 것: (시각, 구분). 30분 자리 가운데 정각과 07:30, 그리고 종료 시각."""
         m = self.m; half = 30 * MIN
-        for x in sorted({*range((m["marked"] // half + 1) * half, m["end"], half), m["end"]}):
-            if x > now - 3000 or m["closed"]:
+        if m["closed"]:
+            return []
+        name = lambda x: "라운드 종료" if x >= m["end"] else "07:30" if x % (24 * HOUR) == 22 * HOUR + half else "매시 정각" if x % HOUR == 0 else None      # 07:30 KST
+        return [(x, name(x)) for x in sorted({*range((m["marked"] // half + 1) * half, m["end"], half), m["end"]}) if x <= now and name(x)]
+
+    def take(self, now, quotes=None, final=False):
+        """평가 시각이 되면 그때의 잔고와 호가를 잡아 둔다. 금액은 환율이 정해질 3초 뒤에 적는다. 잔고나 포지션이 바뀌기 전에도 먼저 불러, 바뀐 뒤의 값이 그 시각의 평가로 들어가지 않게 한다.
+        포지션이 있으면 그 시각부터 5초 안에 받은 실제 호가여야 한다. 못 받으면 '누락'이다. quotes: 방금 받은 호가. final: 곧 포지션이 바뀌므로 더 기다릴 수 없음."""
+        m = self.m; snap = m.setdefault("snap", {}); hold = bool(self.b.s["pos"])
+        for x, basis in self.slots(now):
+            if str(x) in snap:
+                continue
+            why = "그 시각의 실제 호가를 5초 안에 받지 못함"; q = {}
+            if hold and now - x <= ON_TIME:
+                try:
+                    q = quotes if quotes and set(quotes) == set(self.b.s["pos"]) else self.books()
+                    if not all(x <= k["recv"] <= x + ON_TIME and k["ts"] >= x - ON_TIME for k in q.values()):
+                        raise Gap("호가를 받은 시각이 그 시각부터 5초 안이 아님")
+                    self.b.value_krw(1.0, q)
+                except (Gap, Reject) as e:
+                    if not final and self.mk.now() - x <= ON_TIME:
+                        self.note(e); continue                       # 5초가 지나기 전이면 다음 바퀴에서 새 호가로 다시
+                    self.miss(basis, x, f"{why} ({e})"); snap[str(x)] = None; continue
+            elif hold:
+                self.miss(basis, x, why); snap[str(x)] = None; continue
+            one, _ = self.b.value_krw(1.0, q); krw = sum(b.get("KRW", 0.0) for b in self.b.s["bal"].values())      # 평가금액 = 원화 + 환율 x per
+            snap[str(x)] = dict(ledger_n=self.b.s["n"], krw=krw, per=one - krw, closes=self.b.closes, quotes=self.seen(q), usdt=self.usdt())
+
+    def usdt(self):
+        return sum(b.get("USDT", 0.0) for b in self.b.s["bal"].values()) + sum(t["amount"] for t in self.b.s["transit"] if t["asset"] == "USDT")
+
+    def due_points(self, now):
+        """지난 점검 뒤에 온 정각과 07:30, 종료 시각의 평가. 그 시각에 잡아 둔 잔고와 호가로만 적는다. 놓친 시각은 '누락'으로 남기고, 지금 실제 호가로 잰 것은 지금 시각의 '늦은 평가'로 따로 적는다.
+        종료 시각을 놓치면 종료 평가금액을 정하지 않는다. 주최자가 확인할 때까지 '종료 미확정'으로 끝낸다."""
+        m = self.m; self.take(now); snap = m["snap"]
+        for x, basis in self.slots(now):
+            if x > now - 3000 or str(x) not in snap:
                 break
-            day0730 = x % (24 * HOUR) == 22 * HOUR + half; last = x >= m["end"]            # 07:30 KST
-            if x % HOUR and not day0730 and not last:
-                m["marked"] = x; continue
-            basis = "07:30" if day0730 else "라운드 종료" if last else "매시 정각"; how = "호가" if self.b.s["pos"] else "현금만 있어 호가가 필요 없음"
-            if self.b.s["pos"] and now - x >= 2 * MIN:
-                if not last:
-                    self.miss(basis, x, "그 시각의 실제 호가를 받지 못함"); m["marked"] = x; continue
-                how = f"종료 시각의 호가를 받지 못해 {iso(now)[11:19]}에 받은 실제 호가로 평가 (주최자 확인 필요)"
-            elif last and m.get("held_at_end"):
-                how = f"종료 시각을 넘겨 {m['held_at_end']}에 실제 호가로 닫은 뒤의 금액 (주최자 확인 필요)"
-            quotes = self.books(); fx = self.fx_of(x) if self.fixed else self.mk.fx(x); eq, by = self.equity(quotes, fx)      # 끊기거나 잔량이 모자라면 다음 바퀴에서 새 호가로 다시
-            m["marked"] = x; m["late"] = None; self.point(basis, eq, now, fx, x, how, quotes)
+            z = snap[str(x)]; last = x >= m["end"]
+            if z:
+                fx = self.fx_of(x) if self.fixed else self.mk.fx(x)
+                if fx["rate"] is None and z["per"]:                  # 그 시각 전의 분봉을 하나도 모르면 업비트 기록에서 정해질 때까지 기다린다
+                    f = self.fixed and self.desk.pick(x, now)
+                    if not f:
+                        break
+                    fx = dict(f, status="확정", basis_kst=iso(x))
+                eq = z["krw"] + z["per"] * (fx["rate"] or 0.0); m["late"] = None
+                if last:
+                    m["end_at"] = z
+                m["marked"] = x; del snap[str(x)]; self.point(basis, eq, now, fx, x, "호가" if z["closes"] else "현금만 있어 호가가 필요 없음", snap={k: z[k] for k in ("ledger_n", "krw", "per", "closes", "quotes")})
+            else:
+                m["marked"] = x; del snap[str(x)]
+                if last:
+                    m["unconfirmed"] = f"종료 시각 {iso(x)[:19]}의 실제 호가를 받지 못함. 주최자 확인 전에는 종료 평가금액을 정하지 않음"
             if last:
-                self.mark_equity(eq, by, now); m["closed"] = True
-        if m.get("late") and not m["closed"]:
+                m["closed"] = True
+        if m.get("late") and (not m["closed"] or m.get("unconfirmed")):
             quotes = self.books(); at = self.mk.now(); fx = self.fx_of(at) if self.fixed else self.rate(); eq, by = self.equity(quotes, fx)
-            why, m["late"] = m["late"], None; self.mark_equity(eq, by, at); self.point("늦은 평가", eq, at, fx, at, f"{why}, 받는 대로 지금 실제 호가로 평가", quotes)
+            why, m["late"] = m["late"], None; self.mark_equity(eq, by, at); self.point(AFTER_END if m["closed"] else "늦은 평가", eq, at, fx, at, f"{why}, 받는 대로 지금 실제 호가로 평가" + (" (종료 평가금액이 아님, 주최자 확인용)" if m["closed"] else ""), quotes)
 
     # ------------------------------------------------------------ 주문 실행: 호가가 갱신될 때마다 보이는 잔량의 10% 안에서 나눠 체결
     def work(self, sym, side, qty, reason, reduce, band, seconds, lev=None, tiers=None, note=None, own=None):
@@ -277,7 +326,10 @@ class Bot:
             if reduce and (key not in self.b.s["pos"] or now - signal > 600_000):      # 10분 넘게 못 닫으면 다음 바퀴에서 다시
                 break
             try:
-                fx = self.rate(); q = self.mk.book(sym); now = self.mk.now(); self.expect(now); fx = self.fx_of(now) if self.fixed else fx; top = q["asks" if side == "buy" else "bids"][0][0]; first = first or top
+                fx = self.rate(); q = self.mk.book(sym); now = self.mk.now(); self.expect(now); self.take(now, {key: q}, True)
+                if now >= self.m["end"]:                         # 종료 시각 뒤에는 닫는 체결도 하지 않는다. 남은 포지션은 종료 시각의 호가로 평가한다
+                    break
+                fx = self.fx_of(now) if self.fixed else fx; top = q["asks" if side == "buy" else "bids"][0][0]; first = first or top
                 want = qty - done
                 if not reduce:                                   # 개시증거금과 비용이 평가금액 안에 들어가는 만큼만
                     out = q["bids" if side == "buy" else "asks"][0][0]; mk = {key: out}; eq = self.b.bal(VENUE, "USDT") + self.b.upnl(VENUE, mk)
@@ -311,7 +363,7 @@ class Bot:
     def start(self, at, end):
         """at: 라운드 시작 시각. 작업이 늦게 켜졌거나 환율이 끊겨도 현금 500만원의 시작 줄과 시작 평가는 언제나 만든다. 평가 기준시각은 at이고, 실제로 적은 시각도 함께 남는다."""
         self.m = dict(round=self.round["id"], started=at, end=end, status="running", goal_at=None, trade=None, hour=None, due=[], fx=None, marked=at, closed=False, peak=float(self.cfg["start_krw"]), mdd=0.0, live_peak=float(self.cfg["start_krw"]), live_mdd=0.0, equity=self.cfg["start_krw"],
-                      base=[float(self.cfg["start_krw"]), 0.0], tail=[], wait=[], fills=[], marks=0, end_fx=None, over=None, late=None,
+                      base=[float(self.cfg["start_krw"]), 0.0], tail=[], wait=[], fills=[], marks=0, end_fx=None, over=None, late=None, snap={}, end_at=None, unconfirmed=None,
                       by={}, equity_at=at, csv=0, scan=None, orders=0, strategy=self.p["name"])
         first = self.mk.now()
         while self.fixed and not self.desk.get(at) and self.mk.now() <= min(at + MIN, first + 20_000):      # 시작 시각의 고정 분봉을 20초까지 기다린다. 못 받으면 잠정으로 적고 나중에 정산한다
@@ -336,7 +388,7 @@ class Bot:
             self.note("전송이 제외되어 현금으로 있음"); return True
         if krw > 10_000:
             q = self.mk.usdt_book(); f = 1 + self.cfg["fees"]["upbit"]["spot"] + self.cfg["extra_cost"]; px = q["asks"][0][0]
-            t = self.mk.now(); self.b.spot(t, q, "buy", krw / f / px * (1 - 1e-9), "KRW", now, "증거금용 USDT 매수", limit=px, step=1e-4, note=dict(usdtkrw=self.fx_of(t) if self.fixed else self.rate())); self.after_fill({}, t); return True
+            t = self.mk.now(); self.take(t); self.b.spot(t, q, "buy", krw / f / px * (1 - 1e-9), "KRW", now, "증거금용 USDT 매수", limit=px, step=1e-4, note=dict(usdtkrw=self.fx_of(t) if self.fixed else self.rate())); self.after_fill({}, t); return True
         usdt = self.b.bal("upbit", "USDT")
         if usdt > 10:
             x = self.route(now, usdt - c["fee_usdt"])                 # 보내기 바로 전에 출금·입금 가능 여부와 최소 수량을 다시 본다
@@ -348,7 +400,7 @@ class Bot:
     # ------------------------------------------------------------ 보유 중 점검
     def liquidate(self, sym, mark, basis):
         """표시가격이 청산 조건에 닿았으면 OKX 단계대로 처리하고 평가를 남긴다. 부분청산이면 남은 포지션을 이어서 관리한다."""
-        k = K(sym); n = self.b.s["n"]; row = self.b.liquidate_if_needed(self.mk.now(), VENUE, {k: mark}, basis)
+        k = K(sym); self.take(self.mk.now(), None, True) if self.slots(self.mk.now()) else None; row = self.b.liquidate_if_needed(self.mk.now(), VENUE, {k: mark}, basis)
         if row:
             gone = k not in self.b.s["pos"]
             if gone:
@@ -424,7 +476,7 @@ class Bot:
                 self.note(e); continue
             if not c:
                 self.note(f"{d['sym']} {iso(x)[:16]} 정산 시각의 표시가격 봉을 기다림"); continue
-            self.b.funding(now, K(d["sym"]), d["qty"], c[1], h[x], x, SOURCE, dict(mark="정산 시각에 시작한 OKX 표시가격 1분봉의 시가", checked_kst=iso(now), realized_rate=h[x]))
+            self.take(self.mk.now(), None, True) if self.slots(self.mk.now()) else None; self.b.funding(now, K(d["sym"]), d["qty"], c[1], h[x], x, SOURCE, dict(mark="정산 시각에 시작한 OKX 표시가격 1분봉의 시가", checked_kst=iso(now), realized_rate=h[x]))
             self.m["due"].remove(d); self.flush()
 
     def exit(self, reason, frac=1.0):
@@ -566,10 +618,8 @@ class Bot:
         if m.get("pending") and not m["trade"]:
             self.adopt()
         try:
-            if m["trade"]:
+            if m["trade"] and now < m["end"]:
                 if now >= last:                                      # 종료 시각 뒤에 체결하지 않도록 조금 먼저 닫는다
-                    if now >= m["end"]:
-                        m["held_at_end"] = iso(now)[11:19]
                     self.exit("라운드 종료")
                 else:
                     self.manage(now)
@@ -577,14 +627,20 @@ class Bot:
                 self.look(now)
         finally:
             self.aside(self.collect, self.mk.now())                  # 펀딩비 조회는 언제나 손절과 청산 점검 뒤에
-        if not m["trade"]:
-            live = self.rate(); fx = (m["end_fx"] or live) if self.fixed else live; eq, by = self.equity({}, fx); self.mark_equity(eq, by, self.mk.now())      # 끝난 뒤에는 종료 시각의 환율로 본다
+        if not m["trade"] or m["closed"]:
+            live = self.rate(); fx = (m["end_fx"] or live) if self.fixed else live
+            if not self.b.s["pos"]:
+                eq, by = self.equity({}, fx); self.mark_equity(eq, by, self.mk.now())      # 끝난 뒤에는 종료 시각의 환율로 본다
+            elif m.get("end_at"):                                    # 종료 시각까지 다 닫지 못함: 그 시각의 실제 호가로 잰 금액에서, 그 시각에 정산된 펀딩비만 뺀다
+                z = m["end_at"]; eq = z["krw"] + max(0.0, z["per"] - (z["usdt"] - self.usdt()) * (1 - self.cfg["fees"]["upbit"]["spot"] - self.cfg["extra_cost"])) * fx["rate"]; self.mark_equity(eq, m["by"], self.mk.now())
+            else:
+                eq = m["equity"]
             if m["orders"] and eq >= self.cfg["goal_krw"] and not m["goal_at"] and fx.get("status") != "잠정":
                 m["goal_at"] = self.mk.now()                      # 6-4. 순위는 종료 시점에 정하므로 새 거래 없이 끝까지 평가만 적는다
-            if won(eq) <= 0:                                         # 6-4: 탈락은 평가금액 0원일 때만. 새로 거래하기에 너무 작은 돈은 그대로 들고 평가만 이어 간다
+            if won(eq) <= 0 and not m.get("unconfirmed"):                                         # 6-4: 탈락은 평가금액 0원일 때만. 새로 거래하기에 너무 작은 돈은 그대로 들고 평가만 이어 간다
                 m["over"] = "eliminated"
-            elif m["closed"] and not m["due"]:                       # 종료 시각의 평가를 남기고, 밀린 펀딩비까지 뺀 뒤 끝낸다
-                m["over"] = "round_finished"
+            elif m["closed"] and not m["due"] and not m.get("late"):  # 종료 시각의 평가를 남기고, 밀린 펀딩비까지 뺀 뒤 끝낸다. 종료 시각을 놓쳤으면 확정하지 않고 끝낸다
+                m["over"] = "end_unconfirmed" if m.get("unconfirmed") else "round_finished"
             if m["over"] and not m["wait"] and not m["fills"] and (m["closed"] or m["marked"] >= self.mk.now() // HOUR * HOUR):       # 환율을 기다리는 평가나 체결, 막 지난 정각의 평가가 남았으면 마치고 끝낸다
                 m["status"] = m["over"]
             if m["status"] != "running":
@@ -606,9 +662,9 @@ class Bot:
             k = K(t['sym']); p = self.b.s["pos"][k]; n = abs(p["qty"]) * t["px"]; lev, mmr = Book.tier(p["tiers"], abs(p["qty"]))
             pos = [dict(exchange=VENUE, symbol=contract(t["sym"])[0], quote_source=f"{SOURCE} {t['sym']}", side="long" if t["side"] > 0 else "short", qty=p["qty"], entry=p["entry"], price=t["px"], notional_usdt=round(n, 2), leverage=p["lev"], exchange_max_leverage=lev, position_tier=Book.tier_no(p["tiers"], abs(p["qty"])),
                         maintenance_margin_rate=mmr, liquidation_price=self.b.liquidation_price(k), stop=S.stop_line(t, self.p), take_profit=S.take_line(t, self.p), profit_taken=t["took"], opened_kst=iso(t["opened"]))]
-        notes, self.notes = sorted(set(self.notes))[-10:], []
+        notes, self.notes = sorted(set(self.notes))[-10:], []; open_ = m.get("unconfirmed"); final = dict(final_confirmed=False, final_note=open_, last_observed_krw=m["equity"], last_observed_kst=iso(m["equity_at"])) if open_ else {}
         return dict(agent="claude", round=self.round["id"], round_name=self.round["name"], mode="paper", dry_run=self.dry, note="예행 기록이며 대회 성적이 아님" if self.dry else None, updated_at=iso(now), started_at=iso(m["started"]), ends_at=iso(m["end"]),
-                    status=m["status"], goal_reached_kst=m["goal_at"] and iso(m["goal_at"]), start_krw=self.cfg["start_krw"], equity_krw=m["equity"], return_pct=round((m["equity"] / self.cfg["start_krw"] - 1) * 100, 2), max_drawdown_pct=round(m["mdd"] * 100, 2), max_drawdown_live_pct=round(m["live_mdd"] * 100, 2), marks_waiting_fx=len(m["wait"]), funding_waiting=len(m["due"]),
+                    status=m["status"], goal_reached_kst=m["goal_at"] and iso(m["goal_at"]), start_krw=self.cfg["start_krw"], equity_krw=None if open_ else m["equity"], return_pct=None if open_ else round((m["equity"] / self.cfg["start_krw"] - 1) * 100, 2), **final, max_drawdown_pct=round(m["mdd"] * 100, 2), max_drawdown_live_pct=round(m["live_mdd"] * 100, 2), marks_waiting_fx=len(m["wait"]), funding_waiting=len(m["due"]),
                     by_place_krw=m["by"], positions=pos, orders=m["orders"], ledger_lines=self.b.s["n"], ledger_hash=self.b.s["prev"], usdtkrw=m["fx"], last_scan=m["scan"], strategy=self.p, notes=notes)
 
     def loop(self, seconds, stop_file=None):
