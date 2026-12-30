@@ -463,7 +463,7 @@ def manage_lev(st, fx):
         try:
             rate = okx_swap_funding(lev["asset"])
         except Exception:
-            rate = 0.0001
+            continue  # 확정 요율 조회 불가 시 나중에 정산
         funding = lev["margin"] * lev["leverage"] * rate
         lev["margin"] -= funding if lev["side"] == "long" else -funding
         st["fees_paid"] += abs(funding)
@@ -560,7 +560,7 @@ def maybe_open_lev(st, eq, fx):
     log_event({"type": "lev_open", "asset": asset, "side": side, "margin": margin,
                "entry": entry, "leverage": leverage, "exchange_max_leverage": max_lev,
                "leverage_checked_at": checked_at, "change24h": chg, "fee": fee,
-               "contracts": contracts, "ctVal": ct_val, "price_source": "okx_swap_book_vwap",
+               "contracts": contracts, "ctVal": ct_val, "book_ts": book.get("ts"), "received_at": now().isoformat(), "price_source": "okx_swap_book_vwap",
                "balances_after": balances_snapshot(st)})
 
 
