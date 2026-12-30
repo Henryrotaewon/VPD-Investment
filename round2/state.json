@@ -1,0 +1,157 @@
+{
+ "dry_run": true,
+ "book": {
+  "n": 2,
+  "prev": "13d8c67f3abf47b0032e9c578fb9fc02faec013b441a7e27229464c81490645d",
+  "bal": {
+   "upbit": {
+    "KRW": 0.07187679968774319,
+    "USDT": 3710.9992
+   }
+  },
+  "transit": [],
+  "pos": {},
+  "used": {
+   "upbit|USDT|buy": {
+    "seq": null,
+    "ts": 1798626545125,
+    "lv": {
+     "1346.0": [
+      1398893.94143561,
+      3710.9992
+     ]
+    }
+   }
+  },
+  "wiped": false
+ },
+ "bot": {
+  "round": 2,
+  "started": 1798626540000,
+  "end": 1798626960000,
+  "status": "running",
+  "goal_at": null,
+  "trade": null,
+  "hour": null,
+  "due": [],
+  "fx": {
+   "rate": 1346.0,
+   "source": "upbit KRW-USDT 1분봉 종가",
+   "used": "원래 분봉",
+   "fixed_close_kst": "2026-12-30T19:29:00.000+09:00",
+   "candle_start_kst": "2026-12-30T19:28:00.000+09:00",
+   "candle_close_kst": "2026-12-30T19:29:00.000+09:00",
+   "received_kst": "2026-12-30T19:29:02.220+09:00",
+   "received_ms": 1798626542220,
+   "raw": {
+    "market": "KRW-USDT",
+    "candle_date_time_utc": "2026-12-30T10:28:00",
+    "candle_date_time_kst": "2026-12-30T19:28:00",
+    "opening_price": 1346.0,
+    "high_price": 1346.0,
+    "low_price": 1345.0,
+    "trade_price": 1346.0,
+    "timestamp": 1798626539502,
+    "candle_acc_trade_price": 49043884.13519084,
+    "candle_acc_trade_volume": 36445.18054281,
+    "unit": 1
+   },
+   "status": "확정",
+   "basis_kst": "2026-12-30T19:29:06.527+09:00"
+  },
+  "marked": 1798626540000,
+  "closed": false,
+  "peak": 5000000.0,
+  "mdd": 0.0019980019692799056,
+  "live_peak": 5000000.0,
+  "live_mdd": 0.0019980019692799056,
+  "equity": 4990010,
+  "base": [
+   5000000.0,
+   0.0019980019692799056
+  ],
+  "tail": [],
+  "wait": [],
+  "fills": [],
+  "marks": 2,
+  "end_fx": null,
+  "over": null,
+  "late": null,
+  "by": {
+   "upbit": 4990010
+  },
+  "equity_at": 1798626546527,
+  "csv": 1798626543056,
+  "scan": null,
+  "orders": 0,
+  "strategy": "r2-v1",
+  "desk": {
+   "top": 1798626480000,
+   "done": {
+    "1798626540000": {
+     "rate": 1346.0,
+     "source": "upbit KRW-USDT 1분봉 종가",
+     "used": "원래 분봉",
+     "fixed_close_kst": "2026-12-30T19:29:00.000+09:00",
+     "candle_start_kst": "2026-12-30T19:28:00.000+09:00",
+     "candle_close_kst": "2026-12-30T19:29:00.000+09:00",
+     "received_kst": "2026-12-30T19:29:02.220+09:00",
+     "received_ms": 1798626542220,
+     "raw": {
+      "market": "KRW-USDT",
+      "candle_date_time_utc": "2026-12-30T10:28:00",
+      "candle_date_time_kst": "2026-12-30T19:28:00",
+      "opening_price": 1346.0,
+      "high_price": 1346.0,
+      "low_price": 1345.0,
+      "trade_price": 1346.0,
+      "timestamp": 1798626539502,
+      "candle_acc_trade_price": 49043884.13519084,
+      "candle_acc_trade_volume": 36445.18054281,
+      "unit": 1
+     }
+    }
+   },
+   "alts": {},
+   "prev": {
+    "1798626540000": {
+     "rate": 1346.0,
+     "source": "upbit KRW-USDT 1분봉 종가",
+     "used": "앞선 분봉 (원래보다 1분 앞)",
+     "fixed_close_kst": "2026-12-30T19:29:00.000+09:00",
+     "candle_start_kst": "2026-12-30T19:27:00.000+09:00",
+     "candle_close_kst": "2026-12-30T19:28:00.000+09:00",
+     "received_kst": "2026-12-30T19:29:02.220+09:00",
+     "received_ms": 1798626542220,
+     "raw": {
+      "market": "KRW-USDT",
+      "candle_date_time_utc": "2026-12-30T10:27:00",
+      "candle_date_time_kst": "2026-12-30T19:27:00",
+      "opening_price": 1345.0,
+      "high_price": 1346.0,
+      "low_price": 1345.0,
+      "trade_price": 1346.0,
+      "timestamp": 1798626479463,
+      "candle_acc_trade_price": 45244352.80499731,
+      "candle_acc_trade_volume": 33633.92271975,
+      "unit": 1
+     },
+     "earlier": 1,
+     "candles_seen_utc": [
+      "2026-12-30T10:27:00",
+      "2026-12-30T10:28:00"
+     ],
+     "record_reached_utc": "2026-12-30T10:28:00"
+    }
+   },
+   "tries": {}
+  },
+  "known": [
+   {
+    "rate": 1346.0,
+    "source": "upbit KRW-USDT 1분봉 종가",
+    "candle_close_kst": "2026-12-30T19:29:00.000+09:00"
+   }
+  ]
+ }
+}
