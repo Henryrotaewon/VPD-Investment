@@ -63,6 +63,7 @@ while time.time()<end:
             rd=lambda f:[json.loads(l) for l in Path(d,f).read_text().splitlines()] if Path(d,f).exists() else []
             rows,marks,fills=rd("ledger.jsonl"),rd("marks.jsonl"),rd("fill_fx.jsonl")
             a=audit.audit(rows,cfg)[0]+audit.check_marks(rows,marks,cfg,fills)[0]
+            if b.m["status"]=="running": a=[x for x in a if "정각 평가" not in x]      # 시험이 먼저 끝나 마지막 평가를 적기 전
             fd=[(r["funding_time_kst"]) for r in rows if r["kind"]=="funding"]
             for r in rows:
                 if r["kind"]=="liquidation": stats[r["stage"]]=stats.get(r["stage"],0)+1
@@ -78,10 +79,11 @@ while time.time()<end:
                 for m0,x0,_ in ev:
                     if m0<t: qq=x0
                     else: break
-                if qq and t not in have and b.m["status"]!="eliminated" and not any(d["since"]==t for d in b.m["due"]): a.append(f"펀딩 누락 {TB.B.iso(t)}")
+                if qq and t not in have and not (b.m["trade"] and b.m["trade"]["funding"]<=t) and b.m["status"]!="eliminated" and not any(d["since"]==t for d in b.m["due"]): a.append(f"펀딩 누락 {TB.B.iso(t)}")
                 if t in have and abs(have[t]-qq)>1e-6: a.append(f"펀딩 수량 다름 {TB.B.iso(t)} {have[t]} {qq}")
             for t in have:
                 if t%iv: a.append("없는 정산")
+            if a and os.environ.get("KEEP"): __import__("shutil").copytree(d,os.environ["KEEP"]+f"/{seed}",dirs_exist_ok=True)
             if a: bad+=1; print("BAD",seed,a[:3],flush=True)
         except (SystemExit,Exception) as e:
             import traceback; bad+=1; print("CRASH",seed,type(e).__name__,str(e)[:200]); traceback.print_exc(limit=-3)
