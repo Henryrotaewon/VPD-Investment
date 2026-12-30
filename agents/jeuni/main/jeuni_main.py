@@ -494,6 +494,7 @@ def lev_margin_value(st):
         book = get(f"https://www.okx.com/api/v5/market/books?instId={lev['asset']}-USDT-SWAP&sz=5")["data"][0]
         px = float(book["bids"][0][0]) if lev["side"] == "long" else float(book["asks"][0][0])
     except Exception:
+        st.setdefault("valuation_provisional", []).append("okx_swap")
         px = lev["entry"]
     direction = 1 if lev["side"] == "long" else -1
     pnl_pct = direction * (px / lev["entry"] - 1) * lev["leverage"]
