@@ -1,2 +1,3 @@
 {"time_kst": "2026-12-30T20:49:45+09:00", "run": "52743724650/1", "event": "엶", "note": "처음 엶", "lines": {}}
 {"event": "예행: 이 작업부터 push를 막음 unsent-test"}
+{"time_kst": "2026-12-30T21:04:56+09:00", "run": "52746060566/1", "event": "엶", "note": "앞 작업 52743724650/1이 올리지 못한 장부를 되찾아 이음: {'before': {'round1/ledger.jsonl': 3}, 'after': {'round1/ledger.jsonl': 8}}", "lines": {"round1/ledger.jsonl": 8}}
