@@ -288,7 +288,7 @@ def record_equity(st, fx=None, kind=None):
                    "peak_equity": st["peak_equity"],
                    "drawdown_pct": (st["peak_equity"]-eq)/st["peak_equity"]*100 if st["peak_equity"] else 0})
     hour_key = now().strftime("%Y-%m-%dT%H")
-    if st.get("last_hourly_snapshot") != hour_key:
+    if kind not in ("end", "end_late") and st.get("last_hourly_snapshot") != hour_key:
         st["last_hourly_snapshot"] = hour_key
         log_event({"type": "equity_snapshot", "kind": "hourly", "equity": eq,
                    "mdd_pct": st["mdd_pct"], "fx_usdt_krw": fx,
@@ -310,7 +310,7 @@ def spot_buy(st, venue, asset, krw_amount, reason, fx):
     conv = fx if book["currency"] == "USDT" else 1.0
     amount_native = krw_amount / conv
     px, qty = book_vwap(book, "buy", amount=amount_native)
-    if px is None:
+    if px is None or now() >= datetime.fromisoformat(st["ends_at"]):
         return None
     fee = krw_amount * (FEES[venue] + EXTRA_COST)
     if st["cash"][venue] < krw_amount + fee:
@@ -339,7 +339,7 @@ def spot_sell(st, venue, asset, qty, reason, fx):
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
     px, sold = book_vwap(book, "sell", qty=qty)
-    if px is None:
+    if px is None or now() >= datetime.fromisoformat(st["ends_at"]):
         return None
     gross_krw = sold * px * conv
     fee = gross_krw * (FEES[venue] + EXTRA_COST)
@@ -377,6 +377,8 @@ def buy_initial_inventory(st, fx):
 
 # ---------- 차익거래 (종목별 재고 제약) ----------
 def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=400_000.0):
+    if now() >= datetime.fromisoformat(st["ends_at"]):
+        return False
     """양쪽 실제 호가, 수신 차이 2초 이내, 재고·현금·잔량 10% 상한 안에서만."""
     held = st["coins"][sell_v].get(asset, 0.0)
     if held <= 0 or st["cash"][buy_v] < 100_000:
@@ -593,6 +595,8 @@ def manage_lev(st, fx):
                    "balances_after": balances_snapshot(st)})
 
 def maybe_open_lev(st, eq, fx):
+    if now() >= datetime.fromisoformat(st["ends_at"]):
+        return
     if st["lev"] or eq <= 0:
         return
     # 추세 신호: OKX 스왑 24시간 변동률. 수량은 ctVal·lotSz에 맞춰 내림 (원칙 2-6)
@@ -640,6 +644,8 @@ def maybe_open_lev(st, eq, fx):
     margin = spent * fx / leverage
     fee = margin * leverage * (FEES["okx_swap"] + EXTRA_COST)
     if st["cash"]["okx"] < margin + fee:
+        return
+    if now() >= datetime.fromisoformat(st["ends_at"]):
         return
     st["cash"]["okx"] -= margin + fee
     st["fees_paid"] += fee; st["trades"] += 1
@@ -839,8 +845,13 @@ if __name__ == "__main__":
         if now() >= datetime.fromisoformat(st["ends_at"]):
             if st.get("status") != "finished":
                 st["status"] = "finished"
+                late = (now() - datetime.fromisoformat(st["ends_at"])).total_seconds() > 120
                 try:
-                    record_equity(st, kind="end")
+                    if late:
+                        log_event({"type": "end_eval_missing", "note": "09:00 evaluation missing, late run"})
+                        record_equity(st, kind="end_late")
+                    else:
+                        record_equity(st, kind="end")
                 except Exception as e:
                     log_event({"type": "end_eval_missing", "error": str(e)[:200]})
             st["status"] = "finished"
