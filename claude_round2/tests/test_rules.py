@@ -178,7 +178,11 @@ class Futures(unittest.TestCase):
     def test_partial_then_full_when_the_price_gaps_and_the_fund_covers_the_rest(self):
         b, k = self.held(120, 3000, 5); b.liquidate_if_needed(T, "okx", {k: 60}, "시험"); r = [x for x in b.lines if x["kind"] == "liquidation"]
         self.assertEqual([x["stage"] for x in r], ["부분청산", "부분청산", "전량청산"][-len(r):] if len(r) == 3 else ["부분청산", "전량청산"]); self.assertEqual(b.bal("okx", "USDT"), 0); self.assertFalse(b.s["pos"]); self.assertGreater(r[-1]["security_fund_usdt"], 0)
-        self.assertAlmostEqual(sum(x["realized_usdt"] for x in r), -120 * 40); self.assertAlmostEqual(2988 + sum(x["realized_usdt"] - x["liquidation_fee"] - x["clearance_fee"] + x["security_fund_usdt"] for x in r), 0); self.assertTrue(all(y >= 0 for x in r for v in x["balances"].values() for y in v.values()))
+        self.assertAlmostEqual(sum(x["realized_usdt"] for x in r), -120 * 40); self.assertAlmostEqual(sum(x["closed"][k] for x in r), 120); self.assertAlmostEqual(2988 + sum(x["realized_usdt"] - x["liquidation_fee"] - x["clearance_fee"] + x["security_fund_usdt"] for x in r), 0); self.assertTrue(all(y >= 0 for x in r for v in x["balances"].values() for y in v.values()))
+
+    def test_a_gap_that_empties_the_wallet_in_the_first_step_closes_all_in_one_line(self):
+        """부분청산 한 번으로 지갑이 바닥나면 그 줄에서 남은 것까지 넘긴다. 넘긴 수량은 두 번을 합친 값이다 (무작위 시험이 찾은 오류)."""
+        b, k = self.held(120, 2500, 5); r = b.liquidate_if_needed(T, "okx", {k: 40}, "시험"); self.assertEqual((r["n"], r["stage"], r["tier"], r["closed"]), (3, "전량청산", 5, {k: 120})); self.assertAlmostEqual(r["liquidation_fee"], 120 * 40 * .0005); self.assertAlmostEqual(r["security_fund_usdt"], -(2488 - 7200 - 2.4 - 120 * 40 * .05)); self.assertEqual(b.bal("okx", "USDT"), 0)
 
     def test_tier_one_and_two_are_closed_whole_and_nothing_is_left(self):
         for n, usdt, lev in ((20, 200, 20), (40, 400, 12)):

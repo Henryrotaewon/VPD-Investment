@@ -318,7 +318,7 @@ class Book:
                 p = S["pos"][k]; n = abs(p["qty"]); d = 1 if p["qty"] > 0 else -1; x = price[k] = marks.get(k, p["entry"]); rate = start.setdefault(k, self.tier(p["tiers"], n)[1])
                 for i, y in enumerate((d * cut * (x - p["entry"]), cut * x * self.liq_fee(venue), cut * x * rate)):
                     sum3[i] += y
-                closed[k] = d * cut
+                closed[k] = closed.get(k, 0.0) + d * cut
                 if n - cut <= EPS:
                     del S["pos"][k]
                 else:

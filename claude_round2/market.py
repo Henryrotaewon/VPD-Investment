@@ -170,10 +170,13 @@ class Live:
         """사람이 그날 확인해 main에 올린 기록(route_check.json). 작업이 켜진 뒤에 올린 것도 읽도록 저장소의 main에서 새로 받고, 안 되면 옆에 있는 파일을 쓴다."""
         g = lambda *a: subprocess.run(["git", "-C", str(HERE), *a], capture_output=True, text=True, timeout=25)
         try:
-            if g("fetch", "-q", "--depth", "1", "origin", "+main:refs/remotes/origin/main").returncode == 0:
-                x = g("show", "refs/remotes/origin/main:claude_round2/route_check.json")
-                if x.returncode == 0:
-                    return json.loads(x.stdout)
+            for _ in range(3):                                         # 옆에서 새 코드를 확인하는 fetch와 겹치면 잠깐 뒤에 다시
+                if g("fetch", "-q", "--depth", "1", "origin", "+main:refs/remotes/origin/main").returncode == 0:
+                    break
+                time.sleep(1)
+            x = g("show", "refs/remotes/origin/main:claude_round2/route_check.json")
+            if x.returncode == 0:
+                return json.loads(x.stdout)
         except (OSError, subprocess.SubprocessError, ValueError):
             pass
         try:
