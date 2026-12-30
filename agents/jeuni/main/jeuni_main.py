@@ -108,8 +108,8 @@ def _last_completed_1m_close(base, target_end=None):
 
 def usdt_krw(target_end=None):
     """USDT/KRW: 직전 완료 업비트 KRW-USDT 1분봉 종가 고정.
-    빗썸은 업비트 장애(HTTP 오류) 증빙 시에만 사용. 60초 안에 고정 봉을
-    못 받으면 잠정 보류로 기록한다 (원칙 3-4, 6-5: 보류 평가도 MDD 포함)."""
+    빗썸은 업비트 장애(HTTP 오류) 증빙 시에만 사용."""
+    target_end = target_end or now().replace(tzinfo=None, second=0, microsecond=0)
     try:
         return _last_completed_1m_close("https://api.upbit.com", target_end)
     except ValueError:
@@ -594,7 +594,7 @@ def step(st):
                     fills += 1
             except Exception as e:
                 log_event({"type": "arb_error", "asset": asset, "error": str(e)[:200]})
-    eq = record_equity(st, fx)
+    eq = record_equity(st)  # 평가는 usdt_krw_eval 순서로 확정
     maybe_open_lev(st, eq, fx)
     return eq
 
