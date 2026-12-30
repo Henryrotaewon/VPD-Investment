@@ -497,10 +497,10 @@ def manage_lev(st, fx):
     elif pnl_pct >= 2.00:
         reason = "lev_take_profit"
     if reason:
-        exit_px, close_book = px, None
+        exit_px, close_book, frac = px, None, 1.0
         if reason != "liquidation":
             try:
-                _, _, ct_val, _, _ = okx_swap_max_leverage(lev["asset"])
+                _, _, ct_val, lot_sz, _ = okx_swap_max_leverage(lev["asset"])
                 close_book = get(f"https://www.okx.com/api/v5/market/books?instId={lev['asset']}-USDT-SWAP&sz=50")["data"][0]
                 levels = close_book["bids"] if lev["side"] == "long" else close_book["asks"]
                 qty = lev["margin"] * lev["leverage"] / lev["entry"] / (fx or 1450.0)
@@ -511,24 +511,34 @@ def manage_lev(st, fx):
                     spent += take_qty * bpx; got += take_qty; remaining -= take_qty
                     if remaining <= 0:
                         break
-                if got > 0:
-                    exit_px = spent / got
+                if remaining > qty * 1e-9:
+                    filled = math.floor(got / ct_val / lot_sz + 1e-9) * lot_sz * ct_val
+                    frac = filled / qty
+                if got <= 0 or frac <= 0:
+                    return
+                exit_px = spent / got
             except Exception:
-                return  # 호가 조회 실패 시 체결하지 않고 다음 실행에서 재시도
+                return
+        closed = lev["margin"] * frac
         close_pnl = direction * (exit_px / lev["entry"] - 1) * lev["leverage"]
-        value = 0.0 if reason == "liquidation" else max(0.0, lev["margin"] * (1 + close_pnl))
-        fee = (lev["margin"] * lev["leverage"] * (exit_px / lev["entry"])
+        value = 0.0 if reason == "liquidation" else max(0.0, closed * (1 + close_pnl))
+        fee = (closed * lev["leverage"] * (exit_px / lev["entry"])
                * (FEES["okx_swap"] + EXTRA_COST)) if value > 0 else 0.0
         st["cash"]["okx"] += max(0.0, value - fee)
-        st["realized_pnl"] += max(0.0, value - fee) - lev["margin"]
+        st["realized_pnl"] += max(0.0, value - fee) - closed
         st["fees_paid"] += fee; st["trades"] += 1
-        log_event({"type": "lev_close", "asset": lev["asset"], "side": lev["side"],
+        lev["margin"] -= closed
+        if frac >= 1.0:
+            st["lev"] = None
+        log_event({"type": "lev_close" if frac >= 1.0 else "lev_partial_close",
+                   "asset": lev["asset"], "side": lev["side"],
                    "leverage": lev["leverage"], "entry": lev["entry"],
-                   "exit_mark": px, "exit_book_vwap": exit_px, "pnl_pct_margin": pnl_pct, "value": value,
-                   "fee": fee, "reason": reason, "price_source": "okx_swap_book_vwap" if reason != "liquidation" else "okx_swap_mark",
+                   "exit_mark": px, "exit_book_vwap": exit_px, "pnl_pct_margin": pnl_pct,
+                   "closed_fraction": frac, "closed_margin": closed, "margin_left": lev["margin"],
+                   "value": value, "fee": fee, "reason": reason,
+                   "book_ts": close_book.get("ts") if close_book else None,
+                   "price_source": "okx_swap_book_vwap" if reason != "liquidation" else "okx_swap_mark",
                    "balances_after": balances_snapshot(st)})
-        st["lev"] = None
-
 
 def maybe_open_lev(st, eq, fx):
     if st["lev"] or eq <= 0:
