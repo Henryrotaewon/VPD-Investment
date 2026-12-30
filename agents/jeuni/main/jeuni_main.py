@@ -93,12 +93,12 @@ def new_state(starts_at, ends_at):
 
 
 # ---------- 시세 ----------
-def _last_completed_1m_close(base):
+def _last_completed_1m_close(base, target_end=None):
     """기준시각 직전에 끝난 1분봉만 사용. 그 봉이 없으면 앞선 봉으로
     대체하지 않고 잠정 보류 예외를 낸다 (원칙 3-4)."""
     candles = get(f"{base}/v1/candles/minutes/1?market=KRW-USDT&count=3")
     now_kst = now().replace(tzinfo=None)
-    target_end = now_kst.replace(second=0, microsecond=0)  # 직전 봉 종료시각
+    target_end = target_end or now_kst.replace(second=0, microsecond=0)  # 고정 기준시각
     for c in candles:
         start = datetime.fromisoformat(c["candle_date_time_kst"])
         if start + timedelta(minutes=1) == target_end:
@@ -106,16 +106,16 @@ def _last_completed_1m_close(base):
     raise ValueError("provisional_hold: fixed candle missing")
 
 
-def usdt_krw():
+def usdt_krw(target_end=None):
     """USDT/KRW: 직전 완료 업비트 KRW-USDT 1분봉 종가 고정.
     빗썸은 업비트 장애(HTTP 오류) 증빙 시에만 사용. 60초 안에 고정 봉을
     못 받으면 잠정 보류로 기록한다 (원칙 3-4, 6-5: 보류 평가도 MDD 포함)."""
     try:
-        return _last_completed_1m_close("https://api.upbit.com")
+        return _last_completed_1m_close("https://api.upbit.com", target_end)
     except ValueError:
         raise  # 고정 봉 누락은 장애가 아니므로 빗썸 대체 금지, 잠정 보류
     except Exception:
-        return _last_completed_1m_close("https://api.bithumb.com")
+        return _last_completed_1m_close("https://api.bithumb.com", target_end)
 
 
 def kr_book(venue, asset):
@@ -549,10 +549,12 @@ def step(st):
         # 환율을 못 받아도 선물 청산 확인은 계속 수행한다.
         import time as _t
         fx = None
-        for _ in range(3):
+        target_end = now().replace(tzinfo=None, second=0, microsecond=0)
+        deadline = target_end.timestamp() + 60  # 기준시각 뒤 60초까지
+        while _t.time() < deadline:
             _t.sleep(5)
             try:
-                fx = usdt_krw(); break
+                fx = usdt_krw(target_end); break  # 같은 고정 분봉만 재수신
             except Exception:
                 continue
         if fx is None:
