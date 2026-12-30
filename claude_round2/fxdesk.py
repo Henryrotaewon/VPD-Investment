@@ -14,6 +14,7 @@ from market import Gap
 MIN = 60_000
 GRACE = 60_000          # 기준시각 뒤 이만큼까지 받은 것만 제때 받은 것
 SETTLE = 2_000          # 봉이 끝난 직후에는 마지막 체결이 덜 들어온 값일 수 있어 2초 뒤부터 받은 것만 쓴다
+QUIET = 10 * MIN        # 업비트 기록에 원래 분봉 자리 뒤의 봉이 하나도 안 보여도, 기준시각에서 이만큼 지나면 그 답에 있는 가장 최근 앞선 분봉으로 정한다 (3-4: 끝까지 보류하지 않는다)
 OUT_N, OUT_MS = 3, 10_000       # 업비트 장애로 보는 기준의 기본값: 연결 실패나 5xx가 10초 넘게 이어 3번. 우리 봇의 자체 제한이고 공통 계산은 증빙된 서버 오류 1번(1, 0)
 
 
@@ -25,6 +26,18 @@ class Desk:
     def __init__(self, mk, pool=None, own=None, later=0):
         """later: 평가에서 원래 분봉 대신 쓸 수 있는, 이어지는 1분봉의 수."""
         self.out = ((own or {}).get("fx_outage_failures", OUT_N), (own or {}).get("fx_outage_ms", OUT_MS)); self.mk, self.pool, self.later = mk, pool, later; self.done, self.alts, self.prev, self.tries, self.next, self.want, self.job, self.top = {}, {}, {}, {}, {}, [], None, 0
+
+    KEEP = ("done", "alts", "prev", "tries")
+
+    def dump(self, closes):
+        """기다리는 기준시각들의 수신 기록. 작업이 바뀌어도 60초 안에 받은 원래 분봉을 잃지 않도록 state.json에 함께 둔다."""
+        return dict(top=self.top, **{n: {str(c): d[c] for c in closes if c in d} for n, d in ((n, getattr(self, n)) for n in self.KEEP)})
+
+    def load(self, x):
+        self.top = max(self.top, x.get("top", 0))
+        for n in self.KEEP:
+            for c, v in x.get(n, {}).items():
+                getattr(self, n)[int(c)] = {int(k): y for k, y in v.items()} if n == "alts" else v
 
     def get(self, at):
         """at의 원래 분봉을 이미 받았으면 그 값과 증빙, 아니면 None."""
@@ -120,9 +133,10 @@ class Desk:
 
     def before(self, c, by, recv, asked):
         """앞선 분봉. 업비트 기록이 원래 분봉의 자리를 지나간 것을 본 뒤에만 정한다. 기록이 통째로 늦거나 답이 그 자리까지 오지 않을 때 더 가까운 분봉을 건너뛰지 않기 위해서다.
-        이 답에 그 자리 뒤의 봉이 있거나, 바로 이 분봉을 물었는데(답은 6분 뒤까지 담는다) 기록은 이미 그보다 뒤까지 나왔으면 지나간 것이다."""
+        이 답에 그 자리 뒤의 봉이 있거나, 바로 이 분봉을 물었는데(답은 6분 뒤까지 담는다) 기록은 이미 그보다 뒤까지 나왔으면 지나간 것이다.
+        뒤의 봉이 끝내 안 보여도 기준시각에서 10분이 지나 물은 답이면 그 기록을 그대로 믿는다. 환율 때문에 끝까지 보류하지 않는다 (3-4)."""
         old = [s for s in by if s < c - MIN]; past = [s for s in by if s >= c - MIN and recv >= s + MIN + SETTLE]
-        if old and (past or (asked and self.top > c + 5 * MIN)):
+        if old and (past or (asked and (self.top > c + 5 * MIN or recv >= c + QUIET))):
             s = max(old); k = (c - MIN - s) // MIN; self.prev[c] = self.record(c, "upbit", by, s, recv, f"앞선 분봉 (원래보다 {k}분 앞)", earlier=k, candles_seen_utc=[by[x]["candle_date_time_utc"] for x in sorted([s, *past])], record_reached_utc=time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(self.top / 1000)))
 
     def record(self, c, name, by, s, recv, used, **more):

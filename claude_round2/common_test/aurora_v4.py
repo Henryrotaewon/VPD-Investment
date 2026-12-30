@@ -90,7 +90,7 @@ def mdd(c, T):
             if not b.m["wait"]: break
             mk.t += 16_000; b.settle_fx(mk.t)
         k("환율이 늦은 평가까지 넣은 낙폭", b.m["mdd"] * 100, p["expected_mdd_pct"], 1e-9); k("남은 대기", len(b.m["wait"]), "0")
-    return k, dict(rows=rows, mdd_before_settlement_pct=before), ["잠정 평가는 환율이 확정된 뒤 낙폭에 들어감(확정 전에는 mdd_before_settlement_pct)"]
+    return k, dict(rows=rows, mdd_before_settlement_pct=before), ["잠정 평가도 적는 순간 낙폭에 들어감(정산 전의 값은 mdd_before_settlement_pct)"]
 
 
 if __name__ == "__main__":
