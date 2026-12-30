@@ -40,10 +40,12 @@ def trades(thr, cap=1e6, strict=True):
         m, a, z = e["m"], e["d"][0], e["d"][1]; t = e["t"]; r, f = fee(a, m)
         if e["net"] > .3 or not can(m, a, z) or (1 + e["net"]) * (1 - r) - 1 < thr or (strict and t - e["ta"] > 5000) or t > TEND - 960_000: continue
         u = used.setdefault((m, a), {}); b = bucket.setdefault((m, a, z, t // 60000), [0., 0., t, e["net"]])
+        room = sum(.1 * y for x, y in e["b"] if x * (1 - CO[z]) * (1 - r) / (e["a"][0][0] * (1 + CO[a])) - 1 >= thr) / (1 - r) - b[1] if e["a"] else 0.      # 도착할 곳에 지금 보이는 매수 잔량의 10%까지만 산다
         for p, sz in e["a"]:
+            if room <= 0: break
             if e["b"][0][0] * (1 - CO[z]) * (1 - r) / (p * (1 + CO[a])) - 1 < thr: break
-            y = u.get(p, (None, 0)); us = y[1] if y[0] == sz else 0.; x = min(.1 * sz - us, (cap - b[0]) / (p * (1 + CO[a])))
-            if x > 0: b[0] += x * p * (1 + CO[a]); b[1] += x; u[p] = (sz, us + x)
+            y = u.get(p, (None, 0)); us = y[1] if y[0] == sz else 0.; x = min(.1 * sz - us, (cap - b[0]) / (p * (1 + CO[a])), room)
+            if x > 0: room -= x; b[0] += x * p * (1 + CO[a]); b[1] += x; u[p] = (sz, us + x)
     for (m, a, z, _), (cost, q, t, n) in bucket.items():
         r, f = fee(a, m); q2 = q * (1 - r) - f
         if cost < 5000 or q2 <= 0: continue
@@ -51,6 +53,33 @@ def trades(thr, cap=1e6, strict=True):
         if not o: continue
         c0, c1 = mid(m, a, t), mid(m, a, t + 915_000); hedge = (c1 / c0 - 1) if c0 and c1 else 0.; R.append((m, a, z, t, cost, o[0] - cost, o[0] - cost - cost * hedge, o[1]))
     return R
+def usdt(a, z, t):
+    """팔아서 생긴 원화를 다시 사는 쪽 거래소로: USDT를 사서 15분 뒤 판다."""
+    i, j = (min(bisect_left(TT, x), len(TT) - 1) for x in (t, t + 900_000)); p, q = TOP[i]["q"].get("USDT", {}).get(z), TOP[j]["q"].get("USDT", {}).get(a); return q[0] * (1 - CO[a]) / (p[1] * (1 + CO[z])) if p and q else .9965
+def lock(m, a, z, W=5e6, thr=.003, share=.5):
+    """[나] 사는 쪽 원화와 파는 쪽 재고를 두고 동시에 사고판다. 산 코인은 15분 뒤 파는 쪽에, 판 돈은 USDT로 15분 뒤 사는 쪽에 도착한다. (합계, 코인 가격 변동을 뺀 값, 시간)"""
+    K, Q, tr, su, sb, last, base, mv, back = W, 0., [], {}, {}, None, W, 0., 0.; r, f = fee(a, m); X = [e for e in E if e["m"] == m and e["d"] == a + z and e["a"] and e["b"] and e["net"] < .3]
+    if len(X) < 50: return None
+    for e in X:
+        t = e["t"]
+        for x in [x for x in tr if x[0] <= t]:
+            tr.remove(x)
+            if x[1] == "c": Q += x[2]
+            else: K += x[2]
+        B, A = e["b"][0][0] * (1 - CO[z]), e["a"][0][0] * (1 + CO[a]); hold = Q + sum(x[2] for x in tr if x[1] == "c"); mv += hold * (B - last) if last else 0.; last = B; tot = K + back + hold * B + sum(x[2] for x in tr if x[1] == "k")
+        if B * (1 - r) / A - 1 < thr or t - e["ta"] > 5000 or t - e["tb"] > 5000: continue
+        for p, y in e["b"]:
+            if p * (1 - CO[z]) * (1 - r) / A - 1 < thr or Q <= 0: break
+            u = sb.get(p, (None, 0)); us = u[1] if u[0] == y else 0.; k = min(.1 * y - us, Q)
+            if k > 0: back += k * p * (1 - CO[z]); Q -= k; sb[p] = (y, us + k)
+        want = max(0., share * tot / B - Q - sum(x[2] for x in tr if x[1] == "c")) / (1 - r); got = 0.
+        for p, y in e["a"]:
+            if B * (1 - r) / (p * (1 + CO[a])) - 1 < thr or want <= 0 or K < 5000: break
+            u = su.get(p, (None, 0)); us = u[1] if u[0] == y else 0.; k = min(.1 * y - us, want, K / (p * (1 + CO[a])))
+            if k > 0: K -= k * p * (1 + CO[a]); want -= k; got += k; su[p] = (y, us + k)
+        if got * B > 5000: tr.append((t + 915_000, "c", got * (1 - r) - f * min(1, got * B / 1e5)))
+        if back > 5e4: tr.append((t + 915_000, "k", back * usdt(a, z, t))); back = 0.
+    return tot / W - 1, (tot - mv) / W - 1, (X[-1]["t"] - X[0]["t"]) / 3.6e6
 if __name__ == "__main__":
     print("\n[가] 사서 옮긴 뒤 15분 뒤 실제 호가로 팔기. 1분에 코인 하나당 100만원까지, 원화가 되돌아오는 비용은 아직 빼지 않음")
     for thr in (.002, .005, .01):
@@ -60,3 +89,8 @@ if __name__ == "__main__":
         if thr == .005:
             G = defaultdict(list); [G[x[0], x[1], x[2]].append(x) for x in R]
             for k, S in sorted(G.items(), key=lambda y: -abs(sum(x[6] for x in y[1])))[:25]: c = sum(x[4] for x in S); print(f"     {k[0]:8} {NM[k[1]]}→{NM[k[2]]} {len(S)}번 쓴 돈 {c / 1e4:,.0f}만원 이익 {sum(x[5] for x in S):+,.0f}원 ({sum(x[5] for x in S) / c:+.2%}) 변동 빼면 {sum(x[6] for x in S):+,.0f}원")
+    print("\n[나] 양쪽에 원화와 재고를 나눠 두고 동시에 사고판 뒤 옮겨 채우기 (500만원을 그 코인 하나에)")
+    C = Counter((e["m"], e["d"]) for e in E if can(e["m"], e["d"][0], e["d"][1]) and (1 + e["net"]) * (1 - fee(e["d"][0], e["m"])[0]) - 1 > .003)
+    for (m, d), n in C.most_common(14):
+        x = lock(m, d[0], d[1])
+        if x: print(f"  {m:8} {NM[d[0]]}→{NM[d[1]]} 순간 {n}, {x[2]:.1f}시간: 합계 {x[0]:+.2%}, 코인 가격 변동을 빼면 {x[1]:+.2%}")
