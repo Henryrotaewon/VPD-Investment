@@ -93,8 +93,10 @@ class Handover(Base):
         a = self.started(); self.refuse(); self.fill(a, "r3"); self.assertEqual(a.close(1), 1); self.refuse(False); a.push(); self.assertFalse(json.loads("\n".join(self.far("lease.json")))["released"])
 
 
-BOT = '''import json, subprocess, sys, time
+BOT = '''import json, os, subprocess, sys, time
 from pathlib import Path
+c = Path(os.environ["RUNNER_TEMP"]) / "crash"
+if c.exists(): c.unlink(); sys.exit(9)
 a = sys.argv; out = Path(a[a.index("--out") + 1]); git = a[a.index("--git") + 1]; out.mkdir(exist_ok=True); f = out / "ledger.jsonl"; n = len(f.read_text().splitlines()) if f.exists() else 0
 open(f, "a").write(f"row{n + 1}\\n"); (out / "state.json").write_text(json.dumps(dict(bot=dict(status="running"))))
 subprocess.run(["git", "-C", git, "add", "-A"]); subprocess.run(["git", "-C", git, "commit", "-qm", "bot"]); subprocess.run(["git", "-C", git, "push", "-q", "origin", "HEAD"], capture_output=True); time.sleep(.6)
@@ -103,14 +105,14 @@ subprocess.run(["git", "-C", git, "add", "-A"]); subprocess.run(["git", "-C", gi
 
 class Contest(Base):
     """run_contest.sh를 그대로 돌린다. 봇만 한 바퀴에 한 줄 적는 가짜로 바꾼다."""
-    def run_job(self, run, hard="100", total="62"):
+    def run_job(self, run, hard="100", total="62", files=(), extra=None):
         w = self.t / f"work{run}"; shutil.copytree(ROOT, w / "claude_round2", ignore=shutil.ignore_patterns("research", "common_test", "__pycache__", "tests", "*.md")); (w / "claude_round2/bot.py").write_text(BOT); (w / "claude_round2/audit.py").write_text("")
         s = json.loads((w / "claude_round2/settings.json").read_text()); from core import iso; now = int(time.time() * 1000)
         for i, r in enumerate(s["rounds"]): r["start_kst"], r["end_kst"] = iso(now - 60_000 + i * 10**9), iso(now + 9 * 10**8 + i * 10**9)
         (w / "claude_round2/settings.json").write_text(json.dumps(s)); b = w / "bin"; b.mkdir(); (b / "sleep").write_text('#!/bin/sh\n[ "$1" -ge 1000 ] 2>/dev/null && exec /bin/sleep "$1"\nexec /bin/sleep 0.05\n')
         (b / "gh").write_text(f'#!/bin/sh\n[ -f "{self.t}/api/$(echo "$2" | tr / _)" ] && cat "{self.t}/api/$(echo "$2" | tr / _)" && exit 0\necho "HTTP 404" >&2; exit 1\n'); [os.chmod(b / x, 0o755) for x in ("sleep", "gh")]
-        tmp = w / "tmp"; tmp.mkdir(); out = w / "output"; out.touch(); sh("git", "init", "-q", str(w)); sh("git", "remote", "add", "origin", str(self.bare), cwd=w); sh("git", "add", "claude_round2", cwd=w); sh("git", "commit", "-qm", "code", cwd=w)
-        env = dict(ENV, PATH=f"{b}:{os.environ['PATH']}", RUNNER_TEMP=str(tmp), GITHUB_OUTPUT=str(out), GITHUB_RUN_ID=run, GITHUB_RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", LEDGER="led", TOTAL=total, HARD=hard, HANDOFF_EVERY="0.05", GH_TOKEN="x")
+        tmp = w / "tmp"; tmp.mkdir(); [(tmp / x).touch() for x in files]; out = w / "output"; out.touch(); sh("git", "init", "-q", str(w)); sh("git", "remote", "add", "origin", str(self.bare), cwd=w); sh("git", "add", "claude_round2", cwd=w); sh("git", "commit", "-qm", "code", cwd=w)
+        env = dict(ENV, PATH=f"{b}:{os.environ['PATH']}", RUNNER_TEMP=str(tmp), GITHUB_OUTPUT=str(out), GITHUB_RUN_ID=run, GITHUB_RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", LEDGER="led", TOTAL=total, HARD=hard, HANDOFF_EVERY="0.05", GH_TOKEN="x", **(dict(EXTRA=extra) if extra else {}))
         go = lambda *c: subprocess.run(c, cwd=w, env=env, capture_output=True, text=True, timeout=120); o = go("claude_round2/open_ledger.sh", "led"); self.assertEqual(o.returncode, 0, o.stderr); p = go("claude_round2/run_contest.sh"); k = go(sys.executable, "claude_round2/handoff.py", "keep"); self.assertEqual(k.returncode, 0, k.stderr)
         return p, dict(x.split("=") for x in out.read_text().split()), tmp, p.stdout + p.stderr + k.stdout
 
@@ -129,6 +131,10 @@ class Contest(Base):
     def test_a_job_that_cannot_push_keeps_watching_until_the_remote_is_back(self):
         k = self.bare / "hooks/pre-receive"; k.write_text(f'#!/bin/sh\nc=$(cat "{self.t}/count" 2>/dev/null || echo 0); echo $((c + 1)) > "{self.t}/count"; [ $c -lt 1 ] || [ $c -gt 9 ]\n'); k.chmod(0o755)
         p, out, tmp, log = self.run_job("1", hard="2000", total="61"); self.assertEqual((p.returncode, out), (0, {"again": "1"}), log); self.assertIn("5분 더", log); self.assertEqual(self.far(), (tmp / "ledger/round1/ledger.jsonl").read_text().splitlines())
+
+    def test_only_a_planned_fault_of_a_rehearsal_is_not_a_failed_job(self):
+        for i, (files, extra, code) in enumerate(((("crash", "planned"), "--dry", 0), (("crash",), "--dry", 1), (("crash", "planned"), None, 1), (("crash",), None, 1))):
+            p, out, _, log = self.run_job(str(i + 1), files=files, extra=extra); self.assertEqual((p.returncode, out), (code, {"again": "1"}), log); self.assertIn("봇이 멈춤", log)
 
 
 if __name__ == "__main__":

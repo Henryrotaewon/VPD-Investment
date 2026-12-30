@@ -2,7 +2,7 @@
 # 자동 개막 예행의 설정. 본선과 같은 작업(claude-round2.yml)과 같은 run_contest.sh를 쓰고, 시각과 장부 브랜치만 바꾼다. 성적이 아니며 본선 장부는 건드리지 않는다.
 #   auto.sh 시작시각(유닉스 초)
 # 1라운드는 그 시각부터 15분, 2라운드는 이틀 뒤라 1라운드가 끝나면 이어 주기도 끝난다. 작업 하나를 5분쯤으로 줄여, 개막 전과 라운드 도중에 작업이 바뀌는 것까지 본다.
-# 라운드 중에 도는 작업마다, 봇이 켜지고 75초 뒤에 강제로 죽여(kill -9) 스스로 이어받는지도 본다. 작업 기록에 "봇이 멈춤"으로 남고 그 작업은 실패로 표시된다.
+# 라운드 중에 도는 작업마다, 봇이 켜지고 75초 뒤에 강제로 죽여(kill -9) 스스로 이어받는지도 본다. 작업 기록에 "봇이 멈춤"으로 남는다. 일부러 낸 고장은 planned 표시로 알려 작업을 실패로 끝내지 않는다(실패 알림이 가지 않게). 표시한 것 밖의 고장은 실패로 남는다.
 set -euo pipefail
 at="${1%:*}"; [[ "$1" =~ ^[0-9]{10}(:push)?$ ]] || { echo "시작 시각이 아님"; exit 1; }
 python3 - "$at" "$RUNNER_TEMP/auto.json" "$([ "$1" = "$at" ] && echo 900 || echo 1800)" <<'P'
@@ -21,12 +21,12 @@ until [ \$(date +%s) -ge $at ] && pgrep -f 'python3 [c]laude_round2/bot.py' > /d
 grep -q unsent-test "$RUNNER_TEMP/ledger/handoff.jsonl" && exit 0
 echo '{"event": "예행: 이 작업부터 push를 막음 unsent-test"}' >> "$RUNNER_TEMP/ledger/handoff.jsonl"
 for i in 1 2 3 4 5; do cd "$RUNNER_TEMP/ledger" && git add handoff.jsonl && git commit -qm "예행: push를 막기 시작" handoff.jsonl && git push -q origin HEAD && break; sleep 3; done
-sleep 75; git -C "$RUNNER_TEMP/ledger" remote set-url --push origin /nowhere
+sleep 75; touch "$RUNNER_TEMP/planned"; git -C "$RUNNER_TEMP/ledger" remote set-url --push origin /nowhere
 K
 else
 cat > "$RUNNER_TEMP/kill.sh" <<K
 until [ \$(date +%s) -ge $at ] && pgrep -f 'python3 [c]laude_round2/bot.py' > /dev/null; do sleep 1; done
-sleep 75; pkill -9 -o -f 'python3 [c]laude_round2/bot.py'
+sleep 75; touch "$RUNNER_TEMP/planned"; pkill -9 -o -f 'python3 [c]laude_round2/bot.py' || rm "$RUNNER_TEMP/planned"
 K
 fi
 nohup bash "$RUNNER_TEMP/kill.sh" > /dev/null 2>&1 &
