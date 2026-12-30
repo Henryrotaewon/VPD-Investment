@@ -56,6 +56,14 @@ for nm, M in (("모두 열림", np.zeros((N, J), bool)), ("막힌 코인·3% 초
     for cap in (.02, .05):
         for hedge in (True, False):
             o, a = week(M, cap, hedge); print(f"  {nm} 상한 {cap:.0%} {'코인 가격 변동 없음(막았다고 볼 때)' if hedge else '코인 가격 변동 포함'}: 2배 {(o >= 2).mean():.0%} 중간 {np.median(o) - 1:+.1%} 평균 {o.mean() - 1:+.1%} 10/90% {np.quantile(o, .1) - 1:+.1%}/{np.quantile(o, .9) - 1:+.1%} | 최근 90일 2배 {(o[-360:] >= 2).mean():.0%} 중간 {np.median(o[-360:]) - 1:+.1%}", flush=True)
+NEW = np.zeros((N, J), bool)
+for j in range(J):
+    i = np.flatnonzero(np.isfinite(U[:, j]))
+    if len(i) and i[0] > 96: NEW[i[0]:i[0] + 288, j] = True               # 업비트에 새로 상장된 뒤 사흘
+cl = SHUT[None] | (np.abs(np.nan_to_num(gap)) > .05); print("\n[더 까다롭게 고를 때] 5% 넘는 격차와 막힌 코인 제외, 상한 5%")
+for nm, M in (("모든 코인", cl), ("업비트 새 상장 사흘만", cl | ~NEW)):
+    for thr in (.004, .008, .012):
+        for hedge in (True, False): o, a = week(M, .05, hedge, thr=thr, top=1); print(f"  {nm} 문턱 {thr:.1%} {'변동 없음' if hedge else '변동 포함'}: 2배 {(o >= 2).mean():.1%} 중간 {np.median(o) - 1:+.1%} 평균 {o.mean() - 1:+.1%} 10/90/99% {np.quantile(o, .1) - 1:+.1%}/{np.quantile(o, .9) - 1:+.1%}/{np.quantile(o, .99) - 1:+.1%} | 거래한 주 {(a > 0).mean():.0%}, 그 주의 평균 {o[a > 0].mean() - 1 if (a > 0).any() else 0:+.1%}", flush=True)
 print("\n[업비트에 새로 상장된 코인: 상장 뒤 날짜별 빗썸→업비트로 남는 폭의 중간값과 0.5% 넘은 비율]")
 for j in range(J):
     i = np.flatnonzero(np.isfinite(U[:, j]))
