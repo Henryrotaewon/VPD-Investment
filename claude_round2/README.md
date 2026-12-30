@@ -119,7 +119,7 @@ OKX 코인 선물 285개, 2025-12-27~2026-12-27 5분봉으로 일주일 대결�
 
 ## 실행
 - `claude_round2/tests/run.sh` 시험. 오로라의 감사 시험은 `common_test/aurora_audit/`
-- `.github/workflows/claude-round2.yml` 본선 작업(main에서만). 예약으로 켜져 09:00까지 기다렸다가 새 원장으로 시작하고, 약 5시간마다 다음 작업으로 이어 감. 라운드 사이에는 다음 시작까지 36시간 안이면 이어 가며 기다리고, 라운드가 일찍 끝났으면 예약(1월 3·11·19일 새벽, 그리고 매시간 예비)이 다시 켬. 장부는 `claude-finals-arena` 브랜치의 `round1/`, `round2/`, `round3/`
+- `.github/workflows/claude-round2.yml` 본선 작업(main에서만). 예약으로 켜져 09:00까지 기다렸다가 새 원장으로 시작하고, 약 5시간마다 다음 작업으로 이어 감. 라운드 사이에는 다음 시작까지 닷새 안이면 이어 가며 기다리고, 라운드가 일찍 끝났으면 예약(1월 3·11·19일 새벽, 그리고 매시간 예비)이 다시 켬. 장부는 `claude-finals-arena` 브랜치의 `round1/`, `round2/`, `round3/`
 - `audit.py`는 봇 코드를 쓰지 않고 장부 줄만으로 모든 잔고를 다시 계산하고, 체결가를 OKX 1분봉과 비교
 - 예행 기록은 `claude-finals-dryrun`(세 라운드 이어 돌리기)과 `claude-round2-dryrun`(그 전) 브랜치에 있고 대회 성적이 아님. 멈추려면 Actions에서 `Claude Finals`를 Disable하고 도는 작업을 Cancel
 - 전략을 바꾸면 `CHANGES.md`에 시각과 이유를 적음. 라운드 중에는 체결, 비용, 잔고 계산을 바꾸지 않음
