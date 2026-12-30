@@ -491,12 +491,15 @@ def lev_margin_value(st):
     if not lev:
         return 0.0
     try:
-        px = okx_swap_mark(lev["asset"])
+        book = get(f"https://www.okx.com/api/v5/market/books?instId={lev['asset']}-USDT-SWAP&sz=5")["data"][0]
+        px = float(book["bids"][0][0]) if lev["side"] == "long" else float(book["asks"][0][0])
     except Exception:
         px = lev["entry"]
     direction = 1 if lev["side"] == "long" else -1
     pnl_pct = direction * (px / lev["entry"] - 1) * lev["leverage"]
-    return max(0.0, lev["margin"] * (1 + pnl_pct))
+    notional = lev["margin"] * lev["leverage"] * (px / lev["entry"])
+    close_cost = notional * (FEES["okx_swap"] + EXTRA_COST)
+    return max(0.0, lev["margin"] * (1 + pnl_pct) - close_cost)
 
 
 def manage_lev(st, fx):
