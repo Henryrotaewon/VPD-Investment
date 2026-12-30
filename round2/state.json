@@ -1,0 +1,95 @@
+{
+ "dry_run": true,
+ "book": {
+  "n": 2,
+  "prev": "0ae5e44ba59efc113672fcae4bad5fc11309a159a58bd9e412b5388dfdf4a231",
+  "bal": {
+   "upbit": {
+    "KRW": 4169165.2343391,
+    "USDT": 615.2741
+   }
+  },
+  "transit": [],
+  "pos": {},
+  "used": {
+   "upbit|USDT|buy": {
+    "seq": null,
+    "ts": 1798604881725,
+    "lv": {
+     "1349.0": [
+      6152.74146405,
+      615.2741
+     ]
+    }
+   }
+  },
+  "wiped": false
+ },
+ "bot": {
+  "round": 2,
+  "started": 1798604880050,
+  "end": 1798605300000,
+  "status": "running",
+  "goal_at": null,
+  "trade": null,
+  "hour": null,
+  "due": [],
+  "fx": {
+   "rate": 1349.0,
+   "source": "upbit KRW-USDT 1분봉 종가",
+   "used": "원래 분봉",
+   "fixed_close_kst": "2026-12-30T13:28:00.000+09:00",
+   "candle_start_kst": "2026-12-30T13:27:00.000+09:00",
+   "candle_close_kst": "2026-12-30T13:28:00.000+09:00",
+   "received_kst": "2026-12-30T13:28:02.264+09:00",
+   "received_ms": 1798604882264,
+   "raw": {
+    "market": "KRW-USDT",
+    "candle_date_time_utc": "2026-12-30T04:27:00",
+    "candle_date_time_kst": "2026-12-30T13:27:00",
+    "opening_price": 1350.0,
+    "high_price": 1350.0,
+    "low_price": 1348.0,
+    "trade_price": 1349.0,
+    "timestamp": 1798604879797,
+    "candle_acc_trade_price": 29737536.70465861,
+    "candle_acc_trade_volume": 22038.26261492,
+    "unit": 1
+   },
+   "status": "확정",
+   "basis_kst": "2026-12-30T13:28:03.307+09:00"
+  },
+  "marked": 1798604880050,
+  "closed": false,
+  "peak": 5000000.0,
+  "mdd": 0.000332001904360002,
+  "live_peak": 5000000.0,
+  "live_mdd": 0.000332001904360002,
+  "equity": 4998340,
+  "base": [
+   5000000.0,
+   0.000332001904360002
+  ],
+  "tail": [],
+  "wait": [],
+  "fills": [],
+  "marks": 2,
+  "end_fx": null,
+  "over": null,
+  "by": {
+   "upbit": 4998340
+  },
+  "equity_at": 1798604883307,
+  "csv": 1798604883055,
+  "scan": null,
+  "orders": 0,
+  "strategy": "r2-v1",
+  "known": [
+   {
+    "rate": 1349.0,
+    "source": "upbit KRW-USDT 1분봉 종가",
+    "candle_close_kst": "2026-12-30T13:28:00.000+09:00"
+   }
+  ]
+ }
+}
