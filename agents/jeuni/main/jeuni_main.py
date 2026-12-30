@@ -249,12 +249,8 @@ def equity(st, fx=None):
             try:
                 book = fetch_book(v, asset)
                 px = book["bids"][0][0]
-                total += qty * px * (fx if book["currency"] == "USDT" else 1.0)
+                total += qty * px * (fx if book["currency"] == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
             except Exception:
-                cost = st["coin_cost"][v].get(asset, 0.0)
-                total += cost
-                # 시세 실패 시 취득원가로 잠정 평가하고 잠정 표시를 남긴다
-                # (오로라 감사 보완 요구, 2026-12-29). 확정 평가로 쓰지 않는다.
                 provisional.append(f"{v}:{asset}")
     st["valuation_provisional"] = provisional
     for tr in st["transfers"]:  # 잠긴 전송은 한 번만 계상
@@ -271,6 +267,12 @@ def record_equity(st, fx=None, kind=None):
             log_event({"type": "fx_eval", "rate": fx, "source": src})
         except Exception: fx = st.get("last_fx")
     eq = equity(st, fx)
+    if st.get("valuation_provisional"):
+        if kind in ("end", "end_late"):
+            log_event({"type": "end_eval_missing", "missing": st["valuation_provisional"]})
+        else:
+            log_event({"type": "eval_missing", "missing": st["valuation_provisional"]})
+        return eq
     st["peak_equity"] = max(st["peak_equity"], eq)
     if st["peak_equity"] > 0:
         dd = (st["peak_equity"] - eq) / st["peak_equity"] * 100
@@ -297,6 +299,8 @@ def record_equity(st, fx=None, kind=None):
 
 # ---------- 현물 체결 (재고 포함) ----------
 def spot_buy(st, venue, asset, krw_amount, reason, fx):
+    if now() >= datetime.fromisoformat(st["ends_at"]):
+        raise RuntimeError("round ended")
     """현금으로 코인 매수. 잔고 부족/호가 부족/오래된 호가면 체결 안 함."""
     if krw_amount <= 0 or st["cash"][venue] < krw_amount:
         return None
@@ -324,6 +328,8 @@ def spot_buy(st, venue, asset, krw_amount, reason, fx):
 
 
 def spot_sell(st, venue, asset, qty, reason, fx):
+    if now() >= datetime.fromisoformat(st["ends_at"]):
+        raise RuntimeError("round ended")
     """보유 코인 매도. 보유수량 부족이면 체결 안 함 (없는 코인 매도 금지)."""
     held = st["coins"][venue].get(asset, 0.0)
     if qty <= 0 or held < qty:
@@ -697,7 +703,10 @@ def step(st):
                     fills += 1
             except Exception as e:
                 log_event({"type": "arb_error", "asset": asset, "error": str(e)[:200]})
-    eq = record_equity(st)  # 평가는 usdt_krw_eval 순서로 확정
+    if fills or st["trades"]:
+        eq = record_equity(st, kind="fill")
+    else:
+        eq = record_equity(st)
     maybe_open_lev(st, eq, fx)
     return eq
 
