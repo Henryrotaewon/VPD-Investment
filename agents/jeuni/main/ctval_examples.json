@@ -1,0 +1,20 @@
+{
+  "BTC": {
+    "ctVal": 0.01,
+    "lotSz": 0.01,
+    "minSz": 0.01,
+    "ask_px": 48736.5,
+    "ask_sz_contracts": 1982.6,
+    "level_amount_usdt": 966249.8489999999,
+    "cap10_usdt": 96624.9849
+  },
+  "XRP": {
+    "ctVal": 100.0,
+    "lotSz": 0.01,
+    "minSz": 0.01,
+    "ask_px": 0.7559,
+    "ask_sz_contracts": 331.29,
+    "level_amount_usdt": 25042.211100000004,
+    "cap10_usdt": 2504.2211100000004
+  }
+}

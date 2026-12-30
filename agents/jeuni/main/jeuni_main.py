@@ -19,7 +19,7 @@
 - MDD: 일별 07:30 평가금액 + 체결 직후 평가곡선 기준.
 미구현 가정은 ASSUMPTIONS.md에 공개.
 """
-import json, math, os, sys, time, urllib.request
+import json, math, math, os, sys, time, urllib.request
 from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
@@ -429,8 +429,8 @@ def okx_swap_funding(asset):
 
 def okx_swap_max_leverage(asset):
     """거래소 허용 최대 배율 확인 (확인 시각과 함께 원장 기록용)."""
-    d = get(f"https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId={asset}-USDT-SWAP")
-    return float(d["data"][0]["lever"]), now().isoformat()
+    d = get(f"https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId={asset}-USDT-SWAP")["data"][0]
+    return float(d["lever"]), now().isoformat(), float(d["ctVal"]), float(d["lotSz"]), float(d["minSz"])
 
 
 def lev_margin_value(st):
@@ -525,7 +525,7 @@ def maybe_open_lev(st, eq, fx):
     if margin < 100_000:
         return
     try:
-        max_lev, checked_at = okx_swap_max_leverage(asset)
+        max_lev, checked_at, ct_val, lot_sz, min_sz = okx_swap_max_leverage(asset)
         book = get(f"https://www.okx.com/api/v5/market/books?instId={asset}-USDT-SWAP&sz=50")["data"][0]
     except Exception:
         return  # 한도/호가 확인 못하면 거래하지 않음 (3-3)
@@ -536,13 +536,19 @@ def maybe_open_lev(st, eq, fx):
     remaining, spent, got = notional_usdt, 0.0, 0.0
     for px, sz, *_ in levels:
         px, sz = float(px), float(sz)
-        take = min(remaining, px * sz * BOOK_CAP)
+        take = min(remaining, px * sz * ct_val * BOOK_CAP)  # sz는 계약 수
         spent += take; got += take / px; remaining -= take
         if remaining <= 0:
             break
     if got <= 0 or remaining > notional_usdt * 0.01:
         return
     entry = spent / got
+    contracts = math.floor((got / ct_val) / lot_sz) * lot_sz  # 계약 수, lotSz 내림
+    if contracts < min_sz:
+        return
+    got = contracts * ct_val
+    spent = got * entry
+    margin = spent * fx / leverage
     fee = margin * leverage * (FEES["okx_swap"] + EXTRA_COST)
     if st["cash"]["okx"] < margin + fee:
         return
@@ -554,7 +560,7 @@ def maybe_open_lev(st, eq, fx):
     log_event({"type": "lev_open", "asset": asset, "side": side, "margin": margin,
                "entry": entry, "leverage": leverage, "exchange_max_leverage": max_lev,
                "leverage_checked_at": checked_at, "change24h": chg, "fee": fee,
-               "price_source": "okx_swap_book_vwap",
+               "contracts": contracts, "ctVal": ct_val, "price_source": "okx_swap_book_vwap",
                "balances_after": balances_snapshot(st)})
 
 
