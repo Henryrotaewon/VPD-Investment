@@ -1,5 +1,5 @@
 {
-  "book_ts": "1798622397154",
+  "book_ts": "1798622437704",
   "funding_history": [
     {
       "fundingTime": "1798617600000",
@@ -15,16 +15,16 @@
     }
   ],
   "long_close": {
-    "px": 48602.1,
-    "sz_contracts": 528.33,
+    "px": 48573.4,
+    "sz_contracts": 303.98,
     "ctVal": 0.01,
-    "cap_qty": 0.5283300000000001
+    "cap_qty": 0.30398000000000003
   },
   "short_close": {
-    "px": 48602.2,
-    "sz_contracts": 135.75,
+    "px": 48573.5,
+    "sz_contracts": 1416.27,
     "ctVal": 0.01,
-    "cap_qty": 0.13575
+    "cap_qty": 1.4162700000000001
   },
   "book_5s": "enter if age<=5",
   "book_5_001s": "reject if age>5"
