@@ -5,7 +5,7 @@
  "mode": "paper",
  "dry_run": true,
  "note": "예행 기록이며 대회 성적이 아님",
- "updated_at": "2026-12-30T13:18:03.055+09:00",
+ "updated_at": "2026-12-30T13:19:09.504+09:00",
  "started_at": "2026-12-30T13:18:00.050+09:00",
  "ends_at": "2026-12-30T13:25:00.000+09:00",
  "status": "running",
@@ -17,36 +17,21 @@
  "max_drawdown_live_pct": 0.2,
  "marks_waiting_fx": 0,
  "by_place_krw": {
-  "upbit": 4990010
+  "upbit": 0,
+  "이동 중": 4990010
  },
  "positions": [],
  "orders": 0,
- "ledger_lines": 2,
- "ledger_hash": "33df263d141d5fc85486d56beb1b795cbc28a8cac0f6e19e295a7ef2ce742dc7",
+ "ledger_lines": 3,
+ "ledger_hash": "8c020c8e135c0d58f088c11b2b43ce2c37582413dc66bfbecf5e81951f5b9cbb",
  "usdtkrw": {
   "rate": 1349.0,
   "source": "upbit KRW-USDT 1분봉 종가",
-  "used": "원래 분봉",
-  "fixed_close_kst": "2026-12-30T13:18:00.000+09:00",
-  "candle_start_kst": "2026-12-30T13:17:00.000+09:00",
+  "used": "그 전에 알던 마지막 분봉",
   "candle_close_kst": "2026-12-30T13:18:00.000+09:00",
-  "received_kst": "2026-12-30T13:18:02.297+09:00",
-  "received_ms": 1798604282297,
-  "raw": {
-   "market": "KRW-USDT",
-   "candle_date_time_utc": "2026-12-30T04:17:00",
-   "candle_date_time_kst": "2026-12-30T13:17:00",
-   "opening_price": 1350.0,
-   "high_price": 1350.0,
-   "low_price": 1349.0,
-   "trade_price": 1349.0,
-   "timestamp": 1798604267025,
-   "candle_acc_trade_price": 22433213.89763967,
-   "candle_acc_trade_volume": 16628.49290771,
-   "unit": 1
-  },
-  "status": "확정",
-  "basis_kst": "2026-12-30T13:18:03.284+09:00"
+  "status": "잠정",
+  "basis_kst": "2026-12-30T13:19:04.502+09:00",
+  "fixed_close_kst": "2026-12-30T13:19:00.000+09:00"
  },
  "last_scan": null,
  "strategy": {
