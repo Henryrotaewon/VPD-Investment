@@ -84,6 +84,7 @@ def _setup_round(d, md, fx0_rows):
     paths = E.round_paths(cfg, 1, d)
     md.rows = list(fx0_rows)
     md.recv_ms = ts_ms(T0)
+    E.set_order_clock(lambda: md.recv_ms)     # 감사 5번: 가짜 시각 시험은 주문 시계 주입
     fx0 = E.get_fx(md, {"last_fx": None}, T0)
     assert fx0["fx_status"] == FX_FINAL and fx0["fx_krw"] == 1347.0, fx0
     state, book, ledger = E.open_round(cfg, 1, paths, T0, fx0)
@@ -108,6 +109,9 @@ def _setup_round(d, md, fx0_rows):
 
 class TradeGraceFlowTest(unittest.TestCase):
     """run_cycle 전체 흐름: +3초 잠정 → +20초 원래 분봉 확정 / +61초 앞선 분봉 확정."""
+
+    def tearDown(self):
+        E.set_order_clock(None)
 
     def test_grace_provisional_at_plus3_then_primary_settles_at_plus20(self):
         with tempfile.TemporaryDirectory() as d:

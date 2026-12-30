@@ -557,16 +557,76 @@ def new_book_state() -> dict:
     }
 
 
-def snapshot_equity(balances: dict, marks: dict, fx: float) -> float:
+def valuation_fee_map(fee_rates: dict | None = None) -> dict:
+    """평가(순청산)에 쓰는 거래소별 편도 매매수수료율 표 — 기본은 3-1 최종 수수료표(FEE_RATES)."""
+    m = dict(FEE_RATES)
+    if fee_rates:
+        for k, v in fee_rates.items():
+            m[k] = float(v)
+    return m
+
+
+def snapshot_exit_cost(balances: dict, marks: dict, fx: float, fee_rates: dict | None = None,
+                       extra_rate: float | None = EXTRA_RATE) -> float:
+    """'지금 모두 청산할 때' 비용(수수료 + 추가 비용) 추정을 **원화**로 계산한다 (원칙 6-2).
+
+    - 현물: 수량 × 시세(매수호가) × (거래소 편도 수수료율 + 편도 추가비용률)  [KRW]
+    - 선물: 코인 수량 × 표시가격(USDT) × (OKX 편도 수수료율 + 편도 추가비용률) × 환율  [KRW]
+    """
+    fr = valuation_fee_map(fee_rates)
+    ex = EXTRA_RATE if extra_rate is None else float(extra_rate)
+    total = 0.0
+    for v, b in (balances.get("venues") or {}).items():
+        r = float(fr.get(v, 0.0)) + ex
+        for coin, q in (b.get("coins") or {}).items():
+            if abs(float(q)) <= 0:
+                continue
+            mk = marks.get(f"{v}:{coin}", marks.get(coin, 0.0))
+            total += float(q) * float(mk) * r
+    for key, p in (balances.get("positions") or {}).items():
+        venue = key.split(":", 1)[0] if ":" in key else "okx"
+        inst = key.split(":", 1)[1] if ":" in key else key
+        mk = marks.get(key, marks.get(inst, marks.get(f"okx:{inst}")))
+        if mk is None:
+            mk = p.get("entry_px_usdt", 0.0)
+        r = float(fr.get(venue, 0.0)) + ex
+        total += float(p.get("size_coin", 0.0)) * float(mk) * r * float(fx)
+    return total
+
+
+def snap_valuation_kwargs(row: dict | None) -> dict:
+    """스냅샷 줄에 기록된 평가 기준(valuation_basis·fee_rates·extra_rate)을 snapshot_equity 인자로 돌려준다.
+    기준 표시가 없는 구버전 줄·공통시험 줄은 mark_to_market(비용 미차감)으로 본다."""
+    row = row or {}
+    return {"basis": row.get("valuation_basis") or "mark_to_market",
+            "fee_rates": row.get("valuation_fee_rates"),
+            "extra_rate": row.get("valuation_extra_rate")}
+
+
+def snapshot_equity(balances: dict, marks: dict, fx: float, basis: str = "mark_to_market",
+                    fee_rates: dict | None = None, extra_rate: float | None = None) -> float:
     """저장된 스냅샷 잔고(balances)·시세(marks)·환율(fx)만으로 평가금액을 다시 계산한다.
-    audit.py 의 재계산과 Book.settle_fx_hold(잠정 스냅샷 정산)가 같은 식을 쓴다."""
+    audit.py 의 재계산과 Book.settle_fx_hold(잠정 스냅샷 정산)가 같은 식을 쓴다.
+
+    basis='net_liquidation' 이면 원칙 6-2 의 순청산 평가금액(현물: 매수호가 − 수수료 − 추가비용,
+    선물: (증거금+미실현+펀딩)×환율 − 청산 수수료·추가비용(원화 환산))을 돌려준다.
+    basis='mark_to_market'(기본·구버전·공통시험)은 비용을 차감하지 않는다.
+    """
+    fr = valuation_fee_map(fee_rates)
+    ex = EXTRA_RATE if extra_rate is None else float(extra_rate)
+    net = (basis == "net_liquidation")
     total = 0.0
     for v, b in (balances.get("venues") or {}).items():
         total += float(b["KRW"]) + float(b["USDT"]) * fx
+        rate = float(fr.get(v, 0.0)) + ex
         for coin, q in (b.get("coins") or {}).items():
             mk = marks.get(f"{v}:{coin}", marks.get(coin, 0.0))
-            total += float(q) * float(mk)
+            val = float(q) * float(mk)
+            if net:
+                val -= val * rate
+            total += val
     for key, p in (balances.get("positions") or {}).items():
+        venue = key.split(":", 1)[0] if ":" in key else "okx"
         inst = key.split(":", 1)[1] if ":" in key else key
         mk = marks.get(key, marks.get(inst, marks.get(f"okx:{inst}")))
         if mk is None:
@@ -575,9 +635,13 @@ def snapshot_equity(balances: dict, marks: dict, fx: float) -> float:
         upnl = sign * (float(mk) - float(p.get("entry_px_usdt", 0.0))) * float(p.get("size_coin", 0.0))
         fund = float(p.get("funding_usdt", 0.0))
         if p.get("margin_mode", "isolated") == "isolated":
-            total += (float(p.get("margin_usdt", 0.0)) + upnl + fund) * fx
+            val = (float(p.get("margin_usdt", 0.0)) + upnl + fund) * fx
         else:
-            total += (upnl + fund) * fx
+            val = (upnl + fund) * fx
+        if net:
+            rate = float(fr.get(venue, 0.0)) + ex
+            val -= float(p.get("size_coin", 0.0)) * float(mk) * rate * float(fx)
+        total += val
     for t in balances.get("transit") or []:
         if t["asset"] == "USDT":
             total += float(t["amount"]) * fx
@@ -612,8 +676,13 @@ class Book:
 
     def __init__(self, state: dict | None = None, ledger: Ledger | None = None,
                  fee_rates: dict | None = None, extra_rate: float = EXTRA_RATE,
-                 level_fraction: float = LEVEL_FRACTION):
+                 level_fraction: float = LEVEL_FRACTION, net_liquidation: bool = False):
         self.state = state if state is not None else new_book_state()
+        # 원칙 6-2 순청산 평가(현물 매수호가 − 수수료 − 추가비용, 선물 청산비용 차감): 본선 엔진은 켠다.
+        # 공통시험 v3/v4 고정 계산(core.Book 직접 생성)은 기본값(mark_to_market, 비용 미차감) 그대로다.
+        self.net_liquidation = bool(net_liquidation)
+        # 원장 줄이 append 될 때마다 같은 시점 상태를 저장하는 콜백(감사 2a — engine.run_cycle 이 설치)
+        self.on_append = None
         # 구버전 상태에 키가 없을 수 있어 보강
         base = new_book_state()
         for k, v in base.items():
@@ -652,7 +721,11 @@ class Book:
         row = {"type": kind, "ts_kst": iso_kst(now) if not isinstance(now, str) else now}
         row.update(kw)
         if self.ledger is not None:
-            return self.ledger.append(row)
+            r = self.ledger.append(row)
+            cb = getattr(self, "on_append", None)
+            if cb is not None:
+                cb(r)   # 원장 append 직후 같은 시점 state 를 원자적으로 저장(감사 2a)
+            return r
         return row
 
     def _snap_quote(self, qs: QuoteBook, venue: str, symbol: str) -> dict | None:
@@ -1119,16 +1192,24 @@ class Book:
     def valuation(self, marks: dict, fx_info) -> dict:
         """평가금액 = Σ거래소 현금 + Σ현물 + Σ선물(증거금+미실현+펀딩누계)×환율 + 전송중(한 번만).
 
+        net_liquidation=True(본선 엔진) 이면 원칙 6-2 의 **순청산 평가금액**을 equity_krw 로 돌려준다:
+        현물 = 수량 × 매수호가(marks) × (1 − 거래소 수수료율 − 추가비용률),
+        선물 = (증거금+미실현+펀딩) × 환율 − 코인수량 × 표시가격 × (OKX 수수료율 + 추가비용률) × 환율.
+        금액이 바뀌지 않은 현금(KRW)·USDT·전송중은 그대로다. exit_cost_est_krw 는 두 모드 모두 원화로 계산한다.
+
         marks: {"upbit:BTC": KRW가격, "okx:BTC-USDT-SWAP": USDT 표시가격}
                또는 {"BTC": KRW가격, "BTC-USDT-SWAP": USDT가격}. 없으면 취득단가로 대체.
         """
         fx = self._fx(fx_info)
+        net = self.net_liquidation
         venues_val: dict[str, float] = {}
         coin_detail: list[dict] = []
         total = 0.0
+        exit_cost = 0.0
         for v in VENUES:
             b = self.state["venues"][v]
             v_krw = float(b["KRW"]) + float(b["USDT"]) * fx
+            rate_v = float(self.fee_rates.get(v, 0.0)) + self.extra_rate
             for coin, qty in (b.get("coins") or {}).items():
                 if abs(qty) <= 0:
                     continue
@@ -1137,9 +1218,13 @@ class Book:
                     mk = marks.get(coin)
                 if mk is None:
                     mk = 0.0
-                val = float(qty) * float(mk)
+                gross = float(qty) * float(mk)
+                ex = gross * rate_v
+                val = gross - ex if net else gross
+                exit_cost += ex
                 v_krw += val
-                coin_detail.append({"venue": v, "coin": coin, "qty": float(qty), "mark": float(mk), "value_krw": val})
+                coin_detail.append({"venue": v, "coin": coin, "qty": float(qty), "mark": float(mk),
+                                    "gross_value_krw": gross, "exit_cost_krw": ex, "value_krw": val})
             venues_val[v] = v_krw
             total += v_krw
         pos_val = 0.0
@@ -1154,13 +1239,18 @@ class Book:
             upnl = sign * (mk - float(p["entry_px_usdt"])) * float(p["size_coin"])
             fund = float(p.get("funding_usdt", 0.0))
             if p["margin_mode"] == "isolated":
-                val_krw = (float(p["margin_usdt"]) + upnl + fund) * fx
+                gross_krw = (float(p["margin_usdt"]) + upnl + fund) * fx
             else:
-                val_krw = (upnl + fund) * fx
+                gross_krw = (upnl + fund) * fx
+            rate_p = float(self.fee_rates.get(p["venue"], 0.0)) + self.extra_rate
+            ex = float(p["size_coin"]) * mk * rate_p * fx       # 청산 비용 — USDT → 원화 환산(감사 4번 단위 버그)
+            exit_cost += ex
+            val_krw = gross_krw - ex if net else gross_krw
             pos_val += val_krw
             pos_detail.append({"key": key, "side": p["side"], "size_coin": float(p["size_coin"]), "mark": mk,
                                "upnl_usdt": upnl, "funding_usdt": fund, "margin_usdt": float(p.get("margin_usdt", 0.0)),
-                               "margin_mode": p["margin_mode"], "value_krw": val_krw})
+                               "margin_mode": p["margin_mode"], "gross_value_krw": gross_krw,
+                               "exit_cost_krw": ex, "value_krw": val_krw})
         transit_val = 0.0
         for t in self.state["transit"]:
             if t["asset"] == "USDT":
@@ -1170,7 +1260,10 @@ class Book:
             else:
                 transit_val += float(t["amount"]) * float(marks.get(t["asset"], 0.0))
         total += pos_val + transit_val
-        return {"equity_krw": total, "venues_krw": venues_val, "positions_krw": pos_val,
+        return {"equity_krw": total, "gross_equity_krw": total + exit_cost if net else total,
+                "exit_cost_est_krw": exit_cost,
+                "valuation_basis": "net_liquidation" if net else "mark_to_market",
+                "venues_krw": venues_val, "positions_krw": pos_val,
                 "transit_krw": transit_val, "coins": coin_detail, "positions": pos_detail, "fx_krw": fx}
 
     # ---------- 8. MDD 스냅샷 ----------
@@ -1224,6 +1317,8 @@ class Book:
         """
         val = self.valuation(marks, fx_info)
         eq = float(val["equity_krw"])
+        exit_cost = float(val.get("exit_cost_est_krw") or 0.0)
+        gross_eq = float(val.get("gross_equity_krw", eq))
         meta = self._fx_meta(fx_info)
         fx_status = meta.get("fx_status") or FX_FINAL
         if self.ledger is not None:
@@ -1234,19 +1329,14 @@ class Book:
         self._mdd_chain().append({"seq": seq, "kind": kind, "fx_status": fx_status, "eq": eq})
         peak, dd, mdd = self._mdd_apply()
         self.state["last_equity_krw"] = eq
-        # 참고값: '모두 팔았을 때' 비용(수수료+추가비용) 추정 — 원칙 6-2 문구의 해석 차이를 투명하게 남긴다.
-        exit_cost = 0.0
-        for v in VENUES:
-            fee_r = float(self.fee_rates.get(v, 0.0)) + self.extra_rate
-            for coin, qty in (self.state["venues"][v].get("coins") or {}).items():
-                if abs(qty) <= 0:
-                    continue
-                mk = marks.get(f"{v}:{coin}", marks.get(coin, 0.0) if v == "upbit" else 0.0)
-                exit_cost += float(qty) * float(mk) * fee_r
-        for key, p in self.state["positions"].items():
-            mk = marks.get(key, marks.get(p["inst_id"], p.get("mark_px_usdt", 0.0)))
-            fee_r = float(self.fee_rates.get(p["venue"], 0.0)) + self.extra_rate
-            exit_cost += float(p["size_coin"]) * float(mk) * fee_r
+        # '모두 팔았을 때' 비용(수수료+추가비용) 추정은 valuation 이 원화로 계산한다(현물 KRW · 선물 USDT×환율).
+        net_kwargs: dict = {}
+        if self.net_liquidation:
+            net_kwargs = {"valuation_basis": "net_liquidation",
+                          "valuation_fee_rates": {v: float(self.fee_rates.get(v, 0.0)) for v in VENUES},
+                          "valuation_extra_rate": float(self.extra_rate),
+                          "gross_equity_krw": round(gross_eq, 6)}
+        liq_equity = eq if self.net_liquidation else (eq - exit_cost)
         row = self._row(
             "snapshot", now, snapshot_kind=kind, scheduled_kst=scheduled_kst,
             fx_krw=meta.get("fx_krw"), fx_source=meta.get("fx_source") or meta.get("source"),
@@ -1262,9 +1352,10 @@ class Book:
             fx_grace_ok=meta.get("fx_grace_ok"), fx_status=fx_status, fx_evidence=meta.get("fx_evidence"),
             official_mdd_included=True,   # 잠정·보류 포함 순위용 MDD 편입(주최자 확정 2026-12-30 00:16 KST)
             equity_krw=round(eq, 6), equity_krw_rounded=int(round(eq)),
-            exit_cost_est_krw=round(exit_cost, 6), liquidation_equity_krw=round(eq - exit_cost, 6),
+            exit_cost_est_krw=round(exit_cost, 6), liquidation_equity_krw=round(liq_equity, 6),
             peak_equity_krw=round(peak, 6), drawdown_pct=round(dd, 6), mdd_pct=round(mdd, 6),
-            marks=copy.deepcopy(marks), balances=self.balances_view(), note=note, **(extra or {}))
+            marks=copy.deepcopy(marks), balances=self.balances_view(), note=note,
+            **net_kwargs, **(extra or {}))
         return row
 
     def settle_fx_hold(self, target_seq: int, now: datetime | str, fx_info: dict, note: str = "") -> dict:
@@ -1290,9 +1381,10 @@ class Book:
                          {"target_seq": target_seq, "fx_status": target.get("fx_status")})
         meta = self._fx_meta(fx_info)
         status = meta.get("fx_status") or FX_PENDING_HOLD
+        vk = snap_valuation_kwargs(target)
         if status == FX_FINAL:
             fx = float(meta["fx_krw"])
-            eq = snapshot_equity(target.get("balances") or {}, target.get("marks") or {}, fx)
+            eq = snapshot_equity(target.get("balances") or {}, target.get("marks") or {}, fx, **vk)
             chain = self._mdd_chain()
             idx = self._mdd_point_index(target_seq)
             if idx is None:
@@ -1338,7 +1430,7 @@ class Book:
         # PENDING_HOLD — 잠정 스냅샷의 평가금액(그 줄의 자리값 환율)을 그대로 순위용 MDD에 포함한다.
         # 늦게 받은 1분봉(meta)은 증빙으로만 남기고 평가에 소급 적용하지 않는다.
         eq = snapshot_equity(target.get("balances") or {}, target.get("marks") or {},
-                             float(target.get("fx_krw") or 0.0))
+                             float(target.get("fx_krw") or 0.0), **vk)
         chain = self._mdd_chain()
         idx = self._mdd_point_index(target_seq)
         if idx is None:
@@ -1603,7 +1695,8 @@ __all__ = [
     "FX_PLACEHOLDER_SLOT", "FX_TRADE_SETTLEMENT", "trade_fx_krw_exposure",
     "FX_EVAL_FALLBACK_CANDLES", "FX_EVAL_WINDOW_MS", "FX_EVAL_POLICY", "FX_META_KEYS",
     "FX_PRIOR_SLOTS", "FX_PRIOR_POLICY", "is_prior_fx",
-    "fx_eval_window_end_ms", "validate_trade_fx", "snapshot_equity", "arb_pair_check",
+    "fx_eval_window_end_ms", "validate_trade_fx", "snapshot_equity", "snapshot_exit_cost",
+    "valuation_fee_map", "snap_valuation_kwargs", "arb_pair_check",
     "Reject", "to_kst", "iso_kst", "ts_ms", "floor_step", "fmt_px", "atomic_write_text",
     "set_clock", "get_clock", "clock_ms", "clock_injected", "ENTRY_MAX_AGE_MS",
     "atomic_write_json", "make_quote", "QuoteBook", "Ledger", "canonical", "row_hash",

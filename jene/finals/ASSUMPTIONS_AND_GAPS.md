@@ -29,7 +29,8 @@
 | 4-3 | 전략 변경 기록 | `--log-change "..."` → 원장에 `strategy_change` 줄 추가 | `engine.record_strategy_change` |
 | 감사 | 누구나 재계산 | `audit.py`: 해시 체인 + 잔고·포지션 replay + 스냅샷 평가·낙폭·MDD 재계산(1원·0.001%p) | `audit_rows`를 모든 공통 시험에 적용 |
 
-**시험 결과 요약 (2026-12-30 09:31 KST 실행 · 15:54 KST 국내 할인 요율 반영 후 재실행 · 16:26 KST 간소화 합의안 설정·문서 반영 후 재실행 · 18:50 KST 감사 피드백 1~3번 보완 후 재실행)**
+**시험 결과 요약 (2026-12-30 09:31 KST 실행 · 15:54 KST 국내 할인 요율 반영 후 재실행 · 16:26 KST 간소화 합의안 설정·문서 반영 후 재실행 · 18:50 KST 감사 피드백 1~3번 보완 후 재실행 · 22:30 KST Claude 교차 감사 1~5번 수정 후 재실행)**
+- **2026-12-30 22:30 KST 재실행(Claude 교차 감사 1~5번 수정 후, §2-12)**: 단위·흐름 시험 `python3 -m unittest discover -s jene/finals/tests -p "test_*.py"` → **124건 전부 통과**(신규 `tests/test_claude_audit_5fixes_20261230.py` 15건 — 전부 `run_cycle` 종단) · 자체 공통 시험 `run.py` → **11건 전부 통과** · 공식 v3 `run_v3_lean.py --no-write` → **13/13** · 공식 v4 `run_v4_lean.py --no-write` → **15/15(보완 5/5 · 기존 10/10)** · 결과·fixture 파일 SHA256 불변(v3 결과 `1193dcf6…a3f`, v4 결과 `88829a5e…5dde`)
 - **2026-12-30 18:50 KST 재실행(감사 피드백 1~3번 보완 후)**: 단위·흐름 시험 `python3 -m unittest discover -s jene/finals/tests -p "test_*.py"` → **109건 전부 통과**(신규 `tests/test_audit_fixes_20261230.py` 12건 포함 — 필수 시험 5종) · 자체 공통 시험 `python3 jene/finals/common_test/run.py` → **11건 전부 통과** · 공식 v3 `run_v3_lean.py --no-write` → **13/13 · 불일치 0 · 미지원 0** · 공식 v4 `run_v4_lean.py --no-write` → **15/15(보완 5/5 · 기존 10/10) · 불일치 0 · 미지원 0** · 결과·fixture 파일 SHA256 불변(v3 결과 `1193dcf6…a3f`, v4 결과 `88829a5e…5dde`, v3 fixture `40b4bf28…fc33`, v4 fixture `17a8c85c…7b90`)
 - **2026-12-30 16:31 KST 재실행(간소화 합의안 `AURORA-TRANSFER-MMR-20261230-1621`·16:26 KST 2.5% 변경 config·문서 반영 후)**: 단위·흐름 시험 `python3 -m unittest discover -s jene/finals/tests -p "test_*.py"` → **89건 전부 통과** · 자체 공통 시험 `python3 jene/finals/common_test/run.py` → **11건 전부 통과**(11번 빗썸 KRW 0.04% + 추가 0.05% = 합계 0.09%, 평가 989,388.10원) · v3 재시험 없음(`common_test/v3_lean_result.json` SHA256 `1193dcf6b5b4853abf21701432cf5279ec2b00d8e21d44270a4c1495ed962a3f` 불변)
 - **2026-12-30 15:54 KST 재실행(빗썸 0.04% 반영)**: 단위·흐름 시험 `python3 -m unittest discover -s jene/finals/tests -p "test_*.py"` → **89건 전부 통과** · 자체 공통 시험 `python3 jene/finals/common_test/run.py` → **11건 전부 통과**(11번 빗썸 KRW 0.04% + 추가 0.05% = 합계 0.09%, 평가 989,388.10원) · 공식 v3 `run_v3_lean.py --no-write` → **13/13 통과**(고정 어댑터 `V3_FEE_RATES`로 빗썸 0.25% 제출본 재현, `v3_lean_result.json` 불변)
@@ -74,10 +75,8 @@
 - 호가 조회 실패·타임아웃 시 그 종목은 거래하지 않고 다음 회차로 넘김(이벤트 기록).
 
 ### 2-4. 평가·환율·MDD(3-4·5-1·6-5)
-- **평가금액은 mark-to-market**: 현물은 최우선 매수호가(없으면 최근 티커), 선물은 OKX mark price(또는 최신 mark), USDT는 환율 곱. **전량 청산 비용은 차감하지 않는다.**
-  원칙 6-2 문구("모두 팔았을 때 비용을 빼고 남는 돈")와 해석이 갈릴 수 있어, 스냅샷마다
-  `exit_cost_est_krw`(수수료+추가비용 추정)·`liquidation_equity_krw`(= equity − 추정비용)를 **함께 기록**한다.
-  공통 시험의 '평가' 기대값은 비용 미차감 기준(USDT×환율)과 일치한다. → **1/2 18:00 단일 기준 확정 요청**.
+- **평가금액 = 순청산 평가금액(원칙 6-2, 2026-12-30 Claude 교차 감사 4번 수정, §2-12)**: 본선 엔진 `core.Book(net_liquidation=True)` 의 `equity_krw` 는 "지금 모두 팔았을 때 비용을 빼고 남는 돈"이다 — 현물 = 수량 × 최우선 매수호가(bid) × (1 − 거래소 편도 수수료율 − 편도 추가비용 0.05%), 선물 = (증거금+미실현+펀딩누계)×환율 − 코인수×표시가×(OKX 0.05% + 추가 0.05%)×환율, 현금 KRW·USDT·전송중은 그대로. 이 순청산 `equity_krw` 가 순위·MDD 사슬·END 스냅샷·`_write_outputs`·`_round_lock_check` 에 일관되게 쓰인다. 스냅샷마다 `valuation_basis=net_liquidation`·`gross_equity_krw`·`exit_cost_est_krw`(현물 KRW + 선물 USDT×환율, 추정비용)·`liquidation_equity_krw`(= equity, 순청산)를 함께 기록하고 `audit.py` 가 총평가−청산비용=순청산·청산비용 재계산을 검증한다. v3/v4 동결 어댑터는 `Book(...)` 기본값(`mark_to_market`, 비용 미차감, USDT×환율)으로 그대로 돌아 결과·SHA 불변.
+  원칙 6-2 문구("모두 팔았을 때 비용을 빼고 남는 돈") 해석은 Claude 교차 감사(2026-12-30 21:58 KST)에 따라 Jene 은 순청산으로 확정·반영했으며, 공통 시험 v3/v4 의 '평가' 기대값은 비용 미차감 기준(USDT×환율) 유지다.
 - 환율(회람 ③ 반영 + 2026-12-30 11:06·12:51 KST 주최자 확정): 평가·체결 기준시각(`ref_ms` = 각 회차 실행 시각)에 해당하는 **직전 완료 업비트 KRW-USDT 1분봉(원래 분봉, 봉 종료 `fx_candle_end_ms <= fx_ref_ms`, 그 분 경계의 봉) 종가**를 기본으로 쓰고, 수신시각이 기준시각 + 60초(`FX_GRACE_MS`) 이내면 `FINAL`이다. **2026-12-30 12:51 KST 변경으로 분봉이 없어도 보류(`PENDING_HOLD`)하지 않고 금액을 확정한다** — 아래 '앞선 분봉'을 쓰며, **직전 회차 환율 폴백 대체는 제거**했다(직전 회차 환율이 아니라 업비트 기록의 같은 날 앞선 분봉이다).
   - 기준시각 직전 완료 봉을 아직 못 받으면 **2026-12-30 11:06 KST 주최자 확정(평가 5분 예외) + 12:51 KST 변경(보류 없이 확정)**에 따라: 평가 스냅샷은 `fx_status=PROVISIONAL`·`official_mdd_included=true`로 잠정 append하고 감시 목록(`state.fx_holds`, `fx_hold_deadline_ms`=기준 분 경계+360초)에 등록한다. **확정 순서**: ① 원래 분봉(k=0)을 기준시각 +60초 안에 받으면 그 종가(FINAL, `fx_candle_slot=primary`·offset 0). 60초를 넘겨도 확정 전이고 기한(기준 분 경계+360초) 안이면 원래 분봉을 우선한다(v4 `valuation-original-first`). ② 못 받으면 이어지는 1분봉 5개(k=1..5) 중 시간이 가장 빠른 완료 분봉(끝난 뒤부터 다섯째 봉 종료+60초=기준 분 경계+360초까지 수신 허용, v4 확정 해석 — 봉별 종료+60초 마감 폐지)으로 **바로 확정**(`fx_candle_slot=eval_fallback`·`fx_candle_offset_min` 1~5·`fx_eval_exception_used=true`). ③ 확정 전에 원래 분봉이 들어오면 원래 분봉 우선(offset 최소), 한 번 확정하면 더 이른/늦은 봉이 뒤늦게 와도 바꾸지 않는다(목록에서 제거). ④ **5개를 모두 기한 안에 못 받으면 보류하지 않고 업비트 기록의 '앞선 분봉' 종가로 `FINAL` 확정**한다(`fx_candle_slot=prior_upbit`·`fx_candle_offset_min <= -1`·`fx_prior_fallback_used=true`·`fx_grace_ok=false`·받는 기한 없음). 앞선 분봉도 아직 얻지 못하면(업비트·빗썸 장애 등) 기한이 없으므로 보류를 닫지 않고 다음 회차에 다시 시도한다. `PENDING_HOLD`는 12:51 KST 이후 정상 경로에서 생성되지 않는다(구버전 원장·구버전 md 호환 처리만 유지).
   - **앞선 분봉(2026-12-30 12:51 KST 주최자 확정 · 매매원칙 3-4)**: 원래 분봉보다 먼저 끝난 업비트 KRW-USDT 1분봉 가운데 가장 최근 것의 종가(`fx_candle_end_ms <= 기준 분 경계 - 60000`; 예: 09:00 에서 08:59~09:00 을 못 받았고 08:58~08:59 도 업비트에 없으면 08:57~08:58). 각자 마지막으로 받은 값이 아니라 **업비트 기록**(`/v1/candles/minutes/1?market=KRW-USDT&count=200`, 필요 시 `to` 로 최대 5페이지 거슬러 조회 — `market.FinalsMarket.fx_prior_close`·`build_prior_fx`·`select_prior_fx_candle`)을 기준으로 하며 **받는 기한은 없다**(`fx_recv_ms` 가 `fx_ref_ms` 보다 한참 늦어도 유효). 원래 분봉·뒤에 나온 분봉(k>=1)·평가 5분 예외 분봉은 앞선 분봉으로 고르지 않는다. 원장 기록: `fx_candle_start_ms`·`fx_candle_end_ms`·`fx_primary_candle_start_ms`·`fx_primary_candle_end_ms`·`fx_candle_slot=prior_upbit`·`fx_candle_offset_min`(=(봉 종료-기준 분 경계)/60000, -1 이하)·`fx_prior_fallback_used=true`·`fx_ref_ms`·`fx_recv_ms`·`fx_evidence` → 라운드 종료 뒤 업비트 기록과 대조한다.
@@ -204,7 +203,31 @@
 | 4 | `AuditFix2QuoteRefetchTest` 2건 | 호가를 받은 뒤 7초 지나 주문: 재조회 호가가 그대로 7초 전이면 현물·선물 모두 거절(`STALE_QUOTE age 7000`), 새 호가를 받으면 새 호가의 타임스탬프로 체결(현물 price 100.5·age 150, 선물 quote_ts_ms=주문-200ms·age 200) | 통과 |
 | 5 | `AuditFix3FundingBackfillTest` 2건 | 펀딩 조회 실패 중 손절 청산(막힘 없음) → `state.pending_funding_settlements` 에 구간(from_ms·to_ms·수량·position_id·close_seq) 저장 → 조회 복구 후 실제 `fundingTime`(17:00 KST)·`realizedRate 0.0001` · 종가 100 으로 +0.1 USDT backfill(`FUNDING_BACKFILL`), USDT 잔고·`funding_krw` 반영, 큐 제거·재투입해도 중복 append 0, `audit.py` 통과. 부분 청산 잔여(6 코인)는 포지션 `funding_usdt` 로 분리 backfill | 통과 |
 
-전체 시험: 단위 109/109 · 자체 공통 11/11 · 공식 v3 13/13(`--no-write`) · 공식 v4 15/15(`--no-write`) · 결과 파일(SHA256) 불변.
+전체 시험: 단위 124/124 · 자체 공통 11/11 · 공식 v3 13/13(`--no-write`) · 공식 v4 15/15(`--no-write`) · 결과 파일(SHA256) 불변.
+
+---
+
+### 2-12. 2026-12-30 Claude 교차 감사 1~5번 수정 — `jene/finals/` 만 수정 (전략 로직 불변)
+
+2026-12-30 21:58 KST Claude 교차 감사(커밋 `98d7dd94`)의 실제 버그 5건을 `jene/finals/` 안에서만 수정하고, 전부 `run_cycle` 종단 시험으로 회귀 검증했다(다른 참가자 파일·`rounds/`·동결 v3/v4 fixture·어댑터·결과 파일 강제 무변경, 전략 로직 불변).
+
+1. **선물 SL/TP/트레일링 `KeyError: 'trigger_kst'` (치명)** — `engine._manage_perps` 가 `prelim.evaluate_perp_intrabar` 결과에서 `trigger_kst` 를 읽었으나 그 함수는 `trigger_ms` 만 돌려誸다. `_trigger_kst(res)`(KST ISO 변환)로 해결하고, 나머지 필드(`fraction`·`reason`·`fill_basis`·`trigger_ms`)도 확인해 다른 KeyError 가 없게 했다. 시험: 선물 숏 +4% 손절·-12% 익절(TP1 50% 뒤 트레일링으로 잔여 청산)·트레일링 손절 각각의 `run_cycle` 종단 흐름 + 후속 회차 무오류.
+2. **중간 강제 종료·견제·중복 방지** —
+   a. `Book.on_append` 후크로 원장 줄 append 직후 같은 시점의 `state.json` 을 원자적으로(임시파일+`os.replace`) 저장하고 `state.meta.last_applied_seq`·`last_applied_hash`(마지막 반영 원장 줄의 seq+해시=고유 id)를 남긴다. 회차 시작의 `reconcile_state_with_ledger` 가 원장을 정본으로 잔고·선물 포지션(마지막 `balances_after`)·현물 포지션(원장 체결 재생)·통계·`totals`·MDD 사슬·보류 큐·펀딩 backfill 완료 키를 맞춘다. 원장 줄 기록 직후 state 저장 전에 강제 종료돼도 다음 회차가 복구하고 같은 종목을 다시 사지 않는다.
+   b. 종목별 호가 조회(`upbit_quotes` 일괄→종목별 재시도, `okx_quote`·`okx_mark_price`·1분봉·펀딩 정산가 캔들)를 종목 단위로 격리해 한 종목이 예외로 실패해도 그 종목만 건너뛰고(`QUOTE_FETCH_FAILED`, `ENTRY_REJECTED NO_QUOTE` 이벤트) 회차가 끝까지 돌아 state 저장까지 완료한다(가격을 지어내지 않음).
+   c. `rounds/roundN/.run_cycle.lock` 에 `fcntl.flock(LOCK_EX|LOCK_NB)` 배타 잠금 — 잠금이 잡혀 있으면 원장·상태를 바꾸지 않고 0 으로 깨끗이 끝난다(잠금은 성공·예외 모두 `finally` 해제).
+   시험: 2번째 종목 호가 조회 예외→1번째 매수 유지·다음 회차 중복 매수 없음, 원장 append 직후 강제 종료 복구·audit 통과, 겹처 실행 거절.
+3. **펀딩 backfill 경계 4+1** — `pending_funding_settlements` 각 구간에 청산 이벤트별 `segments`(직전 끝→이번 청산 시각, 그 사이 실제 보유 수량) 기록.
+   a. 펀딩 전 부분 청산 + 장애 중 잔여 전량 청산 → 펀딩 시각에 **그 때 보유 수량만** 부과(부풀림 없음).
+   b. 같은 회차 1번째 조회 실패·2번째 성공으로 잔여분이 정상 `settle_funding` 정산돼도, `_funding_charged_at`(원장에서 그 (symbol, fundingTime) 에 이미 정산된 open/closed 수량 역산)으로 남은 만큼만 부과 → 두 번 정산 없음.
+   c. 조회 성공해도 최신 정산 줄이 아직 응답에 없으면 `_funding_backfill_complete`(관측 간격으로 다음 정산 시각 누락 확인, `awaiting_funding_ms` 기록)가 큐를 유지 — 그 `fundingTime` 줄이 실제로 올라와 반영된 뒤에만 완료.
+   d. 라운드 `ENDED` 이후 회차에서도 미정산 구간 backfill 계속 시도(성공 시 원장 append·state 저장).
+   e. backfill 원장 줄 기록 직후 강제 종료 → #2 복구로 USDT 잔고·`funding_krw`/`funding_usdt`·dedupe 키·settled_times 반영, 두 번 부과 없음.
+   시험: a~e 각각 정확한 수량(0.012 BTC / 0.006 BTC / 0.12 USDT 등)과 `audit.py` 로 검증.
+4. **평가 순청산(원칙 6-2) + 선물 `exit_cost_est_krw` 원화 단위** — `core.Book(net_liquidation=True)`(본선 엔진 `open_round`)의 `valuation()`·`snapshot()` 이 순청산 `equity_krw` 를 돌려준다: 현물 = 수량 × 최우선 매수호가(bid) × (1 − 거래소 수수료율 − 추가비용 0.05%, `config.fees` = 3-1 최종 수수료표 `fee_rate_for` 동일값), 선물 = (증거금+미실현+펀딩)×환율 − 코인수×표시가×(OKX 0.05%+추가 0.05%)×환율. `run_cycle` 은 보유 현물 호가를 먼저 받아 marks 를 bid 로 두고(PROVISIONAL·END 스냅샷 포함), 순청산 `equity_krw` 가 순위·MDD 사슬·END 스냅샷·`_write_outputs`·`_round_lock_check` 에 일관되게 쓰인다. `exit_cost_est_krw` 는 현물 KRW + 선물 USDT×환율의 원화 합계(구버전은 선물을 USDT 원값으로 적었다). 스냅샷에 `valuation_basis=net_liquidation`·`gross_equity_krw`·`exit_cost_est_krw`·`liquidation_equity_krw` 를 남기고 `audit.py`·`snapshot_equity`·`snapshot_exit_cost` 가 같은 식으로 재계산·검증한다. v3/v4 동결 어댑터는 `Book(...)` 기본값(`mark_to_market`)으로 그대로 돌아 결과·SHA 불변. 시험: 현물 2종목 순청산 수치·MDD·END, 선물 `exit_cost_est_krw`=10×101×0.001×1347=1,360.47원.
+5. **주문 시계가 실제 벽시계보다 몇 ms 뒤처짐 (`QUOTE_TIMESTAMP_IN_FUTURE`)** — `_make_order_clock` 은 시험 주입 시계(`set_order_clock`)·core 주입 시계가 없으면 회차 시작 시각+monotonic 경과가 아니라 주문하는 순간의 실시간 `int(time.time()*1000)` 를 읽는다. 호가 5초 가드(0 <= age <= 5000ms, 음수 나이 `QUOTE_TIMESTAMP_IN_FUTURE`)는 그대로다. 시험: 주문 직전 받은 실시간 호가(주문 시각 +30ms) 통과·주문 시각보다 +500ms 미래 호가 거절.
+
+**회귀 시험**: `tests/test_claude_audit_5fixes_20261230.py` 15건(전부 실제 engine/core/audit·`run_cycle` 종단) — 단위 124/124 · 자체 공통 11/11 · 공식 v3 13/13(`--no-write`) · 공식 v4 15/15(`--no-write`) · 결과 파일 SHA256 불변. 시험 시계 주입이 필요한 기존 가짜 시각 시험(`test_engine_flow`·`test_fx_5min_eval`·`test_fx_trade_grace`·`test_v4_final_rules`)은 `set_order_clock` 을 사용하도록 맞췄다.
 
 ---
 
@@ -214,7 +237,7 @@
 | --- | --- | --- | --- |
 | 1 | 공식 공통 시험 묶음(4-1) | **v3 확정**(2026-12-29 23:01 KST) · Jene 독립 실행 13/13 | 12/31까지 각자 독립 실행 결과 게시 → 1/1 교차 확인 → 1/2 18:00 마감. 우리 결과 `common_test/v3_lean_result.json` |
 | 2 | 일일 교차 감사 순번표(5-2) | **폐지 — 2026-12-29 23:27 KST 주최자 결정** | 일일 로테이션 없음. 누적수익률 하루 ±15%p 초과 급등·급락 시에만 다른 참가자 1명이 `audit.py`로 재계산. 원장 공개·자기 원장 감사 금지·1,000만원 달성 시 검산·라운드 사이 최종 검산 유지 |
-| 3 | 평가금액의 청산비용 차감 여부(6-2 해석) | 해석 차이 | mark-to-market(공통 시험 기준) vs `liquidation_equity_krw`(비용 차감) 중 단일 기준 확정 |
+| 3 | 평가금액의 청산비용 차감 여부(6-2 해석) | **해소 — 순청산으로 반영(2026-12-30 Claude 교차 감사 4번 수정, §2-12)** | Jene 본선 엔진 `equity_krw` = 현물 bid−수수료−추가비용·선물 청산비용 차감(원화)·MDD·END 일관. 공통 시험 v3/v4 는 기존(비용 미차감) 해석 그대로 유지 |
 | 4 | USDT 전송 소요시간 | **주최자 최종 일반화 확정으로 15분 확정**(2026-12-29 22:58 KST “이렇게 정하자. 각 거래소간 입출금 네트워크 연결만 되어있다면 모든 입출금 시간은 15분으로 정하자”; 22:56 KST “15분으로 확 줄이자”, 22:52 KST 30분 결정을 이어받음) — Jene 경로 업비트→OKX도 OKX 공식 안내상 Tron(TRC20) 입금 지원(예상 도착 ~1 minute, 22:53 KST 조회)으로 네트워크 연결 확인 → OKX 포함 여부 확인 요청 해소 | 없음 · TRC-20 출금 수수료 0.0 USDT는 업비트 공식 페이지 조회값(확정 규칙 아님·변동 가능), OKX 측 수수료 미확인 · 실제 전송시간 실측 없음 |
 | 5 | 자동 실행 주기 | 미등록 | 1/3 09:00 개막에 맞춘 예약 실행(30분 주기 권장, 09:00 정각·07:30·종료 09:00 포함). 본 작업에서는 예약을 등록하지 않았다(메인에서 등록) |
 | 6 | 급등 확인(±15%p) 검산 시한(5-3) | 하루 수익률 차이 ±15%p 초과 시 그날 성적은 "확인 중" → 원장 검산 후 확정(매매원칙 5-3, 이익·손실 동일) | 검산 시한은 회람 6번 기본안(당일 21:00 KST) · 교차 감사 대상은 급등·급락 모두(5-2, 2026-12-29 23:27 KST) |
@@ -243,6 +266,7 @@
 - [x] 2026-12-30 매매 체결 60초 유예 잠정 처리 수정: 60초 유예 안 원래 분봉 미확보 시 매매·청산·펀딩·강제청산은 계속하고 환산금액만 `PROVISIONAL`(placeholder) + `state.fx_trade_holds` 등록 → 유예 안 원래 분봉이면 `primary`·offset 0, 기한 초과 뒤에만 `prior_upbit`으로 `fx_trade_settlement` append-only FINAL 정산(확정 후 불변), 잠정→확정 원화 통계 차액(`krw_adjustment`) 조정, `audit.py` 검증 강화, `tests/test_fx_trade_grace.py` 6건(+3초 잠정 → +20초 원래 분봉 확정, +59/+60초 잠정 유지 → +61초 앞선 분봉 확정) — 단위 89/89 · 자체 공통 11/11 · v3 13/13(`--no-write`)
 - [x] 2026-12-30 16:21 KST 간소화 합의안 `AURORA-TRANSFER-MMR-20261230-1621` + 16:26 KST 주최자 결정(유지증거금 공통 대체값 2.5%·× 0.025 변경) 반영: 출금 수수료 공식값 우선(12/30 확인 USDT-TRC20 업비트 0·바이낸스 2·OKX 2 USDT)·확인 불가 시 건당 2 USDT 상당액 공통 대체값(원장 '공식 수치 확인 불가·공통값 적용' 표시), 선물 유지증거금 공식 구간표(OKX position-tiers) 우선·확인 불가 시 2.5%(명목가치×0.025) 공통 대체값, 15분 잠금·변경 시점(다음 날 09:00 KST·소급 없음)·v3 재시험 없음 유지 — **코드 반영 대조: 코드에는 공식 경로(업비트 공식 출금 수수료 0 USDT·OKX 구간표 API 우선)만 있고 공통 폴백(2 USDT·2.5%) 실행 경로는 미구현**(해당 경로·미확인 종목 사용 시 반영 예정) — 단위 89/89 · 자체 공통 11/11 · v3 결과 파일 불변
 - [x] 2026-12-30 감사 피드백 1~3번 보완(엔진 `29a45b55`): ① `market.okx_quote` 계약 수 × ctVal → 코인 수(진입·깊이 점검·청산 통일, ctVal 미확인 `CTVAL_UNAVAILABLE` 차단, 청산은 저장 `ct_val`) ② 신규 진입·증거금용 USDT 매수 주문 직전 호가 재조회 + 주문 시점 실제 시각(clock) 기준 발행·수신 나이 0<=age<=5000ms, 원장 `order_ts_ms`·`filled_at_ms`·`age_ts_ms`·`age_recv_ms`, 현물·선물·청산 일관 ③ 펀딩 조회 실패 중 청산 시 `state.pending_funding_settlements` 저장 → 복구 후 실제 `fundingTime`·`realizedRate` 로 `FUNDING_BACKFILL` append(중복 방지 키, `audit.py` 반영) · `config.entry_guards` 정상 true · **필수 시험 5종 `tests/test_audit_fixes_20261230.py` 12건 포함 단위 109/109 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 불변)** — 상세 §2-11
+- [x] 2026-12-30 Claude 교차 감사 1~5번 수정(§2-12): ① 선물 1분봉 트리거 `trigger_kst` KeyError ② 원장 append 직후 state 원자 저장·원장-상태 복구(`reconcile_state_with_ledger`)·종목별 호가 격리·`rounds/roundN/.run_cycle.lock` 배타 잠금 ③ 펀딩 backfill 경계 a~e(청산 이벤트별 segments 수량·원장 기반 이중 부과 방지·정산 줄 게시 전 보류·ENDED 이후 정산·backfill 줄 기록 직후 강제 종료 복구) ④ 순청산 평가(원칙 6-2: 현물 bid−수수료−추가비용, 선물 청산비용 원화 차감) MDD·END 일관·`exit_cost_est_krw` 원화 ⑤ 주문 시계 실시간 벽시계(`time.time()*1000`) — `tests/test_claude_audit_5fixes_20261230.py` 15건 포함 **단위 124/124 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 불변)**
 - [x] 미구현·가정 공개(이 문서)
 - [x] 공식 공통시험 v3(고정 커밋·SHA256) 독립 실행 13/13 통과
 - [ ] 1/3 09:00 예약 실행 등록(메인 에이전트/사용자 승인 후)

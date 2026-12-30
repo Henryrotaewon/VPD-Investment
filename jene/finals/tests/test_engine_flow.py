@@ -106,6 +106,9 @@ class SpotFlowTest(unittest.TestCase):
         self.state, self.book = fresh_state(self.cfg)
         self.md = FakeMD()
         self.md.recv_ms = ts_ms(T0)
+        # 감사 5번: 기본 주문 시계는 실시간 벽시계 — 가짜 시각 시험은 주문 시계를 주입한다
+        E.set_order_clock(lambda: self.md.recv_ms)
+        self.addCleanup(E.set_order_clock, None)
         self.md.upbit_book["KRW-X"] = ([[100, 100000]], [[99.9, 100000]], 100.0)
         self.tickers = {"KRW-X": {"trade_price": 100.0, "acc_trade_price_24h": 5e9}}
         self.regime = {"regime": "NEUTRAL", "table": self.cfg["btc_regime"]["table"]["NEUTRAL"]}
@@ -163,6 +166,8 @@ class PerpFlowTest(unittest.TestCase):
         # OKX USDT 확보: 업비트에서 USDT 를 이미 사서 전송 완료된 상태로 둔다
         self.book.deposit("okx", "USDT", 2000.0, T0, reason="test funding")
         self.md = FakeMD()
+        E.set_order_clock(lambda: self.md.recv_ms)
+        self.addCleanup(E.set_order_clock, None)
         self.md.okx_book["X-USDT-SWAP"] = ([[100.1, 1000]], [[100, 1000]])
         self.md.marks["X-USDT-SWAP"] = 100.0
         self.md.tiers["X-USDT"] = [{"tier": "1", "mmr": 0.01, "max_lever": 50.0, "max_sz": 100000.0, "min_sz": 0.0}]

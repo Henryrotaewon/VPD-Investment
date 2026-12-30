@@ -52,7 +52,8 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from core import (Ledger, to_kst, ts_ms, snapshot_equity, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD,
+from core import (Ledger, to_kst, ts_ms, snapshot_equity, snapshot_exit_cost, snap_valuation_kwargs,
+                  FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD,
                   FX_GRACE_MS, FX_EVAL_FALLBACK_CANDLES, FX_EVAL_POLICY, fx_eval_window_end_ms,
                   FX_EVAL_WINDOW_MS,
                   FX_PRIOR_SLOTS, FX_PLACEHOLDER_SLOT, FX_TRADE_SETTLEMENT, trade_fx_krw_exposure,
@@ -84,8 +85,8 @@ def _empty_venues() -> dict:
     return {v: {"KRW": 0.0, "USDT": 0.0, "coins": {}} for v in ("upbit", "bithumb", "okx")}
 
 
-def _snapshot_equity(balances: dict, marks: dict, fx: float) -> float:
-    return snapshot_equity(balances, marks, fx)
+def _snapshot_equity(balances: dict, marks: dict, fx: float, **kw) -> float:
+    return snapshot_equity(balances, marks, fx, **kw)
 
 
 def _mdd_walk(points: list[dict]) -> list[tuple[float, float, float]]:
@@ -261,9 +262,23 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
             n_snaps += 1
             b = r.get("balances") or {}
             fx = float(r.get("fx_krw") or 0.0)
-            eq = _snapshot_equity(b, r.get("marks") or {}, fx)
+            vk = snap_valuation_kwargs(r)
+            eq = _snapshot_equity(b, r.get("marks") or {}, fx, **vk)
             if abs(eq - float(r.get("equity_krw", 0.0))) > tol_krw:
                 errors.append(f"seq {r.get('seq')}: 스냅샷 평가 재계산 {eq:.4f} ≠ 기록 {r.get('equity_krw')}")
+            # 원칙 6-2: 청산비용 추정은 원화(현물 KRW · 선물 USDT×환율)이고, 순청산 스냅샷은 equity = 총평가 − 청산비용이다.
+            if r.get("exit_cost_est_krw") is not None:
+                exp_exit = snapshot_exit_cost(b, r.get("marks") or {}, fx,
+                                              fee_rates=vk.get("fee_rates"), extra_rate=vk.get("extra_rate"))
+                if abs(exp_exit - float(r.get("exit_cost_est_krw") or 0.0)) > tol_krw:
+                    errors.append(f"seq {r.get('seq')}: 청산비용 추정 재계산 {exp_exit:.4f} ≠ 기록 {r.get('exit_cost_est_krw')}")
+                if vk.get("basis") == "net_liquidation":
+                    gross = _snapshot_equity(b, r.get("marks") or {}, fx, basis="mark_to_market",
+                                             fee_rates=vk.get("fee_rates"), extra_rate=vk.get("extra_rate"))
+                    if abs((gross - exp_exit) - eq) > tol_krw:
+                        errors.append(f"seq {r.get('seq')}: 순청산 평가 {eq:.4f} ≠ 총평가 {gross:.4f} − 청산비용 {exp_exit:.4f}")
+                    if r.get("gross_equity_krw") is not None and abs(gross - float(r.get("gross_equity_krw"))) > tol_krw:
+                        errors.append(f"seq {r.get('seq')}: 총평가 재계산 {gross:.4f} ≠ 기록 {r.get('gross_equity_krw')}")
             st = r.get("fx_status") or FX_FINAL
             if st not in (FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD):
                 errors.append(f"seq {r.get('seq')}: 알 수 없는 fx_status {st}")
@@ -377,7 +392,8 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                     if off0 is not None and int(off0) != 0:
                         errors.append(f"seq {r.get('seq')}: 원래 분봉 정산인데 offset {off0} 이다")
                 fx = float(r.get("fx_krw") or 0.0)
-                eq = _snapshot_equity(tgt.get("balances") or {}, tgt.get("marks") or {}, fx)
+                eq = _snapshot_equity(tgt.get("balances") or {}, tgt.get("marks") or {}, fx,
+                                      **snap_valuation_kwargs(tgt))
                 if abs(eq - float(r.get("equity_krw", 0.0))) > tol_krw:
                     errors.append(f"seq {r.get('seq')}: 정산 평가 재계산 {eq:.4f} ≠ 기록 {r.get('equity_krw')}")
                 # 잠정 포인트의 평가금액을 확정 환율 값으로 바꿔 사슬을 다시 계산한다(같은 시점, 새 포인트 아님).
@@ -415,7 +431,7 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                 # 잠정 보류: 늦은 분봉은 증빙으로만. 평가금액은 잠정 스냅샷의 값(그 줄의 자리값 환율)을
                 # 그대로 순위용 MDD에 포함한다(소급 적용 없음 — 정산 줄의 fx_krw를 평가에 쓰지 않는다).
                 eq = _snapshot_equity(tgt.get("balances") or {}, tgt.get("marks") or {},
-                                      float(tgt.get("fx_krw") or 0.0))
+                                      float(tgt.get("fx_krw") or 0.0), **snap_valuation_kwargs(tgt))
                 if abs(eq - float(tgt.get("equity_krw", 0.0))) > tol_krw:
                     errors.append(f"seq {r.get('seq')}: 보류 평가금액 재계산 {eq:.4f} ≠ 잠정 스냅샷 {tgt.get('equity_krw')}")
                 if r.get("equity_krw") is not None and abs(eq - float(r.get("equity_krw", 0.0))) > tol_krw:

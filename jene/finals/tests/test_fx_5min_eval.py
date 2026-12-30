@@ -496,6 +496,8 @@ class FxFiveMinEvalTest(unittest.TestCase):
             T_start = to_kst("2027-01-03T09:00:00+09:00")
             T_enter = T_start + timedelta(seconds=20)
             md = CycleFakeMD()
+            E.set_order_clock(lambda: md.recv_ms)     # 감사 5번: 가짜 시각 시험은 주문 시계 주입
+            self.addCleanup(E.set_order_clock, None)
             md.recv_ms = ts_ms(T_start + timedelta(seconds=10))
             md.rows = _rows(("2027-01-03T08:59:00+09:00", 1347.0))
             fx0 = E.get_fx(md, {"last_fx": None}, T_start + timedelta(seconds=10))

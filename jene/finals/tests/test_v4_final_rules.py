@@ -119,6 +119,8 @@ class V4WithdrawalFeeTest(unittest.TestCase):
         cfg["transfers"]["withdrawal_fee_usdt"] = None          # 공식값 확인 불가 가정
         b = Book(ledger=Ledger(None))
         b.deposit("upbit", "KRW", 5_000_000.0, T0, reason="test")
+        E.set_order_clock(lambda: ts_ms(T0))       # 감사 5번: 가짜 시각 시험은 주문 시계 주입
+        self.addCleanup(E.set_order_clock, None)
 
         class _MD:
             def upbit_quotes(self, markets):
