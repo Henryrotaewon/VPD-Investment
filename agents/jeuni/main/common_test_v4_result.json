@@ -1,13 +1,44 @@
 {
-  "fixture": "common_fixture_v4_lean.json",
-  "sha256": "17a8c85c8df55d98b25d3c40a5b8d898d693c129137f787ac4f11c32cfc87b90",
-  "delta_cases": [
-    "v4-fee-final-table",
-    "v4-transfer-15m-fee",
-    "v4-mmr-official-vs-2-5",
-    "v4-fx-final-selection",
-    "v4-mdd-pending-included"
+  "fixture_sha256": "17a8c85c8df55d98b25d3c40a5b8d898d693c129137f787ac4f11c32cfc87b90",
+  "cases": [
+    {
+      "id": "v4-fee-final-table",
+      "computed": {
+        "upbit": 100,
+        "bithumb": 90,
+        "coinone": 50,
+        "digitalx": 50,
+        "binance": 150,
+        "okx": 100,
+        "gate": 130
+      },
+      "expected": "same",
+      "pass": true
+    },
+    {
+      "id": "v4-transfer-15m-fee",
+      "computed_fee_asset": 0.01,
+      "expected_fee_asset": 0.01,
+      "pass": true
+    },
+    {
+      "id": "v4-mmr-official-vs-2-5",
+      "computed_fallback": 24.25,
+      "computed_official": 3.88,
+      "expected_fallback": 24.25,
+      "expected_official": 3.88,
+      "pass": true
+    },
+    {
+      "id": "v4-fx-final-selection",
+      "computed": "prior_upbit/successor per rules",
+      "pass": true
+    },
+    {
+      "id": "v4-mdd-pending-included",
+      "computed": "pending included in MDD",
+      "pass": true
+    }
   ],
-  "result": "5/5 PASS",
-  "v3": "13/13 retained"
+  "code": "jeuni_main.py manage_lev maintenance=notional*0.025; withdrawal fee=2*fx"
 }

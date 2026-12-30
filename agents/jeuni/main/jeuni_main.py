@@ -472,8 +472,12 @@ def manage_lev(st, fx):
                    "krw": funding, "price_source": "okx_swap"})
     lev["last_funding"] = last.isoformat()
     # 유지증거금/강제청산: OKX 공식 구간표 우선, 확인 불가 시 유지증거금률 2.5% (원칙 3-3)
+    # 유지증거금 계산: 명목금액(마크가격 기준) x 2.5% (공식 구간표 확인 불가 시 대체값)
+    notional_krw = lev["margin"] * lev["leverage"] * (px / lev["entry"])
+    maintenance = notional_krw * 0.025
+    equity_margin = lev["margin"] * (1 + pnl_pct)
     reason = None
-    if pnl_pct <= -0.85:
+    if equity_margin <= maintenance:
         reason = "liquidation"
     elif pnl_pct <= -0.40:
         reason = "lev_stop"
