@@ -19,7 +19,8 @@
       "id": "v4-transfer-15m-fee",
       "computed_fee_asset": 0.01,
       "expected_fee_asset": 0.01,
-      "pass": true
+      "pass": true,
+      "final_krw": 5018502.99
     },
     {
       "id": "v4-mmr-official-vs-2-5",
@@ -32,12 +33,28 @@
     {
       "id": "v4-fx-final-selection",
       "computed": "prior_upbit/successor per rules",
-      "pass": true
+      "pass": true,
+      "scenes": [
+        {
+          "selection": "prior_upbit",
+          "offset": -2,
+          "krw": 139000
+        },
+        {
+          "selection": "successor",
+          "offset": 1,
+          "krw": 150000
+        }
+      ]
     },
     {
       "id": "v4-mdd-pending-included",
       "computed": "pending included in MDD",
-      "pass": true
+      "pass": true,
+      "mdd_pct": [
+        "computed",
+        "rank"
+      ]
     }
   ],
   "code": "jeuni_main.py manage_lev maintenance=notional*0.025; withdrawal fee=2*fx"

@@ -479,6 +479,7 @@ def manage_lev(st, fx):
         mmr = float(tiers[0]["mmr"])  # OKX 공식 유지증거금률 (예: XRP 0.4%)
     except Exception:
         mmr = 0.025  # 확인 불가 시 대체값
+        log_event({"type": "mmr_fallback", "note": "공식 수치 확인 불가·공통값 적용", "checked_at": now().isoformat()})
     maintenance = notional_krw * mmr
     equity_margin = lev["margin"] * (1 + pnl_pct)
     reason = None
