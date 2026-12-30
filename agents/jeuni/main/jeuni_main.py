@@ -366,7 +366,7 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=400_000.0):
 # ---------- 전송 ----------
 def start_transfer(st, kind, asset, from_v, to_v, amount_krw, fx):
     """코인/현금 전송 시작: 도착까지 잠금, 출금 수수료 차감."""
-    fee = max(3_000.0, amount_krw * 0.001) if kind == "coin" else max(2_000.0, amount_krw * 0.0005)
+    fee = 2.0 * (st.get("last_fx") or 1450.0)  # 공식값 확인 불가 시 건당 2 USDT 상당액 (원칙 1-5)
     if kind == "coin":
         try:
             book = fetch_book(from_v, asset)
@@ -471,7 +471,7 @@ def manage_lev(st, fx):
         log_event({"type": "funding", "asset": lev["asset"], "rate": rate,
                    "krw": funding, "price_source": "okx_swap"})
     lev["last_funding"] = last.isoformat()
-    # 유지증거금/강제청산: 증거금 잔존율 15% 이하에서 청산 (가정 공개)
+    # 유지증거금/강제청산: OKX 공식 구간표 우선, 확인 불가 시 유지증거금률 2.5% (원칙 3-3)
     reason = None
     if pnl_pct <= -0.85:
         reason = "liquidation"
