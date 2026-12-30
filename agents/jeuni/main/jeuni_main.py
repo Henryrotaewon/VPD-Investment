@@ -770,7 +770,7 @@ if __name__ == "__main__":
         sys.exit(0)
     if "--once" in sys.argv:
         import fcntl
-        _lock = open(".lock", "w")
+        _lock = open(os.path.join(HERE, ".lock"), "w")
         try:
             fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
