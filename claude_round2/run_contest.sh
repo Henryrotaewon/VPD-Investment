@@ -12,17 +12,22 @@ rm -f "$STOP" "$CUR"
 state() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["bot"]["status"])' "$L/$1/state.json" 2>/dev/null || echo none; }
 check() { [ -f "$L/$1/ledger.jsonl" ] || return 0; python3 claude_round2/audit.py --out "$L/$1" --settings "$SET" --online | cut -c1-600; [ "${PIPESTATUS[0]}" = 0 ] || echo "::error::$1 검산 불일치, audit.json 참고"; }
 push() { for i in $(seq 1 10); do git -C "$L" add -A; git -C "$L" diff --cached --quiet || git -C "$L" commit -qm "본선 장부 $(TZ=Asia/Seoul date '+%F %H:%M KST')"; git -C "$L" rev-parse -q --verify HEAD >/dev/null || return 0; git -C "$L" push -q origin HEAD && return 0; sleep 20; done; echo "::error::장부를 올리지 못함"; return 1; }
-finish() { push || ok=0; echo "again=$1" >> "$GITHUB_OUTPUT"; [ "$ok" = 1 ]; exit; }
+release() { [ -z "$held" ] || python3 claude_round2/handoff.py close --tries "${1:-10}"; }
+finish() { push && release || { ok=0; echo "unsent=1" >> "$GITHUB_OUTPUT"; }; echo "again=$1" >> "$GITHUB_OUTPUT"; [ "$ok" = 1 ]; exit; }      # 못 올려도 다음 작업은 부른다. 다음 작업은 handoff.py open에서 장부를 맞추기 전까지 매매하지 못한다
 ( while sleep 1800; do [ -s "$CUR" ] && check "$(cat "$CUR")"; git fetch -q --depth 1 origin +main:refs/remotes/origin/main 2>/dev/null && ! git diff --quiet HEAD refs/remotes/origin/main -- claude_round2 ':!claude_round2/route_check.json' && { until calm "$(date +%s)"; do sleep 20; done; echo "새 코드로 넘김"; touch "$STOP"; }; done ) & side=$!
 trap 'pkill -P $side 2>/dev/null; kill $side 2>/dev/null' EXIT      # 옆에서 자고 있는 sleep까지 끝내야 작업이 바로 닫힌다
-ok=1
+ok=1; held=; HARD="${HARD:-20100}"
 while :; do
-  left=$((TOTAL - $(date +%s) + begin)); [ "$left" -lt 60 ] && break; [ -e "$STOP" ] && break
+  left=$((TOTAL - $(date +%s) + begin)); { [ "$left" -lt 60 ] || [ -e "$STOP" ]; } && over=1 || over=
+  # 넘기기 전에 원격 장부와 같음을 확인한다. 올리지 못하는 동안에는 넘기지 않고, 장부를 가진 이 작업이 남은 시간까지 계속 지킨다
+  if [ -n "$over" ]; then [ -n "$held" ] && [ $((begin + HARD - $(date +%s))) -gt 420 ] && ! release 2 || break; rm -f "$STOP"; left=300; echo "::warning::장부를 올리지 못해 넘기지 않고 5분 더 돎"; fi
   read -r r to fin < <(python3 claude_round2/rounds.py --root "$L" --settings "$SET") || { ok=0; echo "::error::라운드를 고르지 못함"; sleep 30; continue; }
   [ "$r" = none ] && { echo "본선이 모두 끝남"; finish 0; }
   [ "$to" -gt "${AHEAD:-432000}" ] && { echo "$r 시작까지 $((to / 3600))시간, 예약에 맡김"; finish 0; }
   if [ "$to" -gt "$((left + EDGE))" ]; then echo "$r 시작까지 $((to / 60))분, 기다리며 다음 작업으로 이어 감"; end=$((begin + TOTAL - 60)); while [ "$(date +%s)" -lt "$end" ] && [ ! -e "$STOP" ]; do sleep 20; done; break; fi
   sec=$left; for x in "$to" "$fin"; do [ "$x" -gt "$((left - EDGE / 3))" ] && [ "$x" -le "$((left + EDGE))" ] && sec=$((x + EDGE / 3)); done      # 시작과 종료 시각이 작업을 바꾸는 틈에 걸리면 이 작업이 조금 더 남아 제시간에 처리한다
+  # 매매를 시작하기 전에 앞 작업의 장부가 원격에 모두 있는지 맞추고, 이 작업이 쥠을 올린다. 맞추지 못하면 이 작업은 매매하지 않고 다음 작업이 이어서 맞춘다
+  if [ -z "$held" ]; then python3 claude_round2/handoff.py open --seconds "$((left - 60))" || { ok=0; echo "::error::장부를 맞추지 못해 매매하지 않음"; echo "again=1" >> "$GITHUB_OUTPUT"; exit 1; }; held=1; continue; fi
   echo "$r" > "$CUR"
   python3 claude_round2/bot.py --out "$L/$r" --git "$L" --settings "$SET" --seconds "$sec" --wait "$sec" --stop-file "$STOP" ${EXTRA:-} || { ok=0; echo "::error::봇이 멈춤, 5초 뒤 다시"; sleep 5; continue; }
   s=$(state "$r"); case "$s" in running|none) ;; *) check "$r"; push || ok=0; echo "$r 끝: $s"; : > "$CUR";; esac

@@ -130,8 +130,55 @@ class Marks(Base):
         b = self.make(); self.go(b, 5); self.assertTrue(b.b.s["transit"]); b.flush(); self.mk.t = T0 + 3 * H + 20 * M; self.mk.krw = lambda t: 1345.5 - (t - T0) / M / 1000; c = self.again(b); self.go(c, 1.2); x = [m for m in self.marks() if m["basis"] == "매시 정각"]
         self.assertEqual(sorted(m["status"] for m in x), ["잠정"] * 3 + ["정산 완료"] * 3); self.assertEqual([m["usdtkrw"]["earlier"] for m in x if m["status"] == "정산 완료"], [1, 1, 1]); self.assertEqual(c.m["wait"], []); self.clean()
 
-    def test_a_position_still_open_after_the_end_is_said_so(self):
-        b = self.make(); b.m["end"] = T0 + 2 * H; self.go(b, 60); self.assertTrue(b.m["trade"]); b.flush(); self.mk.t = T0 + 2 * H + 20 * M; c = self.again(b); self.go(c, 3); m = [x for x in self.marks() if x["basis"] == "라운드 종료"]; self.assertEqual(B.ms(m[0]["at_kst"]), T0 + 2 * H); self.assertIn("주최자 확인 필요", m[0]["how"]); self.assertEqual((c.m["status"], c.b.s["pos"]), ("round_finished", {}))
+    def test_a_missed_end_is_never_settled_by_itself(self):
+        """종료 시각의 호가를 놓침: 금액 없는 누락, 실제로 본 시각의 늦은 평가, 종료 뒤 체결 없음, 종료 평가금액은 미확정."""
+        for late in (90_000, 3 * M, 20 * M):
+            with self.subTest(late), tempfile.TemporaryDirectory() as d:
+                self.d = type("D", (), dict(name=d)); end = T0 + 2 * H; b = self.make(lambda m: 100 if m < 118 else 50); b.m["end"] = end; self.go(b, 60); self.assertTrue(b.m["trade"]); b.flush(); n = len(self.kind("swap")); self.mk.t = end + late; c = self.again(b); self.go(c, 3); z = self.marks()
+                e = [x for x in z if x["basis"] == "라운드 종료"]; self.assertEqual([(x["status"], x["equity_krw"], B.ms(x["at_kst"])) for x in e], [("누락", None, end)]); y = [x for x in z if x["basis"] == B.AFTER_END]; self.assertEqual(y[0]["at_kst"], y[0]["time_kst"]); self.assertGreaterEqual(B.ms(y[0]["at_kst"]), end + late); self.assertIn("주최자 확인용", y[0]["how"])
+                self.assertEqual(len(self.kind("swap")), n); self.assertEqual(c.m["status"], "end_unconfirmed"); f = c.briefing(self.mk.t); self.assertEqual((f["equity_krw"], f["return_pct"], f["final_confirmed"]), (None, None, False)); self.assertLess(f["last_observed_krw"], 4e6); self.assertLess(f["max_drawdown_pct"], 10); self.clean()
+                q = [x for x in self.read("daily.jsonl") if B.ms(x["at_kst"]) == end]; self.assertEqual([(x["equity_krw"], x["status"]) for x in q], [(None, "누락")])
+
+    def test_a_position_that_could_not_be_closed_is_valued_with_the_quote_at_the_end(self):
+        b = self.make(close_before_end_s=0); end = b.m["end"] = T0 + 2 * H; self.go(b, 125); m = [x for x in self.marks() if x["basis"] == "라운드 종료"]; q = m[0]["quotes"][KX]; self.assertTrue(end <= B.ms(q["received_kst"]) <= end + 5000); self.assertEqual((m[0]["status"], b.m["status"]), ("확정", "round_finished")); self.assertTrue(b.b.s["pos"]); self.assertEqual(b.m["equity"], m[-1]["equity_krw"]); self.assertTrue(all(x["ms"] < end for x in self.kind("swap"))); self.assertNotIn("final_confirmed", b.briefing(self.mk.t)); self.clean()
+
+    def test_only_a_quote_within_five_seconds_counts_as_the_hour(self):
+        for late, want in ((0, False), (5_000, False), (5_001, True), (90_000, True)):
+            with self.subTest(late), tempfile.TemporaryDirectory() as d:
+                self.d = type("D", (), dict(name=d)); b = self.make(lambda m: 100 if m < 60 else 97); self.go(b, 55); self.assertTrue(b.m["trade"]); x = T0 + H; book = self.mk.book; self.mk.t = x + late
+                def fixed(s): q = book(s); q["recv"] = self.mk.t = max(q["recv"] if late > 5001 else x + late, x + late); q["ts"] = q["recv"] - 100; return q
+                self.mk.book = fixed; b.due_points(self.mk.t); self.mk.book = book; b.desk.take(x, "upbit", self.mk.krw_candles("upbit", x, False)); self.mk.t = max(self.mk.t, x + 3000); b.due_points(self.mk.t); m = [y for y in self.marks() if y["basis"] == "매시 정각"]; self.assertEqual(m[0]["status"] == "누락", want)
+                if want: y = self.marks()[-1]; self.assertEqual(y["basis"], "늦은 평가"); self.assertEqual(y["at_kst"], y["time_kst"]); self.assertGreater(B.ms(y["at_kst"]), x + 5000)
+                else: self.assertEqual(B.ms(m[0]["quotes"][KX]["received_kst"]), x + late)
+                self.clean()
+
+    def test_the_hour_is_taken_before_a_fill_changes_the_position(self):
+        """진입하는 도중에 정각이 지나면, 정각의 평가는 그 앞까지 체결된 수량으로 잰다."""
+        b = self.make()
+        with patch.object(B.Bot, "look", lambda *a: None): self.go(b, 25)
+        self.mk.t = T0 + H - 1_500; b.m["marked"] = T0; book = self.mk.book
+        def thin(s): q = book(s); q["asks"] = [(p, 60.0 + self.mk.seq % 5) for p, _ in q["asks"]]; q["bids"] = [(p, 60_000.0) for p, _ in q["bids"]]; return q
+        self.mk.book = thin; b.enter(X, 1, .05, "시험"); self.go(b, 1)
+        r = self.kind("swap"); before = [x for x in r if x["ms"] < T0 + H]; after = [x for x in r if x["ms"] >= T0 + H]; self.assertTrue(before and after); m = next(x for x in self.marks() if x["basis"] == "매시 정각"); self.assertEqual(m["ledger_n"], before[-1]["n"]); self.assertEqual(B.ms(m["at_kst"]), T0 + H); self.assertNotEqual(m["status"], "누락"); self.clean()
+
+    def test_the_audit_rejects_a_late_quote_written_as_the_hour(self):
+        b = self.make(); self.go(b, 65); m = self.marks(); x = next(y for y in m if y["basis"] == "매시 정각"); self.assertTrue(x["close_prices"]); x["quotes"][KX]["received_kst"] = B.iso(T0 + H + 90_000); self.assertTrue(any("5초 안에" in t for t in audit.check_marks(self.rows(), m, CFG, self.read("fill_fx.jsonl"))[0]))
+
+
+class Rate(Base):
+    def test_no_candle_after_the_reference_time_is_ever_provisional(self):
+        b = self.make(); C = T0 + H; f = lambda k, r: dict(rate=r, source="upbit", candle_close_kst=B.iso(C + k * M)); b.desk.done.clear(); b.desk.prev.clear()
+        b.m["known"], b.fx = [], f(1, 1400.0); x = b.fx_of(C); self.assertEqual((x["rate"], x["candle_close_kst"], x["status"]), (None, None, "잠정"))
+        b.m["known"] = [f(-3, 1300.0), f(1, 1400.0)]; self.assertEqual(b.fx_of(C)["rate"], 1300.0); b.m["known"], b.fx = [], f(0, 1350.0); self.assertEqual(b.fx_of(C)["rate"], 1350.0)
+        b.fx = f(2, 1400.0); b.desk.done = {C - 5 * M: dict(f(-5, 1290.0), received_ms=C), C + M: dict(f(1, 1410.0), received_ms=C + M)}; self.assertEqual(b.fx_of(C)["rate"], 1290.0)
+
+    def test_dollars_without_any_earlier_candle_wait_for_the_record(self):
+        """기준시각 전의 분봉을 하나도 모르면 뒤의 환율로 재지 않고, 업비트 기록에서 정해질 때까지 기다렸다 확정한다."""
+        b = self.make(); self.go(b, 50); x = T0 + H; self.mk.t = x + 1000; b.take(self.mk.t); b.m["known"] = []; b.desk.done.clear(); b.desk.prev.clear(); b.desk.alts.clear(); b.fx = dict(rate=1400.0, source="upbit", candle_close_kst=B.iso(x + M)); self.mk.t = x + 4000; n = len(self.marks()); b.due_points(self.mk.t); self.assertEqual(len(self.marks()), n)
+        self.mk.krw = lambda t: 1345.5 if t <= x else 1400.0; self.go(b, 12); m = [y for y in self.marks() if y["basis"] == "매시 정각"]; self.assertEqual(B.ms(m[0]["at_kst"]), x); self.assertTrue(m[0]["usdtkrw"]["rate"]); self.assertEqual(m[0]["status"], "확정"); self.clean()
+
+
+class MarksMore(Base):
 
     def test_unpushed_ledger_lines_go_out_within_half_a_minute(self):
         """작업 컴퓨터가 사라져도 거래 줄을 잃지 않게, 올리지 못한 줄이 있으면 300초를 기다리지 않는다."""

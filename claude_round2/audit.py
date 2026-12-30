@@ -24,7 +24,7 @@ def audit(rows, cfg, window=None):
         if r["ms"] < last_t - 5000: no("시각이 거꾸로 감")
         if i == 1 and k != "deposit": no("시작 자금 줄로 시작하지 않음")
         if window and r["ms"] < window[0]: no("라운드 시작 전의 줄")
-        if window and r["ms"] >= window[1] and k in ("spot", "swap", "transfer_out") and not r.get("reduce_only"): no("라운드 종료 뒤의 새 거래")
+        if window and r["ms"] >= window[1] and k in ("spot", "swap", "transfer_out"): no("라운드 종료 뒤의 새 거래")
         last_t = max(last_t, r["ms"])
         if k in ("spot", "swap"):
             got = sum(x[2] for x in r["levels"]); cash = sum(x[0] * x[2] for x in r["levels"]); up = r["side"] == "buy"; q = r["quote"]
@@ -167,8 +167,12 @@ def check_marks(rows, marks, cfg, fills=()):
         eq = max(0.0, krw + max(0.0, usdt) * fx * out)
         if abs(eq - m["equity_krw"]) > 1: bad.append(f"평가 {i}번째 줄: {m['equity_krw']}원, 다시 계산 {eq:.1f}원")
         no = lambda t: bad.append(f"평가 {i}번째 줄: {t}"); st = m.get("status", "확정"); at = ms(m["at_kst"])
+        if fixed and m["basis"] in ("매시 정각", "07:30", "라운드 종료"):      # 정한 시각의 평가: 들고 있던 포지션마다 그 시각부터 5초 안에 받은 실제 호가
+            for key in m["close_prices"]:
+                q = m["quotes"].get(key)
+                if not q or not at <= ms(q["received_kst"]) <= at + 5_000: no("정한 시각부터 5초 안에 받은 호가가 아닌데 그 시각의 평가로 적음")
         if "settles" not in m:
-            p = dict(first=m, state=st, vals=[eq], count=m["basis"] != "07:30" or bool(c.get("mdd_include_0730"))); pts.append(p); by[i] = p
+            p = dict(first=m, state=st, vals=[eq], count=m["basis"] != "늦은 평가 (종료 뒤)" and (m["basis"] != "07:30" or bool(c.get("mdd_include_0730")))); pts.append(p); by[i] = p
             if fixed and m.get("no") != i: no("번호가 다름")
             if fixed and st not in ("확정", "잠정"): no(f"처음부터 '{st}'일 수 없음")
         else:
