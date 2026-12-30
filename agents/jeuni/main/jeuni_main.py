@@ -264,7 +264,7 @@ def equity(st, fx=None):
     return total
 
 
-def record_equity(st, fx=None):
+def record_equity(st, fx=None, kind=None):
     if fx is None:
         try:
             fx, src = usdt_krw_eval(on_wait=lambda: manage_lev(st, None))
@@ -280,11 +280,18 @@ def record_equity(st, fx=None):
         st["last_0730_snapshot"] = now().date().isoformat()
         log_event({"type": "equity_snapshot", "kind": "daily_0730", "equity": eq,
                    "mdd_pct": st["mdd_pct"]})
+    if kind:
+        log_event({"type": "equity_snapshot", "kind": kind, "equity": eq,
+                   "mdd_pct": st["mdd_pct"], "fx_usdt_krw": fx,
+                   "peak_equity": st["peak_equity"],
+                   "drawdown_pct": (st["peak_equity"]-eq)/st["peak_equity"]*100 if st["peak_equity"] else 0})
     hour_key = now().strftime("%Y-%m-%dT%H")
     if st.get("last_hourly_snapshot") != hour_key:
         st["last_hourly_snapshot"] = hour_key
         log_event({"type": "equity_snapshot", "kind": "hourly", "equity": eq,
-                   "mdd_pct": st["mdd_pct"]})
+                   "mdd_pct": st["mdd_pct"], "fx_usdt_krw": fx,
+                   "peak_equity": st["peak_equity"],
+                   "drawdown_pct": (st["peak_equity"]-eq)/st["peak_equity"]*100 if st["peak_equity"] else 0})
     return eq
 
 
@@ -510,6 +517,7 @@ def manage_lev(st, fx):
         lev["margin"] -= funding if lev["side"] == "long" else -funding
         st["fees_paid"] += abs(funding)
         last = ft
+        lev["last_funding"] = last.isoformat()
         log_event({"type": "funding", "asset": lev["asset"], "rate": rate,
                    "funding_time": ft.isoformat(), "krw": funding,
                    "price_source": "okx_funding_rate_history"})
@@ -821,12 +829,16 @@ if __name__ == "__main__":
             sys.exit(0)
         if now() >= datetime.fromisoformat(st["ends_at"]):
             if st.get("status") != "finished":
+                st["status"] = "finished"
                 try:
-                    record_equity(st)
+                    record_equity(st, kind="end")
                 except Exception as e:
                     log_event({"type": "end_eval_missing", "error": str(e)[:200]})
             st["status"] = "finished"
             save_state(st)
+            _j = os.path.join(HERE, f"journal_{ROUND}.json")
+            if os.path.exists(_j):
+                os.remove(_j)
             print(json.dumps(report(st), ensure_ascii=False))
             sys.exit(0)
         st["status"] = "running"
