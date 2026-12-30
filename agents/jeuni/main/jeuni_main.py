@@ -567,7 +567,7 @@ def step(st):
         target_end = now().replace(tzinfo=None, second=0, microsecond=0)
         deadline = now().replace(second=0, microsecond=0).timestamp() + 60
         while _t.time() < deadline:
-            if on_wait: on_wait()
+            manage_lev(st, None)
             _t.sleep(5)
             try:
                 fx = usdt_krw(target_end); break  # 같은 고정 분봉만 재수신
