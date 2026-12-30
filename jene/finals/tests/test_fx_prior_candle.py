@@ -3,8 +3,10 @@
 """
 2026-12-30 12:51 KST 주최자 확정(매매원칙 3-4 재변경) 시험 — '앞선 분봉'으로 보류 없이 확정.
 
-- 매매 체결: 원래 분봉을 60초 안에 받지 못하면 **업비트 기록**의 앞선 분봉(원래 분봉보다 먼저 끝난
-  업비트 KRW-USDT 1분봉 가운데 가장 최근 것) 종가를 쓴다. 각자 마지막으로 받은 값(로컬 캐리)이 아니라
+- 매매 체결: (2026-12-30 주최자 수정) 60초 유예 안에는 앞선 분봉으로 조기 확정하지 않고 잠정(PROVISIONAL·
+  placeholder)으로 두며(매매·청산 계속), 60초 안 원래 분봉이 오면 그 종가로, 60초를 넘겨도 안 오면 그때 비로소
+  **업비트 기록**의 앞선 분봉(원래 분봉보다 먼저 끝난 업비트 KRW-USDT 1분봉 가운데 가장 최근 것) 종가로
+  append-only fx_trade_settlement 정산 줄에서 FINAL 확정한다. 각자 마지막으로 받은 값(로컬 캐리)이 아니라
   업비트 기록이 기준이며 받는 기한은 없다. 뒤에 나온 분봉(k>=1)·평가 5분 예외 분봉은 계속 거부.
 - 평가: 원래 분봉(k=0) → 이어지는 1분봉 5개(k=1..5) 순서는 그대로 두고, 모두 못 받으면 보류(PENDING_HOLD)
   하지 않고 앞선 분봉 종가로 FINAL 확정(잠정 평가금액은 순위용 MDD 포함, audit.py 통과).
@@ -285,44 +287,75 @@ class PriorCandleEngineTest(unittest.TestCase):
         now = T_REF + timedelta(seconds=5)
         primary = E.get_fx(md, state, now)                        # 원래 분봉 미수신 → None
         self.assertIsNone(primary)
+        # 2026-12-30 주최자 수정: 60초 유예 안(+5초)에는 앞선 분봉으로 조기 확정하지 않는다.
+        # 매매는 계속하되 환산은 잠정(PROVISIONAL·placeholder·fx_prior_fallback_used=false),
+        # 자리값으로만 업비트 기록의 앞선 분봉(1341)을 참고한다(로컬 마지막 값 9999 가 아니다).
         fx, ok = E.trade_fx_for(state, primary, now, md=md)
-        self.assertTrue(ok)
-        self.assertEqual(fx["fx_status"], FX_FINAL)
-        self.assertEqual(fx["fx_candle_slot"], "prior_upbit")
-        self.assertEqual(fx["fx_candle_offset_min"], -2)
-        self.assertTrue(fx["fx_prior_fallback_used"])
+        self.assertTrue(ok)                                        # 매매·청산 비차단 계속
+        self.assertEqual(fx["fx_status"], FX_PROVISIONAL)
+        self.assertEqual(fx["fx_candle_slot"], "placeholder")
+        self.assertFalse(fx["fx_prior_fallback_used"])
         self.assertAlmostEqual(fx["fx_krw"], 1341.0)              # 9999 가 아니다
-        self.assertEqual(fx["fx_candle_end_ms"], R - 2 * MIN)
-        self.assertIsNone(fx["fx_hold_deadline_ms"])             # 앞선 분봉은 받는 기한이 없다(5분 기한을 붙이지 않는다)
+        self.assertEqual(fx["fx_ref_ms"], R)                      # 기준시각 09:00:00
+        self.assertEqual(fx["fx_hold_deadline_ms"], R + MIN)      # 60초 기한 09:01:00
+        self.assertEqual((fx["fx_evidence"] or {}).get("placeholder_kind"), "prior_upbit_reference")
         core.validate_trade_fx(fx)
-        # 이 환율로 현물 매수 체결 → 원장 줄에 어느 분봉을 썼는지 남는다
+        # 이 잠정 환율로 현물 매수 체결 → 원장 줄에 잠정 표시를 남긴다(확정 분봉 사칭 금지)
         b = Book(ledger=Ledger(None))
         b.deposit("upbit", "KRW", 1_000_000, T_REF - timedelta(hours=1))
         qs = QuoteBook()
         qs.put(make_quote("upbit", "KRW-X", "spot", [[100.0, 1_000_000]], [[99.9, 1_000_000]],
                           ts_ms(now), ts_ms(now), seq=1))
         row = b.spot_buy("upbit", "KRW-X", 1.0, qs, now, fx, now_ms=ts_ms(now))
-        self.assertEqual(row["fx_status"], FX_FINAL)
-        self.assertEqual(row["fx_candle_slot"], "prior_upbit")
-        self.assertEqual(row["fx_candle_offset_min"], -2)
-        self.assertTrue(row["fx_prior_fallback_used"])
-        self.assertEqual(row["fx_candle_start_ms"], ts_ms("2027-01-03T08:57:00+09:00"))
-        self.assertEqual(row["fx_candle_end_ms"], ts_ms("2027-01-03T08:58:00+09:00"))
+        self.assertEqual(row["fx_status"], FX_PROVISIONAL)
+        self.assertEqual(row["fx_candle_slot"], "placeholder")
+        self.assertFalse(row["fx_prior_fallback_used"])
+        self.assertEqual(row["fx_ref_ms"], R)
+        self.assertEqual(row["fx_hold_deadline_ms"], R + MIN)
         self.assertEqual(row["fx_primary_candle_start_ms"], R - MIN)
         self.assertEqual(row["fx_primary_candle_end_ms"], R)
+        state["fx_trade_holds"] = []
+        self.assertEqual(E._register_missing_trade_holds(b, state, now), 1)
+        aud0 = finals_audit.audit_rows(b.ledger.rows)
+        self.assertTrue(aud0["ok"], aud0["errors"])
+        self.assertEqual(aud0["provisional_trades_unsettled"], [row["seq"]])
+        # 09:01:01 (60초 기한 경과) → 그때 비로소 업비트 기록의 앞선 분봉(08:57~08:58=1341, offset -2)으로 FINAL 정산
+        out = E.settle_fx_trade_holds(md, b, state, T_REF + timedelta(seconds=61))
+        self.assertEqual(len(out), 1)
+        s = out[0]
+        self.assertEqual(s["fx_status"], FX_FINAL)
+        self.assertEqual(s["fx_candle_slot"], "prior_upbit")
+        self.assertEqual(s["fx_candle_offset_min"], -2)
+        self.assertTrue(s["fx_prior_fallback_used"])
+        self.assertAlmostEqual(s["fx_krw"], 1341.0)
+        self.assertEqual(s["fx_candle_start_ms"], ts_ms("2027-01-03T08:57:00+09:00"))
+        self.assertEqual(s["fx_candle_end_ms"], ts_ms("2027-01-03T08:58:00+09:00"))
+        self.assertEqual(s["fx_primary_candle_start_ms"], R - MIN)
+        self.assertEqual(s["fx_primary_candle_end_ms"], R)
+        self.assertEqual(state["fx_trade_holds"], [])
         aud = finals_audit.audit_rows(b.ledger.rows)
         self.assertTrue(aud["ok"], aud["errors"])
+        self.assertEqual(aud["fx_trade_prior_settled"], [row["seq"]])
 
-    def test_trade_without_any_prior_keeps_placeholder_and_blocks_new_entry_only(self):
+    def test_trade_without_any_prior_keeps_provisional_placeholder_and_keeps_trading(self):
         md = FakeMD(_rows(("2027-01-03T09:00:00+09:00", 1355.0)))     # 뒤 분봉뿐, 앞선 분봉 없음
         state = {"last_final_fx": {"fx_krw": 1347.0, "fx_candle_slot": "primary",
                                    "fx_candle_offset_min": 0}}
         now = T_REF + timedelta(seconds=5)
         fx, ok = E.trade_fx_for(state, None, now, md=md)
-        self.assertFalse(ok)
+        self.assertTrue(ok)                                        # 매매를 멈추지 않는다(60초 유예 잠정)
         self.assertEqual(fx["fx_status"], FX_PROVISIONAL)
         self.assertEqual(fx["fx_candle_slot"], "placeholder")
-        self.assertAlmostEqual(fx["fx_krw"], 1347.0)              # 자리값(확정 아님)
+        self.assertFalse(fx["fx_prior_fallback_used"])
+        self.assertAlmostEqual(fx["fx_krw"], 1347.0)              # 자리값(직전 FINAL, 확정 아님)
+        self.assertEqual(fx["fx_hold_deadline_ms"], R + MIN)
+        self.assertEqual((fx["fx_evidence"] or {}).get("placeholder_kind"), "last_final_reference")
+        # 60초가 지나도 앞선 분봉조차 없으면 확정하지 않고 보류를 유지한다(뒤 분봉을 쓰지 않는다).
+        # 이 경로는 옛 기준시각을 넘긴 직접 호출에서만 생긴다.
+        fx_exp, ok_exp = E.trade_fx_for(state, None, T_REF + timedelta(seconds=61), md=md, ref_ms=R)
+        self.assertFalse(ok_exp)
+        self.assertEqual(fx_exp["fx_status"], FX_PROVISIONAL)
+        self.assertEqual(fx_exp["fx_candle_slot"], "placeholder")
 
     def test_eval_keeps_order_primary_then_5_then_prior(self):
         """원래 분봉 미수신 → 평가는 앞선 분봉으로 바로 가지 않고 k=1..5 를 5분간 먼저 본다."""

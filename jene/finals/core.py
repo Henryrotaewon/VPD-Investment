@@ -27,9 +27,13 @@ Jene 본선 엔진 — 계산 커널 (회계·호가 체결·원장·MDD)  · PA
         이어지는 1분봉 5개(각 봉 종료 뒤 60초, 최대 +360초) 중 가장 빠른 유효 수신 분봉으로 확정하고 어느 분봉을 썼는지
         원장에 적는다. 매매 체결·펀딩·강제청산 환산에는 이 예외·기준시각 뒤 분봉을 절대 쓰지 않는다(validate_trade_fx).
         주최자 확정 2026-12-30 12:51 KST(매매원칙 3-4 재변경): 분봉이 없어도 보류(PENDING_HOLD)하지 않고 금액을 확정한다.
-        매매 체결은 원래 분봉을 60초 안에 못 받으면 '앞선 분봉'(원래 분봉보다 먼저 끝난 업비트 KRW-USDT 1분봉 가운데
-        가장 최근 것, 업비트 기록 기준, 받는 기한 없음)의 종가를 쓰고, 평가는 원래 분봉 → 이어지는 5개 → 앞선 분봉 순서로
-        확정한다. 뒤에 나온 분봉은 지금처럼 쓸 수 없다(fx_candle_slot=prior_upbit·fx_candle_offset_min<0·fx_prior_fallback_used).
+        매매 체결은 원래 분봉이 아직 없고 60초 유예 안이면 매매를 멈추지 않고 환산금액만 잠정(PROVISIONAL ·
+        fx_candle_slot=placeholder · fx_prior_fallback_used=false)으로 두고(state.fx_trade_holds), 60초 안 원래 분봉이 오면
+        그 종가로, 기한을 넘기면 그때 비로소 업비트 기록의 앞선 분봉(원래 분봉보다 먼저 끝난 업비트 KRW-USDT 1분봉 가운데
+        가장 최근 것, 받는 기한 없음)으로 fx_trade_settlement append-only 정산 줄에서 FINAL 확정한다(확정 후 불변).
+        잠정→확정 시 KRW/USDT 잔고는 그대로이고, 환율에 따라 원화 환산액이 바뀌는 통계(realized_krw·funding_krw)만
+        차액(krw_adjustment)을 더해 맞춘다. 평가는 원래 분봉 → 이어지는 5개 → 앞선 분봉 순서로 확정한다.
+        뒤에 나온 분봉은 지금처럼 쓸 수 없다(fx_candle_slot=prior_upbit·fx_candle_offset_min<0·fx_prior_fallback_used).
 
 숫자 규칙: 중간 계산은 반올림하지 않는다(부동소수 그대로). 계약 수는 주문 단위(lotSz)로 내림(절사).
 원장·평가 표시만 원 단위로 반올림한다(원 단위 오차 ≤ 1원).
@@ -62,6 +66,8 @@ FX_GRACE_MS = 60_000       # 회람 ③ USDT/KRW 고정 1분봉 수신·정산 �
 FX_FINAL = "FINAL"
 FX_PROVISIONAL = "PROVISIONAL"
 FX_PENDING_HOLD = "PENDING_HOLD"
+FX_PLACEHOLDER_SLOT = "placeholder"      # 매매 체결 환산 잠정(PROVISIONAL) 자리값 슬롯 (분봉 확정 아님)
+FX_TRADE_SETTLEMENT = "fx_trade_settlement"   # 잠정 매매 체결 환산의 append-only FINAL 정산 줄
 FX_CARRY_LAST_FINAL = "CARRY_LAST_FINAL"   # (구버전 원장 호환) 12:51 변경 전 직전 FINAL 환율 캐리 표시 — 새로 생성하지 않는다
 # 2026-12-30 11:06 KST 주최자 확정(매매원칙 3-4 평가의 5분 예외): 평가에 한해 원래 분봉을 60초 안에
 # 못 받으면 이어지는 1분봉 5개를 쓴다. 다섯 번째 봉 종료 뒤 60초(기준시각 + 360초)가 전체 기한이다.
@@ -103,6 +109,10 @@ def validate_trade_fx(fx_info) -> None:
     2026-12-30 12:51 KST 주최자 확정(매매원칙 3-4): 원래 분봉(offset 0)을 60초 안에 못 받으면
     '앞선 분봉'(원래 분봉보다 먼저 끝난 업비트 1분봉 중 가장 최근, offset<0 · slot=prior_upbit)을
     쓰는 것은 허용한다. 뒤에 나온 분봉(offset>0 · eval_fallback · 원래 분봉 종료 이후 완료 봉)은 계속 거부한다.
+
+    2026-12-30 주최자 수정(매매 체결 60초 유예 잠정 처리): 60초 유예가 끝나기 전 원래 분봉이 아직 없으면
+    매매는 계속하되 환산은 잠정(PROVISIONAL · fx_candle_slot=placeholder · fx_prior_fallback_used=false)으로만
+    기록한다. 잠정 자리값이 확정(FINAL) 분봉을 사칭하지 못하도록 slot=placeholder 를 요구한다.
     """
     if not isinstance(fx_info, dict):
         return
@@ -132,6 +142,34 @@ def validate_trade_fx(fx_info) -> None:
         if slot == "prior_upbit" and int(end) > bucket - 60_000:
             raise Reject("PRIOR_CANDLE_NOT_BEFORE_PRIMARY",
                          {"fx_candle_end_ms": end, "primary_bucket_ms": bucket})
+    if (fx_info.get("fx_status") or FX_FINAL) == FX_PROVISIONAL:
+        # 잠정 자리값은 반드시 placeholder 슬롯 — 확정 분봉(primary/prior)이나 앞선 분봉 표시를 달 수 없다.
+        if slot != FX_PLACEHOLDER_SLOT or fx_info.get("fx_prior_fallback_used") is True:
+            raise Reject("PROVISIONAL_SLOT_REQUIRED",
+                         {"fx_candle_slot": slot, "fx_prior_fallback_used": fx_info.get("fx_prior_fallback_used")})
+        if off is not None and int(off) != 0:
+            raise Reject("PROVISIONAL_SLOT_REQUIRED", {"fx_candle_offset_min": off})
+
+
+def trade_fx_krw_exposure(row: dict) -> tuple[float, str | None]:
+    """매매 체결·펀딩·강제청산 줄 가운데 환율에 따라 원화 환산액이 바뀌는 금액(USDT 기준, 부호 포함)과
+    해당 원화 통계 이름을 돌려준다.
+
+    - swap_close: realized_usdt × fx → totals.realized_krw (실현손익)
+    - liquidation: -lost_usdt × fx → totals.realized_krw (강제청산 손실)
+    - funding: amount_usdt × fx → totals.funding_krw (펀딩 수취/지급)
+    - spot_buy/spot_sell(KRW 시장)·swap_open(증거금은 USDT 그대로): 환율이 원화 잔고·통계를 바꾸지 않는다(0).
+    KRW 현금 자체는 어떤 체결에서도 바뀌지 않으므로, 잠정→확정 정산은 위 원화 통계만 차액만큼 조정한다.
+    """
+    t = row.get("type")
+    k = row.get("trade_kind")
+    if t == "trade" and k == "swap_close":
+        return float(row.get("realized_usdt") or 0.0), "realized_krw"
+    if t == "liquidation":
+        return -float(row.get("lost_usdt") or 0.0), "realized_krw"
+    if t == "funding":
+        return float(row.get("amount_usdt") or 0.0), "funding_krw"
+    return 0.0, None
 
 
 def _trade_fx_fields(fx_info) -> dict:
@@ -150,6 +188,8 @@ def _trade_fx_fields(fx_info) -> dict:
             "fx_candle_offset_min": fx_info.get("fx_candle_offset_min"),
             "fx_eval_exception_used": bool(fx_info.get("fx_eval_exception_used") or False),
             "fx_prior_fallback_used": bool(fx_info.get("fx_prior_fallback_used") or False),
+            "fx_hold_deadline_ms": fx_info.get("fx_hold_deadline_ms"),
+            "fx_grace_ok": fx_info.get("fx_grace_ok"),
             "fx_status": fx_info.get("fx_status") or FX_FINAL,
             "fx_evidence": fx_info.get("fx_evidence"),
         })
@@ -1282,6 +1322,80 @@ class Book:
             note=note or f"유예 {FX_GRACE_MS // 1000}초 초과 — 고정 1분봉 미확보, 잠정 보류(PENDING_HOLD) — 잠정 평가금액은 순위용 MDD에 포함(늦은 분봉 소급 적용 안 함)",
             **extra_hold)
 
+    def settle_fx_trade_hold(self, target_seq: int, now: datetime | str, fx_info: dict, note: str = "") -> dict:
+        """잠정(PROVISIONAL) 매매 체결·펀딩·강제청산 줄의 환율을 append-only 정산 줄로 확정한다.
+
+        2026-12-30 주최자 수정(매매 체결 60초 유예 잠정 처리):
+        - 대상 줄(type trade/funding/liquidation · fx_status=PROVISIONAL)은 고치지 않는다.
+        - 확정(FINAL) 분봉(원래 분봉 offset 0 · 60초 안 수신, 또는 60초 초과 뒤 업비트 기록의 앞선 분봉)으로
+          환율만 확정하고, 환율에 따라 원화 환산액이 바뀌는 통계(realized_krw·funding_krw)만 차액을 더해 맞춘다.
+          KRW/USDT/코인/증거금 잔고는 잠정 시점에 이미 정확히 반영되어 있어 바꾸지 않는다(현물 KRW 시장·선물 증거금은
+          USDT 그대로 · 평가금액은 별도 스냅샷 정산 fx_settlement 가 담당한다).
+        - 이미 fx_trade_settlement 가 있는 대상은 다시 정산하지 않는다(확정 후 불변 → Reject FX_TRADE_ALREADY_SETTLED).
+        """
+        target = None
+        if self.ledger is not None:
+            for r in self.ledger.rows:
+                if int(r.get("seq", -1)) == int(target_seq):
+                    target = r
+                    break
+        if target is None or target.get("type") not in ("trade", "funding", "liquidation"):
+            raise Reject("FX_TRADE_HOLD_TARGET_NOT_FOUND", {"target_seq": int(target_seq)})
+        if (target.get("fx_status") or FX_FINAL) != FX_PROVISIONAL:
+            raise Reject("FX_TRADE_HOLD_TARGET_NOT_PROVISIONAL",
+                         {"target_seq": int(target_seq), "fx_status": target.get("fx_status")})
+        if self.ledger is not None and any(
+                r.get("type") == FX_TRADE_SETTLEMENT and int(r.get("target_seq", -1)) == int(target_seq)
+                for r in self.ledger.rows):
+            raise Reject("FX_TRADE_ALREADY_SETTLED", {"target_seq": int(target_seq)})
+        meta = self._fx_meta(fx_info)
+        if (meta.get("fx_status") or "") != FX_FINAL:
+            raise Reject("FX_TRADE_SETTLEMENT_NOT_FINAL",
+                         {"target_seq": int(target_seq), "fx_status": meta.get("fx_status")})
+        prov_fx = float(target.get("fx_krw") or 0.0)
+        final_fx = float(meta.get("fx_krw") or 0.0)
+        exposure_usdt, stat = trade_fx_krw_exposure(target)
+        krw_before = exposure_usdt * prov_fx
+        krw_after = exposure_usdt * final_fx
+        adj = krw_after - krw_before
+        if stat:
+            self.state["totals"][stat] = float(self.state["totals"].get(stat, 0.0)) + adj
+        self.state["totals"]["fx_trade_krw_adjustment"] = float(
+            self.state["totals"].get("fx_trade_krw_adjustment", 0.0)) + adj
+        ref_ms = meta.get("fx_ref_ms") if meta.get("fx_ref_ms") is not None else target.get("fx_ref_ms")
+        deadline = target.get("fx_hold_deadline_ms") or (
+            int(ref_ms) + FX_GRACE_MS if ref_ms is not None else None)
+        off = meta.get("fx_candle_offset_min")
+        slot = meta.get("fx_candle_slot") or (
+            "prior_upbit" if is_prior_fx(meta) else "primary")
+        prior = is_prior_fx(meta)
+        if prior:
+            def_note = (f"매매 체결 seq {target_seq} 환산 정산 완료 — 60초 유예 초과, 업비트 기록의 앞선 분봉 "
+                        f"offset {off} ({slot}) 종가")
+        else:
+            def_note = f"매매 체결 seq {target_seq} 환산 정산 완료 — 60초 유예 안 원래 분봉 종가(offset 0)"
+        return self._row(
+            FX_TRADE_SETTLEMENT, now, target_seq=int(target_seq), target_type=target.get("type"),
+            target_trade_kind=target.get("trade_kind"), target_ts_kst=target.get("ts_kst"),
+            target_symbol=target.get("symbol"),
+            fx_status=FX_FINAL, fx_krw=final_fx, fx_provisional_krw=prov_fx,
+            fx_source=meta.get("fx_source") or meta.get("source"),
+            fallback=bool(meta.get("fallback") or False),
+            fx_ref_ms=ref_ms, fx_recv_ms=meta.get("fx_recv_ms"),
+            fx_candle_start_ms=meta.get("fx_candle_start_ms"), fx_candle_end_ms=meta.get("fx_candle_end_ms"),
+            fx_primary_candle_start_ms=meta.get("fx_primary_candle_start_ms"),
+            fx_primary_candle_end_ms=meta.get("fx_primary_candle_end_ms"),
+            fx_candle_slot=slot, fx_candle_offset_min=off,
+            fx_eval_exception_used=False,
+            fx_prior_fallback_used=bool(meta.get("fx_prior_fallback_used") or prior),
+            fx_grace_ok=bool(meta.get("fx_grace_ok") or False),
+            fx_hold_deadline_ms=deadline, fx_grace_deadline_ms=deadline, fx_settled_ms=ts_ms(now),
+            fx_evidence=meta.get("fx_evidence"),
+            krw_stat=stat, exposure_usdt=round(exposure_usdt, 10),
+            krw_before=round(krw_before, 6), krw_after=round(krw_after, 6),
+            krw_adjustment=round(adj, 6),
+            balances_after=self.balances_view(), note=note or def_note)
+
 
 # --------------------------------------------------------------------------
 # 예비 엔진과의 호환: 'isolated' 공식 강제청산가 함수 export
@@ -1289,6 +1403,7 @@ class Book:
 __all__ = [
     "KST", "FEE_RATES", "EXTRA_RATE", "LEVEL_FRACTION", "ENTRY_MAX_AGE_MS", "ARB_SIMULTANEITY_MS",
     "FX_GRACE_MS", "FX_FINAL", "FX_PROVISIONAL", "FX_PENDING_HOLD", "FX_CARRY_LAST_FINAL",
+    "FX_PLACEHOLDER_SLOT", "FX_TRADE_SETTLEMENT", "trade_fx_krw_exposure",
     "FX_EVAL_FALLBACK_CANDLES", "FX_EVAL_WINDOW_MS", "FX_EVAL_POLICY", "FX_META_KEYS",
     "FX_PRIOR_SLOTS", "FX_PRIOR_POLICY", "is_prior_fx",
     "fx_eval_window_end_ms", "validate_trade_fx", "snapshot_equity", "arb_pair_check",

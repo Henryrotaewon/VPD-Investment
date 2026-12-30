@@ -22,6 +22,13 @@ Jene 본선 원장 감사기 (교차 감사·자체 검산용)
   fx_candle_slot=prior_upbit · fx_candle_offset_min <= -1 (= (봉 종료 - 기준 분 경계)/60000) · fx_prior_fallback_used=true ·
   fx_candle_end_ms <= 기준 분 경계 - 60000, fx_recv_ms 제한 없음. 매매 체결 줄에도 같은 앞선 분봉은 허용하되
   offset>0·eval_fallback·원래 분봉 종료 이후에 끝난 봉(뒤에 나온 분봉)은 계속 오류다. fx_prior_settled 로 목록 공개.
+- 매매 체결 60초 유예 잠정 처리(2026-12-30 주최자 수정): 60초 유예 안에 원래 분봉이 아직 없으면 매매 체결·펀딩·
+  강제청산 줄은 fx_status=PROVISIONAL · fx_candle_slot=placeholder · fx_prior_fallback_used=false · fx_hold_deadline_ms=
+  fx_ref_ms+60000(60초 기한)으로 남고, 앞선 분봉으로 조기 확정하면 오류다. 매 회차 settle_fx_trade_holds 가 남기는
+  fx_trade_settlement 줄로만 FINAL 확정한다 — 60초 유예 안 원래 분봉(primary·offset 0·fx_grace_ok=true·fx_recv_ms≤기한
+  ·fx_settled_ms≤기한), 또는 60초 초과 뒤에만 업비트 기록의 앞선 분봉(prior_upbit·offset<0·fx_prior_fallback_used=true·
+  fx_settled_ms>기한). 같은 target_seq 를 두 번 정산하면 확정 후 불변 위반 오류다. krw_adjustment(환율에 따른 원화 통계
+  차액)도 검증한다. 결과에 fx_trade_settled·fx_trade_prior_settled·provisional_trades_unsettled 를 남긴다.
 - 60초 안에 FINAL 정산된 잠정 스냅샷은 같은 평가 포인트의 금액이 확정 환율 값으로 바뀐다(새 포인트 아님).
 - 보류·잠정 스냅샷은 held_snapshots(목록) · held_snapshot_count · pending_hold_count 로 투명 공개한다.
 
@@ -47,7 +54,8 @@ if str(HERE) not in sys.path:
 
 from core import (Ledger, to_kst, ts_ms, snapshot_equity, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD,
                   FX_GRACE_MS, FX_EVAL_FALLBACK_CANDLES, FX_EVAL_POLICY, fx_eval_window_end_ms,
-                  FX_PRIOR_SLOTS, is_prior_fx)  # noqa: E402
+                  FX_PRIOR_SLOTS, FX_PLACEHOLDER_SLOT, FX_TRADE_SETTLEMENT, trade_fx_krw_exposure,
+                  is_prior_fx)  # noqa: E402
 
 
 def _bal(venues: dict, venue: str, asset: str) -> float:
@@ -107,6 +115,9 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
     pending_hold: list[int] = []
     fx_settled: list[int] = []
     fx_prior_settled: list[int] = []   # 2026-12-30 12:51 KST: 앞선 분봉(업비트 기록)으로 FINAL 정산한 seq
+    fx_trade_settled: list[int] = []          # 60초 유예 잠정 매매 체결 환산을 FINAL 정산한 매매 줄 seq
+    fx_trade_prior_settled: list[int] = []    # 그 가운데 60초 초과 뒤 앞선 분봉으로 정산한 seq
+    trade_holds: dict[int, dict] = {}         # 잠정(PROVISIONAL) 매매 체결·펀딩·강제청산 줄 (seq → row)
     held: dict[int, dict] = {}       # 잠정·보류 스냅샷 (순위용 MDD 포함 — 명시 공개용)
     mdd_chain: list[dict] = []       # 순위용 MDD 사슬: {"seq", "eq", "fx_status"}
     mdd_states: list[tuple[float, float, float]] = []
@@ -119,6 +130,13 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
         # 2026-12-30 12:51 KST(매매원칙 3-4): 원래 분봉을 60초 안에 못 받으면 업비트 기록의 '앞선 분봉'
         # (원래 분봉보다 먼저 끝난 1분봉 중 가장 최근, offset<0 · slot=prior_upbit, 받는 기한 없음)은 허용한다.
         if t in ("trade", "funding", "liquidation"):
+            # 2026-12-30 주최자 수정(매매 체결 60초 유예 잠정 처리):
+            # - 60초 유예 안에 원래 분봉이 아직 없으면 매매는 계속하되 체결 줄은 fx_status=PROVISIONAL·
+            #   fx_candle_slot=placeholder·fx_prior_fallback_used=false 로 남긴다(앞선 분봉으로 조기 확정 금지).
+            # - 그 확정은 60초 유예 안 원래 분봉(primary · offset 0) 또는 60초 초과 뒤 앞선 분봉(prior_upbit ·
+            #   offset<0)으로 append-only fx_trade_settlement 정산 줄에서만 남긴다.
+            # 평가 5분 예외·기준시각 이후(뒤에 나온) 분봉은 계속 오류다.
+            st_tr = r.get("fx_status") or FX_FINAL
             if r.get("fx_eval_exception_used") is True or r.get("fx_candle_slot") == "eval_fallback":
                 errors.append(f"seq {r.get('seq')}: 매매 체결 환산에 평가 5분 예외(후속 분봉)를 썼다")
             off = r.get("fx_candle_offset_min")
@@ -129,7 +147,7 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                 errors.append(f"seq {r.get('seq')}: 매매 체결 환산에 offset {off} 분봉을 썼다")
             if off is not None and int(off) < 0:
                 if slot not in FX_PRIOR_SLOTS or r.get("fx_prior_fallback_used") is not True:
-                    errors.append(f"seq {r.get('seq')}: 매매 체결 환산에 앞선 분봉 slot/표시 없이 offset {off} 를 썼다")
+                    errors.append(f"seq {r.get('seq')}: 앞선 분봉 slot/표시 없이 offset {off} 를 썼다")
                 if fx_end is not None and fx_ref is not None:
                     bucket = (int(fx_ref) // 60_000) * 60_000
                     if int(fx_end) != bucket + int(off) * 60_000:
@@ -140,6 +158,37 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
                 bucket = (int(fx_ref) // 60_000) * 60_000
                 if int(fx_end) > bucket:
                     errors.append(f"seq {r.get('seq')}: 매매 체결 환산에 기준시각 이후 완료된 분봉을 썼다")
+            if st_tr == FX_PROVISIONAL:
+                if slot != FX_PLACEHOLDER_SLOT:
+                    errors.append(f"seq {r.get('seq')}: PROVISIONAL 매매 체결인데 fx_candle_slot {slot!r} 이 placeholder 가 아니다")
+                if r.get("fx_prior_fallback_used") is True:
+                    errors.append(f"seq {r.get('seq')}: PROVISIONAL 매매 체결인데 fx_prior_fallback_used=true 다(잠정 표시 아님)")
+                if (fx_ref is None or r.get("fx_hold_deadline_ms") is None
+                        or int(r.get("fx_hold_deadline_ms")) != int(fx_ref) + FX_GRACE_MS):
+                    errors.append(f"seq {r.get('seq')}: PROVISIONAL 매매 체결의 60초 유예 기한(fx_hold_deadline_ms)이 기준시각 + 60초가 아니다")
+                if fx_end is not None or r.get("fx_candle_start_ms") is not None:
+                    errors.append(f"seq {r.get('seq')}: PROVISIONAL 매매 체결인데 분봉 시각을 확정 분봉처럼 적었다")
+                if r.get("fx_grace_ok") is True:
+                    errors.append(f"seq {r.get('seq')}: PROVISIONAL 매매 체결인데 fx_grace_ok=true 다")
+                trade_holds[int(r.get("seq"))] = r
+            elif st_tr == FX_FINAL:
+                is_prior_tr = (slot in FX_PRIOR_SLOTS or r.get("fx_prior_fallback_used") is True
+                               or (off is not None and int(off) < 0))
+                if is_prior_tr:
+                    # 60초 유예 안에 앞선 분봉으로 조기 확정 금지 — 앞선 분봉 확정은 60초 경과 뒤 정산 줄로만 남긴다.
+                    errors.append(f"seq {r.get('seq')}: 매매 체결 줄이 60초 유예를 기다리지 않고 앞선 분봉으로 조기 확정됐다"
+                                  f"(slot {slot!r}, offset {off}) — 확정은 fx_trade_settlement 정산 줄로 남겨야 한다")
+                else:
+                    if (fx_ref is not None and r.get("fx_recv_ms") is not None
+                            and int(r["fx_recv_ms"]) > int(fx_ref) + FX_GRACE_MS):
+                        errors.append(f"seq {r.get('seq')}: 매매 체결 환산을 60초 유예 밖 수신 분봉으로 확정했다")
+                    if (fx_ref is not None and fx_end is not None
+                            and int(fx_end) != (int(fx_ref) // 60_000) * 60_000 and r.get("fallback") is not True):
+                        errors.append(f"seq {r.get('seq')}: 매매 체결 환산이 원래 분봉(기준 분 경계에 끝난 봉)이 아니다")
+                    if slot not in (None, "primary") or (off is not None and int(off) != 0):
+                        errors.append(f"seq {r.get('seq')}: 매매 체결 환산 slot/offset({slot!r}, {off}) 이 원래 분봉(primary, 0)이 아니다")
+            else:
+                errors.append(f"seq {r.get('seq')}: 알 수 없는 매매 체결 fx_status {st_tr}")
         bal_after = r.get("balances_after")
         if t == "deposit":
             _add(venues, r["venue"], r["asset"], float(r["amount"]))
@@ -371,6 +420,100 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
             else:
                 errors.append(f"seq {r.get('seq')}: 알 수 없는 fx_settlement 상태 {st}")
             continue
+        elif t == FX_TRADE_SETTLEMENT:
+            # 잠정(PROVISIONAL) 매매 체결·펀딩·강제청산 환산의 append-only FINAL 정산 줄.
+            # - 60초 유예 안 원래 분봉(primary · offset 0 · fx_grace_ok=true · fx_recv_ms ≤ 기한): FINAL
+            # - 60초 초과 뒤에만 업비트 기록의 앞선 분봉(prior_upbit · offset<0 · fx_prior_fallback_used=true): FINAL
+            # - 뒤 분봉(k>=1)·평가 5분 예외는 계속 오류. 확정 후 불변(같은 target_seq 두 번 정산 금지).
+            tsq = int(r.get("target_seq", -1))
+            tgt = trade_holds.pop(tsq, None)
+            if tgt is None:
+                if tsq in fx_trade_settled:
+                    errors.append(f"seq {r.get('seq')}: 이미 FINAL 확정된 매매 체결 seq {tsq} 를 다시 정산했다(확정 후 불변 위반)")
+                else:
+                    errors.append(f"seq {r.get('seq')}: fx_trade_settlement 대상 seq {tsq} 가 잠정(PROVISIONAL) 매매 체결이 아니다")
+                continue
+            st = r.get("fx_status")
+            if st != FX_FINAL:
+                errors.append(f"seq {r.get('seq')}: fx_trade_settlement 는 FINAL 만 허용한다 ({st})")
+            ref_ms = r.get("fx_ref_ms")
+            if tgt.get("fx_ref_ms") is not None and ref_ms is not None and int(ref_ms) != int(tgt.get("fx_ref_ms")):
+                errors.append(f"seq {r.get('seq')}: 매매 정산 기준시각 {ref_ms} ≠ 잠정 체결 줄 기준시각 {tgt.get('fx_ref_ms')}")
+            deadline = None
+            if ref_ms is not None:
+                deadline = int(tgt.get("fx_hold_deadline_ms") or (int(ref_ms) + FX_GRACE_MS))
+                if r.get("fx_grace_deadline_ms") is not None and int(r["fx_grace_deadline_ms"]) != int(ref_ms) + FX_GRACE_MS:
+                    errors.append(f"seq {r.get('seq')}: 매매 정산 60초 유예 기한 {r.get('fx_grace_deadline_ms')} ≠ 기준시각 + 60000")
+                if int(deadline) != int(ref_ms) + FX_GRACE_MS:
+                    errors.append(f"seq {r.get('seq')}: 대상 잠정 체결 줄의 60초 유예 기한 {deadline} ≠ 기준시각 + 60000")
+            settled_ms = r.get("fx_settled_ms")
+            if settled_ms is None and r.get("ts_kst"):
+                settled_ms = ts_ms(r["ts_kst"])
+            off = r.get("fx_candle_offset_min")
+            slot = r.get("fx_candle_slot")
+            if r.get("fx_eval_exception_used") is True or slot == "eval_fallback":
+                errors.append(f"seq {r.get('seq')}: 매매 체결 정산에 평가 5분 예외(후속 분봉)를 썼다")
+            if off is not None and int(off) > 0:
+                errors.append(f"seq {r.get('seq')}: 매매 체결 정산에 offset {off} 분봉(뒤에 나온 분봉)을 썼다")
+            is_eval_fb = (r.get("fx_eval_exception_used") is True or slot == "eval_fallback"
+                          or (off is not None and int(off) > 0))
+            is_prior = (not is_eval_fb) and (is_prior_fx(r) or slot in FX_PRIOR_SLOTS
+                                            or (off is not None and int(off) < 0))
+            if is_prior:
+                # 60초 유예가 끝난 뒤에만 앞선 분봉으로 확정할 수 있다(60초 유예 중 확정 금지).
+                if settled_ms is not None and deadline is not None and int(settled_ms) <= int(deadline):
+                    errors.append(f"seq {r.get('seq')}: 60초 유예가 끝나기 전(fx_settled_ms {settled_ms} ≤ 기한 {deadline})에 앞선 분봉으로 확정했다")
+                if r.get("fx_prior_fallback_used") is not True:
+                    errors.append(f"seq {r.get('seq')}: 앞선 분봉 매매 정산인데 fx_prior_fallback_used=true 가 아니다")
+                if slot == "prior_upbit" or (off is not None and int(off) < 0):
+                    if slot != "prior_upbit":
+                        errors.append(f"seq {r.get('seq')}: 앞선 분봉 매매 정산 slot {slot!r} 이 prior_upbit 가 아니다")
+                    if off is None or int(off) > -1:
+                        errors.append(f"seq {r.get('seq')}: 앞선 분봉 매매 정산 offset {off} 가 음수(-1 이하)가 아니다")
+                    elif ref_ms is not None and r.get("fx_candle_end_ms") is not None:
+                        bucket = (int(ref_ms) // 60_000) * 60_000
+                        want_end = bucket + int(off) * 60_000
+                        if int(r["fx_candle_end_ms"]) != want_end:
+                            errors.append(f"seq {r.get('seq')}: 앞선 분봉 종료시각 {r.get('fx_candle_end_ms')} ≠ 기대 {want_end}")
+                        if int(r["fx_candle_end_ms"]) > bucket - 60_000:
+                            errors.append(f"seq {r.get('seq')}: 매매 앞선 분봉이 원래 분봉보다 먼저 끝나지 않았다")
+                        recv = r.get("fx_recv_ms")
+                        if recv is not None and int(recv) < int(r["fx_candle_end_ms"]):
+                            errors.append(f"seq {r.get('seq')}: 끝나지 않은 앞선 분봉을 매매 정산에 썼다")
+                else:
+                    # 업비트 장애 증빙 시 빗썸 폴백(기존 규칙)
+                    if slot not in FX_PRIOR_SLOTS:
+                        errors.append(f"seq {r.get('seq')}: 앞선 분봉 매매 정산 slot {slot!r} 을 알 수 없다")
+                    if not r.get("fallback") and (r.get("fx_evidence") or {}).get("api") != "bithumb /public/ticker/USDT_KRW":
+                        errors.append(f"seq {r.get('seq')}: 앞선 분봉 매매 정산인데 업비트 기록·빗썸 장애 증빙이 없다")
+                fx_trade_prior_settled.append(tsq)
+            elif not is_eval_fb:
+                # 원래 분봉(primary · offset 0)으로 정산 — 60초 유예 안 수신만
+                if slot not in (None, "primary") or (off is not None and int(off) != 0):
+                    errors.append(f"seq {r.get('seq')}: 원래 분봉 매매 정산인데 slot/offset({slot!r}, {off}) 이 primary/0 이 아니다")
+                if r.get("fx_grace_ok") is not True:
+                    errors.append(f"seq {r.get('seq')}: 원래 분봉 매매 정산인데 fx_grace_ok=true 가 아니다")
+                if ref_ms is not None:
+                    recv = r.get("fx_recv_ms")
+                    if recv is not None and (int(recv) > int(ref_ms) + FX_GRACE_MS or int(recv) < int(ref_ms)):
+                        errors.append(f"seq {r.get('seq')}: 원래 분봉 매매 정산 수신시각 {recv} 이 기준시각 + 60초 밖이다")
+                    if settled_ms is not None and deadline is not None and int(settled_ms) > int(deadline):
+                        errors.append(f"seq {r.get('seq')}: 60초 유예 기한이 지난 뒤(fx_settled_ms {settled_ms} > 기한 {deadline})에 원래 분봉으로 정산했다")
+                    if r.get("fx_candle_end_ms") is not None and int(r["fx_candle_end_ms"]) != (int(ref_ms) // 60_000) * 60_000:
+                        errors.append(f"seq {r.get('seq')}: 원래 분봉 매매 정산 종료시각 {r.get('fx_candle_end_ms')} ≠ 기준 분 경계")
+                    if (recv is not None and r.get("fx_candle_end_ms") is not None
+                            and int(recv) < int(r["fx_candle_end_ms"])):
+                        errors.append(f"seq {r.get('seq')}: 끝나지 않은 원래 분봉을 매매 정산에 썼다")
+            # 잠정→확정 원화 통계 차액 검증 (KRW 현금·잔고는 잠정 시점에 이미 정확 — 바꾸지 않는다)
+            exp_usdt, exp_stat = trade_fx_krw_exposure(tgt)
+            prov_fx = float(tgt.get("fx_krw") or 0.0)
+            fin_fx = float(r.get("fx_krw") or 0.0)
+            exp_adj = exp_usdt * (fin_fx - prov_fx)
+            if r.get("krw_adjustment") is not None and abs(float(r.get("krw_adjustment")) - exp_adj) > 0.05:
+                errors.append(f"seq {r.get('seq')}: 매매 정산 원화 차액 {r.get('krw_adjustment')} ≠ 기대 {exp_adj:.6f}")
+            if (r.get("krw_stat") or None) != exp_stat:
+                errors.append(f"seq {r.get('seq')}: 매매 정산 원화 통계 {r.get('krw_stat')!r} ≠ 기대 {exp_stat!r}")
+            fx_trade_settled.append(tsq)
         if bal_after is not None:
             n_checked_bal += 1
             for v, b in bal_after["venues"].items():
@@ -410,6 +553,10 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
             "pending_hold": pending_hold,
             "fx_settled": fx_settled,
             "fx_prior_settled": sorted(fx_prior_settled),
+            "fx_trade_settled": fx_trade_settled,
+            "fx_trade_prior_settled": sorted(fx_trade_prior_settled),
+            "provisional_trades_unsettled": sorted(trade_holds.keys()),
+            "provisional_trades_unsettled_count": len(trade_holds),
             "final_venues": venues, "final_positions": list(positions.keys()),
             "final_equity": round(_snapshot_equity({"venues": venues, "positions": positions, "transit": transit},
                                                    {}, 0.0), 4)}
