@@ -1649,6 +1649,87 @@ def _settle_pending_funding(cfg: dict, md, book: Book, state: dict, now: datetim
     return done
 
 
+def _queue_round_end_funding_pending(state: dict, pos: dict, from_ms: int, to_ms: int, now: datetime) -> dict | None:
+    """(from_ms, to_ms] 구간을 같은 포지션의 기존 대기 레코드가 이미 덮고 있으면 새로 만들지 않는다."""
+    pid = f"{pos.get('venue', 'okx')}:{pos['inst_id']}:{int(pos.get('opened_ms') or 0)}"
+    for e in state.get("pending_funding_settlements") or []:
+        if (e.get("position_id") == pid and e.get("status") == "PENDING_FUNDING_BACKFILL"
+                and int(e.get("from_ms", -1)) == int(from_ms) and int(e.get("to_ms", 0)) >= int(to_ms)):
+            return e
+    return _merge_pending_funding(state, pos, 0.0, float(pos.get("size_coin") or 0.0),
+                                  int(from_ms), int(to_ms), now, reason="ROUND_END_FUNDING_PENDING")
+
+
+def _settle_round_end_funding(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict,
+                              marks: dict | None = None) -> list[dict]:
+    """라운드 종료 시각(round_end_ms)에 아직 보유 중인 선물 포지션의 펀딩을 실제 정산 시각 기준으로 반영한다.
+
+    Claude 재감사 2번(Fix A): 종료 회차(now >= end_kst)는 _manage_perps 를 거치지 않고 END 스냅샷으로 바로 가므로,
+    `last_funding_ms < fundingTime <= round_end_ms`(경계 fundingTime == round_end_ms 포함, 09:00 KST) 가
+    END 평가금액에서 빠졌고 ENDED 이후 회차도 보유 포지션 펀딩을 정산하지 않았다. 매매원칙 3-3(실제 정산 시각 기준)대로:
+
+    - 이미 게시된 정산 줄은 book.settle_funding 으로 정산한다(원장에 그 시각 정산된 수량이 이미 있으면 건너뜀 — 이중 부과 금지).
+    - 아직 게시되지 않은 정산 시각이 남았거나(다음 정산 시각 <= round_end_ms · 응답이 비어 있음) 조회 자체가 실패하면
+      (last_funding_ms, round_end_ms] 구간을 state.pending_funding_settlements 에 큐로 남긴다 — ENDED 이후 회차의
+      _settle_pending_funding 이 실제 줄이 올라오면 backfill 한다(원장 기반 이중 부과 방지 포함).
+    - 가격을 지어내지 않는다: 정산가는 fundingTime 이하 마지막 OKX 1분봉 종가, 없으면 현재 표시가(mark)다.
+    """
+    done: list[dict] = []
+    end = to_kst(state["meta"]["end_kst"])
+    end_ms = ts_ms(end)
+    for key, pos in list(book.state["positions"].items()):
+        inst = pos["inst_id"]
+        venue = pos.get("venue") or "okx"
+        size_coin = float(pos.get("size_coin") or 0.0)
+        last = int(pos.get("last_funding_ms") or pos.get("opened_ms") or 0)
+        if size_coin <= 0 or end_ms <= last:
+            continue
+        try:
+            hist = md.okx_funding_history(inst, limit=100)
+        except Exception:  # noqa: BLE001
+            hist = None
+        if hist is None:
+            _event(book, now, "FUNDING_HISTORY_FAILED",
+                   f"{inst} 펀딩 내역 조회 실패 — 라운드 종료({iso_kst(end)}) 시점 보유분의 미정산 펀딩 구간을 "
+                   f"pending_funding_settlements 에 남겨 종료 뒤 조회 복구 시 backfill 한다")
+            _queue_round_end_funding_pending(state, pos, last, end_ms, now)
+            continue
+        rows = _funding_history_rows(hist) or []
+        pid = f"{venue}:{inst}:{int(pos.get('opened_ms') or 0)}"
+        try:
+            for ft, rate in rows:
+                if not (last < int(ft) <= end_ms):
+                    continue
+                ledger_rows = book.ledger.rows if book.ledger is not None else []
+                s_open, s_closed = _funding_charged_at(ledger_rows, venue, inst, int(ft), pid)
+                if s_open + s_closed >= size_coin - 1e-12:
+                    # 원장에 이미 이 시각 보유 수량만큼 정산돼 있다 — 다시 부과하지 않는다
+                    pos["last_funding_ms"] = max(int(pos.get("last_funding_ms") or 0), int(ft))
+                    continue
+                fb_px = float((marks or {}).get(key) or pos.get("mark_px_usdt") or pos.get("entry_px_usdt") or 1.0)
+                px = _funding_px_at(md, inst, int(ft), fb_px)
+                boundary = " · 경계(fundingTime == round_end)" if int(ft) == end_ms else ""
+                row = book.settle_funding(venue, inst, int(ft), float(rate), px, now, fx_info,
+                                          note=(f"라운드 종료({iso_kst(end)}) 시점 보유 선물 포지션 펀딩 — "
+                                                f"실제 정산 시각(fundingTime) 기준{boundary}"))
+                done.append(row)
+            last2 = int(pos.get("last_funding_ms") or last)
+            missing = _next_missing_funding_ms(rows, end_ms)
+            if missing is not None or (not rows and last2 < end_ms):
+                _event(book, now, "FUNDING_AWAITING_PUBLICATION",
+                       f"{inst} 라운드 종료({iso_kst(end)}) 펀딩 정산 줄이 아직 게시되지 않음"
+                       + (f" (awaiting fundingTime {iso_kst(datetime.fromtimestamp(int(missing) / 1000.0, KST))})" if missing else "")
+                       + " — pending_funding_settlements 에 남겨 ENDED 이후 회차가 backfill 한다")
+                _queue_round_end_funding_pending(state, pos, last2, end_ms, now)
+        except Exception as e:  # noqa: BLE001
+            _event(book, now, "ROUND_END_FUNDING_ERROR",
+                   f"{inst} 라운드 종료 펀딩 정산 실패 — 미정산 구간을 큐에 남긴다: {type(e).__name__}: {e}")
+            last3 = int(pos.get("last_funding_ms") or last)
+            if end_ms > last3:
+                _queue_round_end_funding_pending(state, pos, last3, end_ms, now)
+    return done
+
+
 def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict,
                   marks: dict, qs: QuoteBook, eval_fx: dict | None = None, clock=None) -> list[dict]:
     pk = cfg["perp"]
@@ -1908,11 +1989,17 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
 
     for pos in list(state["spot_positions"]):
         market, coin = pos["market"], pos["coin"]
-        t = tickers.get(market)
-        px = float(t["trade_price"]) if t else float(pos.get("last_price", pos["entry_price"]))
-        pos["last_price"] = px
         q = qs.get("upbit", market)
         bid = q["bids"][0][0] if (q and q.get("bids")) else None
+        t = tickers.get(market)
+        if t:
+            px = float(t["trade_price"])
+        elif bid is not None:
+            # Fix B: v1/ticker 조회 실패 시 종목별 호가 최우선 매수호가로 대체(가격을 지어내지 않음)
+            px = float(bid)
+        else:
+            px = float(pos.get("last_price", pos["entry_price"]))
+        pos["last_price"] = px
         marks[f"upbit:{coin}"] = float(bid) if bid else px
 
         if regime.get("regime") == "CRASH" and rk.get("crash_liquidate", True):
@@ -2567,19 +2654,48 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
                    fx_ref_ms=ref_ms)
 
     # ---- 시장 데이터 ----
-    markets = md.krw_markets()
-    tickers = md.tickers(markets)
-    btc_tick = tickers.get("KRW-BTC")
-    if not btc_tick:
-        print("[ERROR] KRW-BTC 시세를 가져오지 못했습니다.", file=sys.stderr)
-        return 2
-    btc_price = float(btc_tick["trade_price"])
-    btc_candles = md.daily_candles("KRW-BTC", 30)
-    regime = prelim.compute_btc_regime(cfg, btc_price, btc_tick, btc_candles[:-1] if btc_candles else [])
-    refs = {"binance": md.binance_ref(), "bithumb": md.bithumb_ref()}
-    venue_maps = {"binance": md.binance_24h_map(), "bithumb": md.bithumb_24h_map(),
-                  "btc_chg24": {"binance": (refs["binance"] or {}).get("btc_chg24_pct"),
-                                "bithumb": (refs["bithumb"] or {}).get("btc_chg24_pct")}}
+    # Claude 재감사 3번(Fix B): 업비트 전역 v1/ticker 조회가 예외로 실패해도 회차 전체를 중단하지 않는다.
+    # 티커 의존 작업(후보 스캔·신규 진입·BTC 국면)만 건너뛰고, 보유 포지션 위험 관리(선물 손절·익절·트레일링·
+    # 강제청산·펀딩 정산, 현물 청산, 환율 보류 정산)와 상태·원장 저장은 그대로 계속한다. 가격을 지어내지 않는다.
+    ticker_fetch_failed = False
+    tickers: dict = {}
+    btc_tick = None
+    regime: dict = {"regime": "UNKNOWN", "btc_price_krw": None, "chg24_pct": None, "chg3_pct": None,
+                    "chg7_pct": None, "ma20_krw": None, "ma20_gap_pct": None, "table": None}
+    venue_maps = {"binance": None, "bithumb": None,
+                  "btc_chg24": {"binance": None, "bithumb": None}}
+    try:
+        markets = md.krw_markets()
+        tickers = dict(md.tickers(markets) or {})
+        btc_tick = tickers.get("KRW-BTC")
+        if not btc_tick:
+            raise RuntimeError("KRW-BTC 시세 없음 (Upbit v1/ticker 응답)")
+    except Exception as e:  # noqa: BLE001
+        ticker_fetch_failed = True
+        tickers = {}
+        btc_tick = None
+        _event(book, now, "TICKER_FETCH_FAILED",
+               f"업비트 v1/ticker 시세 조회 실패 — 이번 회차는 후보 스캔·신규 진입만 건너뛰고 보유 포지션 관리"
+               f"(선물 손절·익절·트레일링·강제청산·펀딩 정산·현물 청산·환율 보류 정산)는 그대로 계속한다"
+               f"(가격을 지어내지 않음): {type(e).__name__}: {e}")
+        print(f"[WARN] Upbit v1/ticker 조회 실패 — 스캔·신규 진입 생략, 보유 포지션 관리만 계속: {type(e).__name__}: {e}",
+              file=sys.stderr)
+    if not ticker_fetch_failed:
+        try:
+            btc_price = float(btc_tick["trade_price"])
+            btc_candles = md.daily_candles("KRW-BTC", 30)
+            regime = prelim.compute_btc_regime(cfg, btc_price, btc_tick, btc_candles[:-1] if btc_candles else [])
+            refs = {"binance": md.binance_ref(), "bithumb": md.bithumb_ref()}
+            venue_maps = {"binance": md.binance_24h_map(), "bithumb": md.bithumb_24h_map(),
+                          "btc_chg24": {"binance": (refs["binance"] or {}).get("btc_chg24_pct"),
+                                        "bithumb": (refs["bithumb"] or {}).get("btc_chg24_pct")}}
+        except Exception as e:  # noqa: BLE001
+            ticker_fetch_failed = True
+            _event(book, now, "TICKER_FETCH_FAILED",
+                   f"BTC 국면 계산용 시세(일봉·참고 시세) 조회 실패 — 이번 회차는 후보 스캔·신규 진입을 건너뛰고 "
+                   f"보유 포지션 관리만 계속한다(가격을 지어내지 않음): {type(e).__name__}: {e}")
+            print(f"[WARN] BTC 국면용 시세 조회 실패 — 스캔·신규 진입 생략, 보유 포지션 관리만 계속: {type(e).__name__}: {e}",
+                  file=sys.stderr)
 
     qs = QuoteBook(level_fraction=float(cfg["quote_rules"]["level_use_fraction"]))
     marks: dict[str, float] = {}
@@ -2626,6 +2742,21 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
             if mk is None:
                 mk = pos.get("mark_px_usdt") or pos["entry_px_usdt"]
             marks[key] = float(mk)
+        # Claude 재감사 2번(Fix A): 종료 시각(09:00 KST)까지 보유한 선물 포지션의 펀딩을 실제 정산 시각 기준으로
+        # 반영한다(fundingTime <= round_end_ms, 경계 == round_end_ms 포함). 이 회차는 _manage_perps 를 거치지 않으므로
+        # 여기서 정산하지 않으면 09:00 정산이 END 평가금액과 이후 09:30 회차에서 영영 빠진다.
+        # 09:00 정산 줄이 아직 게시 전이면 큐에 남기고 ENDED 이후 _settle_pending_funding 이 backfill 한다.
+        if book.state["positions"]:
+            try:
+                _settle_round_end_funding(cfg, md, book, state, now, trade_fx, marks)
+            except Exception as e:  # noqa: BLE001
+                _event(book, now, "ROUND_END_FUNDING_ERROR",
+                       f"라운드 종료 펀딩 정산 실패 — 보유 포지션 펀딩 구간을 큐에 남긴다: {type(e).__name__}: {e}")
+                end_ms_e = ts_ms(to_kst(state["meta"]["end_kst"]))
+                for _k, _p in list(book.state["positions"].items()):
+                    _lf = int(_p.get("last_funding_ms") or _p.get("opened_ms") or 0)
+                    if end_ms_e > _lf and float(_p.get("size_coin") or 0) > 0:
+                        _queue_round_end_funding_pending(state, _p, _lf, end_ms_e, now)
         # 종료 시각에도 미정산 펀딩 구간 backfill 이 남아 있으면 시도한다(조회 실패면 큐 유지)
         try:
             _settle_pending_funding(cfg, md, book, state, now, trade_fx, marks)
@@ -2653,39 +2784,60 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
     vpd = prelim.load_vpd(cfg)
     sig_state = prelim.resolve_signal_weights(cfg, vpd.get("asof_kst"), now, bool(vpd.get("available")))
     weights = sig_state["weights"]
-    scan_rows = prelim.build_candidates(md, cfg, tickers, vpd, now, btc_chg24=regime["chg24_pct"],
-                                        venue_maps=venue_maps, weights=weights)
-    scan_rows.sort(key=lambda r: -r.get("score", 0))
-    state["signal_state"].update({
-        "ts_kst": iso_kst(now), "engine_version": cfg["version"], "vpd_asof_kst": vpd.get("asof_kst"),
-        "vpd_age_hours": sig_state["vpd_age_hours"], "vpd_stale": sig_state["vpd_stale"],
-        "weight_profile": sig_state["profile"], "applied_weights": weights,
-        "btc_regime": regime["regime"], "btc_price_krw": regime["btc_price_krw"],
-        "btc_chg24_pct": regime["chg24_pct"], "btc_chg3_pct": regime["chg3_pct"],
-        "btc_ma20_gap_pct": regime["ma20_gap_pct"],
-    })
+    scan_rows: list[dict] = []
+    passed: list[dict] = []
+    if ticker_fetch_failed:
+        # v1/ticker 실패 — 티커가 있어야 하는 후보 스캔·필터·신규 진입은 이번 회차만 건너뛴다(가격을 지어내지 않는다)
+        state["signal_state"].update({
+            "ts_kst": iso_kst(now), "engine_version": cfg["version"], "scan_skipped": "TICKER_FETCH_FAILED",
+            "vpd_asof_kst": vpd.get("asof_kst"),
+            "vpd_age_hours": sig_state["vpd_age_hours"], "vpd_stale": sig_state["vpd_stale"],
+            "weight_profile": sig_state["profile"], "applied_weights": weights,
+            "btc_regime": regime["regime"], "btc_price_krw": regime["btc_price_krw"],
+            "btc_chg24_pct": regime["chg24_pct"], "btc_chg3_pct": regime["chg3_pct"],
+            "btc_ma20_gap_pct": regime["ma20_gap_pct"],
+        })
+        state["last_scan"] = []
+    else:
+        scan_rows = prelim.build_candidates(md, cfg, tickers, vpd, now, btc_chg24=regime["chg24_pct"],
+                                            venue_maps=venue_maps, weights=weights)
+        scan_rows.sort(key=lambda r: -r.get("score", 0))
+        state["signal_state"].update({
+            "ts_kst": iso_kst(now), "engine_version": cfg["version"], "vpd_asof_kst": vpd.get("asof_kst"),
+            "vpd_age_hours": sig_state["vpd_age_hours"], "vpd_stale": sig_state["vpd_stale"],
+            "weight_profile": sig_state["profile"], "applied_weights": weights,
+            "btc_regime": regime["regime"], "btc_price_krw": regime["btc_price_krw"],
+            "btc_chg24_pct": regime["chg24_pct"], "btc_chg3_pct": regime["chg3_pct"],
+            "btc_ma20_gap_pct": regime["ma20_gap_pct"],
+        })
+        state["signal_state"].pop("scan_skipped", None)
 
     if getattr(args, "scan_only", False):
+        if ticker_fetch_failed:
+            print("[scan-only] 업비트 v1/ticker 조회 실패 — 후보 스캔을 건너뛴다.", file=sys.stderr)
+            return 2
         _print_scan(scan_rows, regime, sig_state, now)
         return 0
 
-    # 본선 깊이·스프레드·쿨다운 필터
-    cand_top = [r for r in scan_rows if r["passed"]][:12]
-    up_q = _upbit_quotes_safe(md, [r["market"] for r in cand_top], book, now) if cand_top else {}
-    for m, q in up_q.items():
-        qs.put(q)
-    val0 = book.valuation(marks, trade_fx)
-    st.apply_spot_finals_filters(scan_rows, up_q, cfg, int(clock()), float(val0["equity_krw"]),
-                                 state.get("cooldowns"), now)
-    passed = [r for r in scan_rows if r.get("passed")]
-    passed.sort(key=lambda r: -r.get("score", 0))
-    state["last_scan"] = [{k: r.get(k) for k in ("market", "coin", "score", "spread_pct", "book_impact_pct",
-                                                  "chg24", "wpi5", "rs_pct", "val24_krw", "vol_ratio", "passed",
-                                                  "rejects")} for r in scan_rows[:15]]
+    if not ticker_fetch_failed:
+        # 본선 깊이·스프레드·쿨다운 필터
+        cand_top = [r for r in scan_rows if r["passed"]][:12]
+        up_q = _upbit_quotes_safe(md, [r["market"] for r in cand_top], book, now) if cand_top else {}
+        for m, q in up_q.items():
+            qs.put(q)
+        val0 = book.valuation(marks, trade_fx)
+        st.apply_spot_finals_filters(scan_rows, up_q, cfg, int(clock()), float(val0["equity_krw"]),
+                                     state.get("cooldowns"), now)
+        passed = [r for r in scan_rows if r.get("passed")]
+        passed.sort(key=lambda r: -r.get("score", 0))
+        state["last_scan"] = [{k: r.get(k) for k in ("market", "coin", "score", "spread_pct", "book_impact_pct",
+                                                      "chg24", "wpi5", "rs_pct", "val24_krw", "vol_ratio", "passed",
+                                                      "rejects")} for r in scan_rows[:15]]
 
     # ---- 4. 이익 락 확인 → 신규 진입 ----
     _round_lock_check(cfg, md, book, state, now, trade_fx, marks, qs, eval_fx=val_fx, clock=clock)
-    if trade_fx_ok and state["meta"].get("status") == "ACTIVE" and regime.get("regime") != "CRASH":
+    if ((not ticker_fetch_failed) and trade_fx_ok and state["meta"].get("status") == "ACTIVE"
+            and regime.get("regime") != "CRASH"):
         done += _enter_spots(cfg, md, book, state, now, trade_fx, marks, qs, tickers, regime, passed,
                              eval_fx=val_fx, clock=clock)
         done += _enter_perps(cfg, md, book, state, now, trade_fx, marks, qs, regime, scan_rows,
@@ -2780,6 +2932,12 @@ def _write_outputs(cfg: dict, paths: dict, state: dict, book: Book, ledger: Ledg
 def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: dict, marks: dict,
               fx_info: dict, val: dict, eq: float, cum: float, dd: float) -> str:
     meta = state["meta"]
+    if regime.get("chg24_pct") is None:
+        regime_line = (f"- BTC 국면 {regime.get('regime')} (업비트 v1/ticker 조회 실패 — "
+                       f"이번 회차 BTC 국면·24h 변동 계산 생략, 가격 미보간)")
+    else:
+        regime_line = (f"- BTC 국면 {regime.get('regime')} (24h {regime.get('chg24_pct'):+.2f}%, "
+                       f"3일 {regime.get('chg3_pct'):+.2f}%, 20일선 대비 {regime.get('ma20_gap_pct'):+.2f}%)")
     lines = [
         f"# ⚔️ Jene 본선 {meta['round']}라운드 브리핑 — {iso_kst(now)}",
         "",
@@ -2796,7 +2954,7 @@ def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: di
           f"자리값 {h.get('fx_provisional_krw')} · 기준시각 {h.get('fx_ref_ms')} · 60초 기한 {h.get('fx_grace_deadline_ms')} "
           f"→ 유예 안 원래 분봉 또는 기한 초과 뒤 앞선 분봉으로 fx_trade_settlement 정산(매매·청산은 계속)"
           for h in (state.get('fx_trade_holds') or [])],
-        f"- BTC 국면 {regime.get('regime')} (24h {regime.get('chg24_pct'):+.2f}%, 3일 {regime.get('chg3_pct'):+.2f}%, 20일선 대비 {regime.get('ma20_gap_pct'):+.2f}%)",
+        regime_line,
         f"- USDT/KRW {fx_info.get('fx_krw')} ({fx_info.get('fx_source') or fx_info.get('source')}, 봉 {fx_info.get('candle_kst')}, 상태 {fx_info.get('fx_status')}, 수신 {fx_info.get('fx_recv_ms')})",
         f"- 원장 {len(ledger.rows)}줄 · 누적 수수료 {book.state['totals']['fees_krw'] + book.state['totals']['fees_usdt'] * float(fx_info['fx_krw']):,.0f}원 · 추가 비용 {book.state['totals']['extra_krw'] + book.state['totals']['extra_usdt'] * float(fx_info['fx_krw']):,.0f}원",
         f"- 상태 {meta['status']} · 실행 {meta.get('runs', 0)}회 · 이익락 {meta.get('round_lock')}",
