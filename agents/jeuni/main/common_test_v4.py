@@ -53,7 +53,10 @@ for c in d["delta_cases"]:
             res[comp["name"]]=mdd(navs)
         order=sorted(res, key=lambda n:(res[n], n))
         # rank: smaller MDD first within 1%p return diff; here returns A +0.8% B 0% diff<1 so MDD decides
+        pend=[float(o["nav_krw"]) for o in c["pending_case"]["observations"]]
         out["cases"].append({"id":c["id"],"mdd_pct":res,"computed_order":order,
-                             "expected_order":c["rank_case"]["expected_order"]})
+                             "expected_order":c["rank_case"]["expected_order"],
+                             "pending_computed_mdd_pct":mdd(pend),
+                             "pending_expected_mdd_pct":float(c["pending_case"]["expected_mdd_pct"])})
 print(json.dumps(out,indent=2,ensure_ascii=False))
 open("common_test_v4_result.json","w").write(json.dumps(out,indent=2,ensure_ascii=False))

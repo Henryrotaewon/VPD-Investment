@@ -81,7 +81,9 @@
       "expected_order": [
         "B",
         "A"
-      ]
+      ],
+      "pending_computed_mdd_pct": 2.0,
+      "pending_expected_mdd_pct": 2.0
     }
   ]
 }
