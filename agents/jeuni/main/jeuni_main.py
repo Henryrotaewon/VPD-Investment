@@ -113,7 +113,7 @@ def usdt_krw(target_end=None):
     try:
         return _last_completed_1m_close("https://api.upbit.com", target_end)
     except ValueError:
-        raise  # 고정 봉 누락은 장애가 아니므로 빗썸 대체 금지, 잠정 보류
+        return _prior_candle_close(target_end)  # 앞선 분봉 종가로 확정, 뒤 분봉 금지
     except Exception:
         return _last_completed_1m_close("https://api.bithumb.com", target_end)
 
@@ -692,4 +692,22 @@ def usdt_krw_eval(target_end=None):
         end, px = min(cands)
         log_event({"type": "fx_eval_fallback", "candle_end": end.isoformat(), "rate": px})
         return px, f"fallback_{end.isoformat()}"
-    raise ValueError("provisional_hold: 5 candles missing")
+    return _prior_candle_close(target_end), "prior_candle"
+
+
+def _prior_candle_close(target_end=None):
+    """원래 분봉보다 먼저 끝난 업비트 1분봉 중 가장 최근 종가 (2026-12-30 12:51)."""
+    candles = get("https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10")
+    now_kst = now().replace(tzinfo=None)
+    base = target_end or now_kst.replace(second=0, microsecond=0)
+    cands = []
+    for c in candles:
+        start = datetime.fromisoformat(c["candle_date_time_kst"])
+        end = start + timedelta(minutes=1)
+        if end < base:
+            cands.append((end, float(c["trade_price"])))
+    if not cands:
+        raise ValueError("no prior candle")
+    end, px = max(cands)
+    log_event({"type": "fx_prior_candle", "candle_end": end.isoformat(), "rate": px})
+    return px
