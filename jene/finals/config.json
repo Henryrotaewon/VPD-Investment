@@ -72,7 +72,7 @@
       "fallback_rule": "공식 수치 확인 불가 시 건당 2 USDT 상당액. USDT 이외 자산은 전송 시점의 증빙 가능한 해당 자산 시세와 기존 환율 기준으로 환산하고 실제 차감 자산·수량을 기록한다.",
       "fallback_ledger_required": ["'공식 수치 확인 불가·공통값 적용'", "확인 시각", "출금 거래소", "코인", "네트워크"],
       "unchanged": ["입출금 지원 여부", "최소 수량", "잔고·재고", "전송 잠금 15분", "15분 전송 시간", "출금 비용 1회만 차감", "전송 중 자산 중복 계상 금지"],
-      "code_status": "설정·가정 문서 반영 완료. engine._ensure_okx_usdt는 config.transfers.withdrawal_fee_usdt(현재 업비트 공식값 0.0)를 그대로 사용하며, 공식값 확인 불가 경로·자산의 2 USDT 상당액 자동 폴백은 미구현(해당 경로 사용 시 반영 예정).",
+      "code_status": "코드 반영된 부분: engine._ensure_okx_usdt가 config.transfers.withdrawal_fee_usdt(현재 업비트 공식값 0.0)와 lock_minutes(15.0)를 core.Book.transfer에 전달해 수수료 차감·15분 잠금을 실행한다. config·문서에만 있는 부분: fee_rule의 공통 폴백(2 USDT 상당액·fallback_common_usdt·fallback_rule·fallback_ledger_required)은 어떤 Python 코드도 읽지 않으며 공식값 확인 불가 시 자동 폴백 실행 경로는 미구현(해당 경로·자산 사용 시 반영 예정).",
       "note": "노션 회람 [회람] 본선 출금 수수료·선물 유지증거금 간소화 합의안(4461dd2a-9077-81a4-a703-e8a7fcc5437c, 2026-12-30 16:21 KST, 주최자 헨리 16:17~16:21 결정). 변경 시점: 라운드 중 대체값에 해당하는 공식 수치가 새로 확인되면 회람에 공식 출처·확인 시각·변경값을 기록하고 다음 날 09:00 KST부터 적용(소급 없음). 확정 공통시험 v3는 재시험하지 않는다."
     },
     "note": "1-5 전송 중 잠금(업비트→OKX USDT TRC-20 한 방향). [주최자 최종 확정 2026-12-29 22:58 KST 원문] \"이렇게 정하자. 각 거래소간 입출금 네트워크 연결만 되어있다면 모든 입출금 시간은 15분으로 정하자\" — 거래소 쌍을 특정하지 않는 일반 기준이다(같은 날 22:52 KST 결정 「업비트-바이낸스간 입출금 가능 (주최자 결론), 트론 네트워크 기준 예상도착시간 없지만 30분으로 정함」, 22:56 KST 수정 「너무 보수적이지 않나 싶긴해. 15분으로 확 줄이자」를 이어받은 최종 결론): 각 거래소 간 입출금 네트워크 연결만 되어 있으면 모든 입출금 시간을 15분으로 정한다(가정 아님·주최자 확정). Jene 경로 업비트→OKX USDT TRC-20은 OKX 공식 안내상 USDT Tron(TRC20) 입금 지원·예상 도착 \"~ 1 minute\"(OKX Learn USDT One Way Convert, 2026-12-29 22:53 KST 조회)으로 네트워크 연결이 확인되어 전송 잠금 15분 확정 적용 — 거래소 쌍(OKX 포함) 확인 요청은 22:58 KST 일반 기준으로 해소됨. 출금 수수료는 간소화 합의안 AURORA-TRANSFER-MMR-20261230-1621(2026-12-30 16:21 KST, fee_rule) 적용: 공식 출금 수수료 우선 — 12/30 확인 USDT(TRC20) 업비트 0 · 바이낸스 2 · OKX 2 USDT. Jene 경로(업비트 출금)는 업비트 공식값 0.0 USDT 적용(업비트 고객센터 입출금 수수료 표 https://www.upbit.com/service_center/fees?tab=dtw_fees, 2026-12-29 22:49 KST 조회 0.0 USDT와 일치). 공식 수치 확인 불가 시 건당 2 USDT 상당액 공통 모의 수수료(fee_rule.fallback_common_usdt)이며 원장에 '공식 수치 확인 불가·공통값 적용'과 확인 시각·출금 거래소·코인·네트워크를 명시한다. OKX 공개 API /api/v5/asset/currencies는 인증키 필요(50103)로 실시간 조회 불가였으나 회람 확인값 OKX USDT(TRC20) 2 USDT로 해소(역방향 OKX→업비트 전송은 미구현이라 Jene 출금 경로에는 쓰지 않음). 실제 전송시간 실측 없음. 도착 전에는 절대 쓰지 않는다. 입출금 중단(지갑 점검)은 자동 감지하지 않으므로 전송 직전 수동 확인한다."
@@ -191,19 +191,20 @@
     "min_oi_usd": 1000000,
     "min_swap_vol24_usd": 5000000,
     "max_spread_pct": 0.15,
-    "default_mmr": 0.003,
+    "default_mmr": 0.025,
     "mmr_rule": {
       "agreement": "AURORA-TRANSFER-MMR-20261230-1621",
       "decided_kst": "2026-12-30 16:21 KST",
-      "policy": "거래소·종목·포지션 규모에 따른 공식 유지증거금률과 산식을 우선 적용한다. 공식 수치에 접근하기 어렵거나 해당 상품의 정보가 확인되지 않으면 유지증거금률 0.30%(0.003)를 공통 모의 대체값으로 인정한다.",
+      "amended_kst": "2026-12-30 16:26 KST — 주최자 결정으로 선물 유지증거금 공통 대체값을 2.5%(× 0.025)로 변경", 
+      "policy": "거래소·종목·포지션 규모에 따른 공식 유지증거금률과 산식을 우선 적용한다. 공식 수치에 접근하기 어렵거나 해당 상품의 정보가 확인되지 않으면 유지증거금률 2.5%(0.025)를 공통 모의 대체값으로 인정한다.",
       "official_source": "OKX /api/v5/public/position-tiers (isolated) — 계약 수가 속한 구간의 mmr·maxLever (market.FinalsMarket.okx_position_tiers·okx_tier_for)",
-      "fallback_common_mmr": 0.003,
-      "fallback_formula": "유지증거금 = 마크가격 기준 포지션 명목가치 × 0.003 (근거 없는 공제액 없음)",
+      "fallback_common_mmr": 0.025,
+      "fallback_formula": "유지증거금 = 마크가격 기준 포지션 명목가치 × 0.025 (근거 없는 공제액 없음)",
       "fallback_ledger_marker": "공식 수치 확인 불가·공통값 적용",
       "substitute_quote_exception_2_2": "미사용(Jene은 OKX USDT 무기한선물만 사용, 차익거래에도 대체 시세 예외 미적용)",
       "unchanged": ["상품별 허용 레버리지", "계약 단위", "마크가격", "펀딩비", "적용 증거금 모드", "강제청산 정산·비용"],
-      "code_status": "설정·가정 문서 반영 완료. engine._enter_perps는 okx_tier_for 조회 실패 시 LEVERAGE_NOT_CHECKED로 진입하지 않으며, 0.30% 공통 대체값 자동 폴백은 미구현(미확인 종목 사용 시 반영 예정). default_mmr 0.003은 공통 대체값 기록이며 현재 계산 경로에서 읽지 않는다.",
-      "note": "노션 회람 [회람] 본선 출금 수수료·선물 유지증거금 간소화 합의안(4461dd2a-9077-81a4-a703-e8a7fcc5437c, 2026-12-30 16:21 KST). 라운드 중 대체값에 해당하는 공식 수치가 새로 확인되면 회람에 공식 출처·확인 시각·변경값을 기록하고 다음 날 09:00 KST부터 적용(소급 없음). 확정 공통시험 v3는 재시험하지 않는다."
+      "code_status": "코드 반영된 부분: engine._enter_perps가 market.FinalsMarket.okx_tier_for(OKX /api/v5/public/position-tiers 구간표 API)로 계약 수 구간의 공식 mmr·maxLever를 조회해 spec.mmr·spec.max_lever로 원장에 기록하고, 조회 실패(tier None) 시 LEVERAGE_NOT_CHECKED 이벤트만 남기고 진입하지 않는다. config·문서에만 있는 부분: mmr_rule의 공통 폴백(mmr_rule.fallback_common_mmr 0.025·fallback_formula·default_mmr 0.025)은 어떤 Python 코드도 읽지 않으며 2.5% 공통 대체값 자동 폴백 실행 경로는 미구현(미확인 종목 사용 시 반영 예정).",
+      "note": "노션 회람 [회람] 본선 출금 수수료·선물 유지증거금 간소화 합의안(4461dd2a-9077-81a4-a703-e8a7fcc5437c, 2026-12-30 16:21 KST; 같은 페이지 2026-12-30 16:26 KST 주최자 결정으로 선물 유지증거금 공통 대체값을 2.5%(× 0.025)로 변경). 라운드 중 대체값에 해당하는 공식 수치가 새로 확인되면 회람에 공식 출처·확인 시각·변경값을 기록하고 다음 날 09:00 KST부터 적용(소급 없음). 확정 공통시험 v3는 재시험하지 않는다."
     },
     "depth_check": {"enabled": true, "min_fill_ratio": 0.99, "max_impact_pct": 0.25, "max_age_ms": 5000},
     "short": {
