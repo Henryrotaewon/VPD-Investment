@@ -5,7 +5,7 @@
 # 검산과 새 코드 확인은 옆에서 따로 돌아, 봇이 손절을 보는 일을 멈추게 하지 않는다.
 set -uo pipefail
 L="$RUNNER_TEMP/ledger"; CUR="$RUNNER_TEMP/round"; STOP="$RUNNER_TEMP/stop"; SET="${SETTINGS:-claude_round2/settings.json}"; begin=$(date +%s); TOTAL="${TOTAL:-19200}"; EDGE="${EDGE:-900}"
-# 작업이 바뀌는 몇 분에 정각이나 07:30이 걸리면 그 평가는 60초 안에 환율을 받지 못해 보류된다. 그래서 매시 3~20분, 33~45분에만 넘긴다
+# 작업이 바뀌는 몇 분에 정각이나 07:30이 걸리면 그 평가는 1분봉으로 메우게 되고, 6분 넘게 끊기면 보류된다. 그래서 매시 3~20분, 33~45분에만 넘긴다
 calm() { local m=$(( ($1 / 60) % 60 )); [ "$m" -ge 3 ] && [ "$m" -lt 20 ] || { [ "$m" -ge 33 ] && [ "$m" -lt 45 ]; }; }
 if [ "$TOTAL" -gt 7200 ]; then until calm $((begin + TOTAL)); do TOTAL=$((TOTAL - 60)); done; fi
 rm -f "$STOP" "$CUR"

@@ -65,8 +65,7 @@
  "clarify": {
   "mdd_include_0730": true,
   "fx_fixed_60s": true,
-  "fx_empty_minute": false,
-  "fx_late_confirm": false,
-  "note": "추가 회람 3건은 2026-12-29 20:43 주최자가 원안대로 확정. ①은 계산기가 이미 그대로라 설정이 없음. fx_empty_minute(체결이 없던 1분은 앞의 마지막 봉)와 fx_late_confirm(보류를 나중에 받은 같은 분봉으로 확정)은 Claude의 보완 제안이며 확정되지 않아 끔"
+  "fx_eval_next_candles": 5,
+  "note": "추가 회람 3건은 2026-12-29 20:43 주최자가 원안대로 확정. ①은 계산기가 이미 그대로라 설정이 없음. fx_eval_next_candles는 매매원칙 3-4의 평가 5분 예외(2026-12-30 11:06 KST 주최자 확정)이고 체결의 환산에는 쓰지 않음"
  }
 }

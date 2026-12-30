@@ -141,8 +141,8 @@ class Live:
                      int(d["timestamp"]), self.now(), None)
 
     def krw_candles(self, name, close, late):
-        """KRW-USDT 1분봉 원본과 받은 시각(ms). late면 close(끝난 시각) 앞뒤의 지난 봉을 받는다. 어느 봉을 쓸지는 fxdesk가 정한다."""
-        q = "&count=10&to=" + before(name, close // 1000 + 180) if late else "&count=5"
+        """KRW-USDT 1분봉 원본과 받은 시각(ms). late면 close(끝난 시각) 앞뒤의 지난 봉을 받는다(뒤로 5개까지). 어느 봉을 쓸지는 fxdesk가 정한다."""
+        q = "&count=12&to=" + before(name, close // 1000 + 360) if late else "&count=5"
         d = self.raw(f"{UPBIT if name == 'upbit' else BITHUMB}candles/minutes/1?market=KRW-USDT{q}", tries=1, timeout=5)
         return d, int(time.time() * 1000 + self.offset)
 
