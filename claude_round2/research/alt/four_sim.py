@@ -57,7 +57,7 @@ def usdt(a, z, t):
     """팔아서 생긴 원화를 다시 사는 쪽 거래소로: USDT를 사서 15분 뒤 판다."""
     i, j = (min(bisect_left(TT, x), len(TT) - 1) for x in (t, t + 900_000)); p, q = TOP[i]["q"].get("USDT", {}).get(z), TOP[j]["q"].get("USDT", {}).get(a); return q[0] * (1 - CO[a]) / (p[1] * (1 + CO[z])) if p and q else .9965
 def lock(m, a, z, W=5e6, thr=.003, share=.5):
-    """[나] 사는 쪽 원화와 파는 쪽 재고를 두고 동시에 사고판다. 산 코인은 15분 뒤 파는 쪽에, 판 돈은 USDT로 15분 뒤 사는 쪽에 도착한다. (합계, 코인 가격 변동을 뺀 값, 시간)"""
+    """[나] 사는 쪽 원화와 파는 쪽 재고를 두고 동시에 사고판다. 산 코인은 15분 뒤 파는 쪽에, 판 돈은 USDT로 15분 뒤 사는 쪽에 도착한다. 남은 재고는 싼 쪽 가격으로 친다. (합계, 코인 가격 변동을 뺀 값, 시간)"""
     K, Q, tr, su, sb, last, base, mv, back = W, 0., [], {}, {}, None, W, 0., 0.; r, f = fee(a, m); X = [e for e in E if e["m"] == m and e["d"] == a + z and e["a"] and e["b"] and e["net"] < .3]
     if len(X) < 50: return None
     for e in X:
@@ -66,13 +66,13 @@ def lock(m, a, z, W=5e6, thr=.003, share=.5):
             tr.remove(x)
             if x[1] == "c": Q += x[2]
             else: K += x[2]
-        B, A = e["b"][0][0] * (1 - CO[z]), e["a"][0][0] * (1 + CO[a]); hold = Q + sum(x[2] for x in tr if x[1] == "c"); mv += hold * (B - last) if last else 0.; last = B; tot = K + back + hold * B + sum(x[2] for x in tr if x[1] == "k")
+        B, A = e["b"][0][0] * (1 - CO[z]), e["a"][0][0] * (1 + CO[a]); P = e["a"][0][0] * (1 - CO[a]); hold = Q + sum(x[2] for x in tr if x[1] == "c"); mv += hold * (P - last) if last else 0.; last = P; tot = K + back + hold * P + sum(x[2] for x in tr if x[1] == "k")
         if B * (1 - r) / A - 1 < thr or t - e["ta"] > 5000 or t - e["tb"] > 5000: continue
         for p, y in e["b"]:
             if p * (1 - CO[z]) * (1 - r) / A - 1 < thr or Q <= 0: break
             u = sb.get(p, (None, 0)); us = u[1] if u[0] == y else 0.; k = min(.1 * y - us, Q)
             if k > 0: back += k * p * (1 - CO[z]); Q -= k; sb[p] = (y, us + k)
-        want = max(0., share * tot / B - Q - sum(x[2] for x in tr if x[1] == "c")) / (1 - r); got = 0.
+        want = max(0., share * tot / A - Q - sum(x[2] for x in tr if x[1] == "c")) / (1 - r); got = 0.
         for p, y in e["a"]:
             if B * (1 - r) / (p * (1 + CO[a])) - 1 < thr or want <= 0 or K < 5000: break
             u = su.get(p, (None, 0)); us = u[1] if u[0] == y else 0.; k = min(.1 * y - us, want, K / (p * (1 + CO[a])))
