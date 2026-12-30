@@ -1,81 +1,35 @@
 {
-  "fixture_sha256": "17a8c85c8df55d98b25d3c40a5b8d898d693c129137f787ac4f11c32cfc87b90",
+  "sha256": "17a8c85c8df55d98b25d3c40a5b8d898d693c129137f787ac4f11c32cfc87b90",
   "cases": [
     {
       "id": "v4-fee-final-table",
-      "computed": {
-        "upbit": 100,
-        "bithumb": 90,
-        "coinone": 50,
-        "digitalx": 50,
-        "binance": 150,
-        "okx": 100,
-        "gate": 130
-      },
-      "expected": "same",
-      "pass": true
+      "rows": {
+        "upbit": 100.0,
+        "bithumb": 90.0,
+        "coinone": 50.0,
+        "digitalx": 50.0,
+        "binance": 150.0,
+        "okx": 100.0,
+        "gate": 130.0
+      }
     },
     {
       "id": "v4-transfer-15m-fee",
-      "computed_fee_asset": 0.01,
-      "expected_fee_asset": 0.01,
-      "pass": true,
-      "final_krw": 5018502.99
+      "op": "transfer"
     },
     {
       "id": "v4-mmr-official-vs-2-5",
-      "computed_fallback": 24.25,
-      "computed_official": 3.88,
-      "expected_fallback": 24.25,
-      "expected_official": 3.88,
-      "pass": true
+      "fallback": 24.25,
+      "official": 3.88
     },
     {
       "id": "v4-fx-final-selection",
-      "computed": "prior_upbit/successor per rules",
-      "pass": true,
-      "scenes": [
-        {
-          "name": "execution-no-lookahead-prior-gap",
-          "selection": "prior_upbit",
-          "offset": -2,
-          "rate": 1390,
-          "krw": 139000
-        },
-        {
-          "name": "valuation-earliest-successor",
-          "selection": "successor",
-          "offset": 1,
-          "rate": 1500,
-          "krw": 150000
-        },
-        {
-          "name": "valuation-original-first",
-          "selection": "original",
-          "offset": 0,
-          "rate": 1400,
-          "krw": 140000
-        },
-        {
-          "name": "valuation-all-five-missing-prior",
-          "selection": "prior_upbit",
-          "offset": -3,
-          "rate": 1385,
-          "krw": 138500
-        }
-      ]
+      "op": "fx_selection"
     },
     {
       "id": "v4-mdd-pending-included",
-      "A_mdd_pct": 2.0,
-      "B_mdd_pct": 1.0,
-      "order": [
-        "B",
-        "A"
-      ],
-      "pending_included_mdd_pct": 2.0,
-      "pass": true
+      "A": 2.0,
+      "B": 1.0
     }
-  ],
-  "code": "jeuni_main.py manage_lev maintenance=notional*0.025; withdrawal fee=2*fx"
+  ]
 }
