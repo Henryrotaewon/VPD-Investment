@@ -15,21 +15,56 @@
     },
     {
       "id": "v4-transfer-15m-fee",
-      "op": "transfer"
+      "fee_asset": 0.01,
+      "locked": 1.99,
+      "sell_gross": 218900.0,
+      "expected_final_cash_krw": 5018502.99
     },
     {
       "id": "v4-mmr-official-vs-2-5",
+      "notional": 970.0,
       "fallback": 24.25,
       "official": 3.88
     },
     {
       "id": "v4-fx-final-selection",
-      "op": "fx_selection"
+      "scenes": [
+        {
+          "name": "execution-no-lookahead-prior-gap",
+          "selection": "prior_upbit",
+          "offset": -2,
+          "krw": 139000.0
+        },
+        {
+          "name": "valuation-earliest-successor",
+          "selection": "successor",
+          "offset": 1,
+          "krw": 150000.0
+        },
+        {
+          "name": "valuation-original-first",
+          "selection": "original",
+          "offset": 0,
+          "krw": 140000.0
+        },
+        {
+          "name": "valuation-all-five-missing-prior",
+          "selection": "prior_upbit",
+          "offset": -3,
+          "krw": 138500.0
+        }
+      ]
     },
     {
       "id": "v4-mdd-pending-included",
-      "A": 2.0,
-      "B": 1.0
+      "mdd_pct": {
+        "A": 2.0,
+        "B": 1.0
+      },
+      "order": [
+        "B",
+        "A"
+      ]
     }
   ]
 }
