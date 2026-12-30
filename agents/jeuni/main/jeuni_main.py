@@ -474,7 +474,12 @@ def manage_lev(st, fx):
     # 유지증거금/강제청산: OKX 공식 구간표 우선, 확인 불가 시 유지증거금률 2.5% (원칙 3-3)
     # 유지증거금 계산: 명목금액(마크가격 기준) x 2.5% (공식 구간표 확인 불가 시 대체값)
     notional_krw = lev["margin"] * lev["leverage"] * (px / lev["entry"])
-    maintenance = notional_krw * 0.025
+    try:
+        tiers = get(f"https://www.okx.com/api/v5/public/position-tiers?instType=SWAP&instFamily={lev['asset']}-USDT&tdMode=cross")["data"]
+        mmr = float(tiers[0]["mmr"])  # OKX 공식 유지증거금률 (예: XRP 0.4%)
+    except Exception:
+        mmr = 0.025  # 확인 불가 시 대체값
+    maintenance = notional_krw * mmr
     equity_margin = lev["margin"] * (1 + pnl_pct)
     reason = None
     if equity_margin <= maintenance:
