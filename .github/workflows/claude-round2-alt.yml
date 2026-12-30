@@ -29,6 +29,34 @@ jobs:
             python3 claude_round2/research/alt/books.py "$RUNNER_TEMP/ledger" 1780 || true
             cd "$RUNNER_TEMP/ledger" && git add -A && git commit -qm "호가 기록 $(TZ=Asia/Seoul date '+%F %H:%M')" && git push -q origin HEAD; cd - >/dev/null
           done
+  four:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'four')
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 claude_round2/research/alt/books4.py b0 600
+      - uses: actions/upload-artifact@v4
+        with: {name: four_0, path: b0, retention-days: 30}
+      - run: python3 claude_round2/research/alt/books4.py b1 3000 || true
+      - uses: actions/upload-artifact@v4
+        with: {name: four_1, path: b1, retention-days: 30}
+      - run: python3 claude_round2/research/alt/books4.py b2 3600 || true
+      - uses: actions/upload-artifact@v4
+        with: {name: four_2, path: b2, retention-days: 30}
+      - run: python3 claude_round2/research/alt/books4.py b3 3600 || true
+      - uses: actions/upload-artifact@v4
+        with: {name: four_3, path: b3, retention-days: 30}
+      - run: python3 claude_round2/research/alt/books4.py b4 3600 || true
+      - uses: actions/upload-artifact@v4
+        with: {name: four_4, path: b4, retention-days: 30}
+      - run: python3 claude_round2/research/alt/books4.py b5 3600 || true
+      - uses: actions/upload-artifact@v4
+        with: {name: four_5, path: b5, retention-days: 30}
+      - run: python3 claude_round2/research/alt/books4.py b6 2400 || true
+      - uses: actions/upload-artifact@v4
+        with: {name: four_6, path: b6, retention-days: 30}
   candles:
     needs: plan
     if: contains(needs.plan.outputs.what, 'candles')
