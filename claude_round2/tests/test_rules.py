@@ -2,7 +2,7 @@
 import json, sys, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from core import Book, Reject, iso, quote
+from core import Book, Reject, Short, iso, quote
 
 CFG = dict(json.loads((Path(__file__).parents[1] / "settings.json").read_text(encoding="utf-8")), common_leverage_cap=None)
 CFG["fees"] = dict(CFG["fees"], okx=dict(swap=.0005))      # 계산기 시험은 거래소 이름과 관계없다
@@ -87,10 +87,10 @@ class Money(unittest.TestCase):
         b = book(); swap(b, q([(99.9, 1e6)], [(100, 1e6)]), "buy", 1); x = dict(q([(99.9, 1e6)], [(100, 1e6)], seq=2), source="other")
         with self.assertRaises(Reject): swap(b, x, "sell", 1, reduce_only=True)
 
-    def test_binance_record_uses_the_worse_of_both_limits(self):
+    def test_own_entry_limit_is_the_lower_leverage_but_margin_rate_stays_official(self):
         import market as M
         r = M.merge([[100, 50, .01], [1000, 20, .02]], [[2000, 75, .005], [5000, 25, .015], [20000, 10, .05]], 10)      # 표의 상한은 USDT, 가격 10
-        self.assertEqual([x[:3] for x in r], [[100, 50, .01], [200, 20, .02], [500, 20, .02], [1000, 10, .05]]); self.assertEqual(r[0][3]["binance_table"], 75)      # 표 상한 2000개까지여도 OKX 상한 1000개에서 끝
+        self.assertEqual([x[:3] for x in r], [[100, 50, .01], [200, 20, .02], [500, 20, .02], [1000, 10, .02]]); self.assertEqual(r[0][3]["binance_table"], 75)      # 표 상한 2000개까지여도 OKX 상한 1000개에서 끝
         self.assertEqual(M.contract("PEPE-USDT-SWAP"), ("1000PEPEUSDT", 1000)); self.assertIsNone(M.contract("NOSUCHCOIN-USDT-SWAP")); self.assertIsNone(M.contract("CAT-USDT-SWAP"))      # CATUSDT와 1000CATUSDT가 함께 있어 분명하지 않음
 
     def test_common_cap_setting_applies_when_set(self):
@@ -154,14 +154,58 @@ class Futures(unittest.TestCase):
 
     def test_funding_sign(self):
         b = book(100); b.funding(T, "okx|X", 5, 100, .001, T); self.assertAlmostEqual(b.bal("okx", "USDT"), 99.5)
-        b.funding(T, "okx|X", -5, 100, .001, T); self.assertAlmostEqual(b.bal("okx", "USDT"), 100)
+        self.assertIsNone(b.funding(T + 9, "okx|X", 5, 100, .001, T)); self.assertAlmostEqual(b.bal("okx", "USDT"), 99.5); self.assertEqual(sum(x["kind"] == "funding" for x in b.lines), 1)      # 같은 정산은 한 번만
+        b.funding(T, "okx|X", -5, 100, .001, T + 1); self.assertAlmostEqual(b.bal("okx", "USDT"), 100)
 
     def test_value_is_what_is_left_after_selling_everything(self):
         b = book(100); swap(b, q([(99, 1e6)], [(100, 1e6)]), "buy", 5); w = b.bal("okx", "USDT")
         v, _ = b.value_krw(1000, {"okx|X-USDT-SWAP": q([(110, 1e6)], [(111, 1e6)], seq=2)})
         self.assertAlmostEqual(v, (w + 5 * 10 - 5 * 110 * .001) * 1000 * .999)
-        v, _ = b.value_krw(1000, {"okx|X-USDT-SWAP": q([(110, 10), (90, 10)], [(111, 1e6)], seq=3)})      # 10%로는 2개뿐, 나머지 3개는 마지막 가격
-        self.assertAlmostEqual(v, (w + (110 + 90 + 3 * 90 - 500) - 470 * .001) * 1000 * .999)
+        with self.assertRaises(Short): b.value_krw(1000, {"okx|X-USDT-SWAP": q([(110, 10), (90, 10)], [(111, 1e6)], seq=3)})      # 10%로는 2개뿐: 나머지 3개의 가격을 지어내지 않는다
+        self.assertEqual(b.closes, {}); v, _ = b.value_krw(1000, {"okx|X-USDT-SWAP": q([(110, 10), (90, 40)], [(111, 1e6)], seq=4)}); self.assertAlmostEqual(v, (w + (110 + 4 * 90 - 500) - 470 * .001) * 1000 * .999)
+
+    TI = [[25, 20, .02], [50, 15, .03], [75, 10, .04], [100, 8, .045], [125, 6, .05]]
+    def held(self, n, usdt, lev, tiers=None):
+        b = book(usdt); b.swap(T, q([(99.99, 1e9)], [(100, 1e9)]), "buy", n, T - 1, "시험", tiers=tiers or self.TI, tiers_ms=T, lev=lev); return b, "okx|X-USDT-SWAP"
+
+    def test_partial_liquidation_lowers_two_tiers_and_keeps_the_rest(self):
+        """5구간 120개, 지갑 3000 - 진입 비용 12 = 2988. 표시가격 79: 손익 -2520, 증거금 468 <= 유지 120*79*.05 + 수수료 120*79*.0005 = 478.74. 3구간 상한 75개까지 45개를 넘긴다."""
+        b, k = self.held(120, 3000, 5); self.assertIsNone(b.liquidate_if_needed(T, "okx", {k: 79.2}, "시험")); r = b.liquidate_if_needed(T, "okx", {k: 79}, "시험")
+        self.assertEqual((r["stage"], r["tier"], r["tier_after"], r["closed"]), ("부분청산", 5, 3, {k: 45})); self.assertAlmostEqual(r["realized_usdt"], -45 * 21); self.assertAlmostEqual(r["liquidation_fee"], 45 * 79 * .0005); self.assertAlmostEqual(r["clearance_fee"], 45 * 79 * .05)
+        w = 2988 - 945 - 1.7775 - 177.75; self.assertAlmostEqual(b.bal("okx", "USDT"), w); self.assertEqual(b.s["pos"][k]["qty"], 75); self.assertFalse(b.s["wiped"]); self.assertEqual(r["security_fund_usdt"], 0)
+        self.assertGreater(w - 75 * 21, 75 * 79 * .0405); self.assertIsNone(b.liquidate_if_needed(T, "okx", {k: 79}, "시험"))                                      # 다시 재니 조건을 벗어나 남은 것은 유지
+
+    def test_partial_then_full_when_the_price_gaps_and_the_fund_covers_the_rest(self):
+        b, k = self.held(120, 3000, 5); b.liquidate_if_needed(T, "okx", {k: 60}, "시험"); r = [x for x in b.lines if x["kind"] == "liquidation"]
+        self.assertEqual([x["stage"] for x in r], ["부분청산", "부분청산", "전량청산"][-len(r):] if len(r) == 3 else ["부분청산", "전량청산"]); self.assertEqual(b.bal("okx", "USDT"), 0); self.assertFalse(b.s["pos"]); self.assertGreater(r[-1]["security_fund_usdt"], 0)
+        self.assertAlmostEqual(sum(x["realized_usdt"] for x in r), -120 * 40); self.assertAlmostEqual(sum(x["closed"][k] for x in r), 120); self.assertAlmostEqual(2988 + sum(x["realized_usdt"] - x["liquidation_fee"] - x["clearance_fee"] + x["security_fund_usdt"] for x in r), 0); self.assertTrue(all(y >= 0 for x in r for v in x["balances"].values() for y in v.values()))
+
+    def test_a_gap_that_empties_the_wallet_in_the_first_step_closes_all_in_one_line(self):
+        """부분청산 한 번으로 지갑이 바닥나면 그 줄에서 남은 것까지 넘긴다. 넘긴 수량은 두 번을 합친 값이다 (무작위 시험이 찾은 오류)."""
+        b, k = self.held(120, 2500, 5); r = b.liquidate_if_needed(T, "okx", {k: 40}, "시험"); self.assertEqual((r["n"], r["stage"], r["tier"], r["closed"]), (3, "전량청산", 5, {k: 120})); self.assertAlmostEqual(r["liquidation_fee"], 120 * 40 * .0005); self.assertAlmostEqual(r["security_fund_usdt"], -(2488 - 7200 - 2.4 - 120 * 40 * .05)); self.assertEqual(b.bal("okx", "USDT"), 0)
+
+    def test_tier_one_and_two_are_closed_whole_and_nothing_is_left(self):
+        for n, usdt, lev in ((20, 200, 20), (40, 400, 12)):
+            b, k = self.held(n, usdt, lev); r = b.liquidate_if_needed(T, "okx", {k: b.liquidation_price(k) - 1e-9}, "시험"); self.assertEqual((r["stage"], r["closed"]), ("전량청산", {k: n})); self.assertAlmostEqual(b.bal("okx", "USDT"), 0, places=6); self.assertAlmostEqual(r["security_fund_usdt"], 0, places=5)      # 조건에 막 닿은 순간에는 남은 증거금이 두 비용과 꼭 같다
+
+    def test_a_partial_exit_after_a_gap_never_takes_the_wallet_below_zero(self):
+        """100 USDT로 5개를 들고 있는데 40까지 떨어져 2개만 팔 수 있는 호가. 1개까지만 닫고, 나머지는 표시가격 청산이 맡는다."""
+        b = book(100); swap(b, q([(99, 1e3)], [(100, 1e3)]), "buy", 5, lev=6, step=1); x = q([(40, 20)], [(41, 20)], t=T + 10, seq=2); r = swap(b, x, "sell", 5, now=T + 10, signal=T + 9, reduce_only=True, step=1); k = "okx|X-USDT-SWAP"
+        self.assertEqual((r["qty"], b.s["pos"][k]["qty"]), (1, 4)); self.assertGreaterEqual(b.bal("okx", "USDT"), 0)
+        with self.assertRaises(Reject): swap(b, q([(40, 21)], [(41, 20)], t=T + 20, seq=3), "sell", 4, now=T + 20, signal=T + 19, reduce_only=True, step=1)
+        b.liquidate_if_needed(T + 30, "okx", {k: 40}, "시험"); self.assertEqual((b.bal("okx", "USDT"), b.s["pos"]), (0, {}))
+
+    def test_own_limit_blocks_entry_but_never_changes_margin(self):
+        own = [[10, 5, .5, dict(okx_live=50, binance_table=5)]]; b = book()
+        with self.assertRaises(Reject): b.swap(T, q([(99.9, 1e6)], [(100, 1e6)]), "buy", 1, T - 1, "시험", tiers=TIERS, tiers_ms=T, lev=6, own=own)
+        r = b.swap(T, q([(99.9, 1e6)], [(100, 1e6)]), "buy", 1, T - 1, "시험", tiers=TIERS, tiers_ms=T, lev=5, own=own); self.assertEqual((r["exchange_max_leverage"], r["own_max_leverage"], r["maintenance_margin_rate"]), (50, 5, .01))
+
+    def test_another_product_of_the_same_exchange_cannot_close_the_position(self):
+        b = book(); swap(b, q([(99.9, 1e6)], [(100, 1e6)]), "buy", 1)
+        with self.assertRaises(Reject): swap(b, dict(q([(99.9, 1e6)], [(100, 1e6)], seq=2), source_symbol="ETH-USDT-SWAP"), "sell", 1, reduce_only=True)
+
+    def test_unpaid_funding_is_written_down(self):
+        b = book(1); r = b.funding(T, "okx|X", 5, 100, .01, T); self.assertAlmostEqual(r["unpaid_usdt"], 4); self.assertEqual(b.bal("okx", "USDT"), 0)
 
     def test_ledger_lines_are_chained(self):
         b = book(); swap(b, q([(99, 1e6)], [(100, 1e6)]), "buy", 1); self.assertEqual(b.lines[1]["prev"], b.lines[0]["hash"]); self.assertEqual(b.lines[1]["balances"]["okx"]["USDT"], round(b.bal("okx", "USDT"), 10))
@@ -169,6 +213,25 @@ class Futures(unittest.TestCase):
     def test_swap_line_carries_liquidation_price_and_maintenance_margin(self):
         b = book(100); k = "okx|X-USDT-SWAP"; r = swap(b, q([(99.99, 1e6)], [(100, 1e6)]), "buy", 9); self.assertEqual(r["liquidation_price"], b.liquidation_price(k)); self.assertAlmostEqual(r["maintenance_margin_usdt"], 9 * 100 * .01)
         r = swap(b, q([(99.99, 1e6)], [(100, 1e6)], seq=2), "sell", 4, reduce_only=True); self.assertEqual(r["liquidation_price"], b.liquidation_price(k)); r = swap(b, q([(99.99, 1e6)], [(100, 1e6)], seq=3), "sell", 5, reduce_only=True); self.assertIsNone(r["liquidation_price"])
+
+
+class Route(unittest.TestCase):
+    """1-5: 출금·입금이 열려 있고 최소 수량을 넘을 때만 보낸다."""
+    def setUp(self):
+        import market as M
+        self.M = M; self.mk = mk = M.Live(); mk.now = lambda: T; self.state = dict(USDT="working", TRX="working"); mk.raw = lambda u, **k: [dict(currency=c, wallet_state=s) for c, s in self.state.items()]
+        self.rec = {"from": "upbit", "to": "binance", "asset": "USDT", "network": "트론(TRC20)", "checked_kst": iso(T - 3_600_000), "valid_until_kst": iso(T + 3_600_000), "deposit_open": True, "withdraw_open": True, "min_withdraw": .000001, "min_deposit": 1}; mk.route_note = lambda: dict(checks=[self.rec])
+    def go(self, amount=3700.): return self.mk.route_open("upbit", "binance", "USDT", "트론(TRC20)", amount)
+
+    def test_open_route_passes_with_its_evidence(self): r = self.go(); self.assertTrue(r["ok"], r["why"]); self.assertEqual(r["evidence"]["upbit"]["USDT"]["wallet_state"], "working"); self.assertEqual(r["evidence"]["note"], self.rec)
+    def test_every_missing_condition_blocks(self):
+        for f, why in ((lambda: self.state.update(USDT="paused"), "업비트 USDT"), (lambda: self.state.update(TRX="deposit_only"), "업비트 TRX"), (lambda: self.rec.update(deposit_open=False), "받는 쪽"), (lambda: self.rec.update(valid_until_kst=iso(T - 1)), "기한"), (lambda: self.rec.update(network="ERC20"), "기록이 없음"), (lambda: self.rec.update(min_deposit=5000), "최소 수량")):
+            self.setUp(); f(); r = self.go(); self.assertFalse(r["ok"]); self.assertIn(why, " ".join(r["why"]))
+    def test_when_upbit_cannot_be_read_the_note_must_say_so(self):
+        def down(u, **k): raise self.M.Gap("끊김")
+        self.mk.raw = down; self.assertTrue(self.go()["ok"]); self.rec["withdraw_open"] = None; self.assertFalse(self.go()["ok"])
+    def test_an_odd_answer_is_a_gap_not_a_crash(self):
+        self.mk.raw = lambda u, **k: {"error": 1}; self.assertRaises(self.M.Gap, self.mk.upbit_wallet); self.mk.okx = lambda *a, **k: []; self.assertRaises(self.M.Gap, self.mk.mark, "BTC-USDT-SWAP"); self.assertRaises(self.M.Gap, self.mk.next_funding, "BTC-USDT-SWAP")
 
 
 class Common(unittest.TestCase):

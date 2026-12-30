@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 포지션을 든 채 정각을 지날 때의 환율 다섯 가지를 실제 시세로 본다 (3-4).
-#   cut  정각에 끊겼다 2분 30초 뒤 이어짐: 원래 분봉            long 7분 뒤 이어짐: 앞선 분봉
+#   cut  정각에 끊겼다 2분 30초 뒤 이어짐: 정각은 누락으로 적고 바로 실제 호가로 '늦은 평가'            long 7분 뒤 이어짐: 위와 같음
 #   skip 원래 분봉과 첫 분봉이 없음: 이어지는 2번째              none 이어지는 5개까지 없음: 앞선 분봉. 진입할 때의 분봉도 없음: 체결도 앞선 분봉
 #   deep 앞의 두 분봉까지 못 받은 척함: 앞선 분봉을 잘못 고른 장부. 업비트 기록과 견주는 검산이 잡아내야 한다
 set -uo pipefail
@@ -17,11 +17,12 @@ for x in cut long skip none deep; do
   python3 - "$L/$x" "$x" <<'P' || bad=1
 import json, os, sys
 rd = lambda n: [json.loads(x) for x in open(f"{sys.argv[1]}/{n}")] if os.path.exists(f"{sys.argv[1]}/{n}") else []
-n = sys.argv[2]; m = rd("marks.jsonl"); fills = rd("fill_fx.jsonl"); k = [x for x in m if x["basis"] == "매시 정각"]; print("---", n, "포지션", bool(k and k[0]["close_prices"]))
+n = sys.argv[2]; m = rd("marks.jsonl"); fills = rd("fill_fx.jsonl"); k = [x for x in m if x["basis"] == "매시 정각"]; print("---", n, "포지션", any(x["close_prices"] for x in m))
+late0 = lambda m: [x for x in m if x["basis"] == "늦은 평가"]
 def show(x): f = x["usdtkrw"]; print(x.get("no", f"체결 {x['ledger_n']}번 줄"), x["at_kst"][11:19], "->", x["time_kst"][11:19], x["status"], x.get("equity_krw", ""), f["rate"], f.get("used"), "봉 끝", f["candle_close_kst"][11:16], "받음", f.get("received_kst", "")[11:19], x.get("drawdown_pct", ""), x.get("max_drawdown_pct", ""), x.get("how", ""))
-for x in k + fills: show(x)
-use = lambda x: x["usdtkrw"].get("later", 0) or -x["usdtkrw"].get("earlier", 0); want = dict(cut=0, long=-1, skip=2, none=-1, deep=-3)[n]
-ok = [x["status"] for x in k] == ["잠정", "정산 완료"] and use(k[-1]) == want and not any("보류" in x["status"] for x in m) and (n != "none" or (fills and all(use(x) in (-1, -2) for x in fills))); print("통과" if ok else f"실패 {[(x['status'], use(x)) for x in k + fills]}"); sys.exit(not ok)
+for x in [x for x in k + late0(m) + fills if x["usdtkrw"]]: show(x)
+use = lambda x: x["usdtkrw"].get("later", 0) or -x["usdtkrw"].get("earlier", 0); want = dict(cut=0, long=0, skip=2, none=-1, deep=-3)[n]; late = [x for x in m if x["basis"] == "늦은 평가"]
+ok = ([x["status"] for x in k] == ["누락"] and k[0]["equity_krw"] is None and late and late[0]["close_prices"] and late[0]["quotes"]) if n in ("cut", "long") else [x["status"] for x in k] == ["잠정", "정산 완료"] and use(k[-1]) == want and not any("보류" in x["status"] for x in m) and (n != "none" or (fills and all(use(x) in (-1, -2) for x in fills))); print("통과" if ok else f"실패 {[(x['status'], x['usdtkrw'] and use(x)) for x in k + fills]}"); sys.exit(not ok)
 P
 done
 [ "$bad" = 0 ] || tail -5 "$L"/*.txt; exit $bad

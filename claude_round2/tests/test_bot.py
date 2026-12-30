@@ -29,7 +29,10 @@ class Fake:
     def book(self, sym, sz=400):
         self.ok(); self.t += 100; self.seq += 1; p = self.px() if sym == X else 5e4; z = 3000 + self.seq % 7
         return quote("binance", sym.split("-")[0] + "USDT", [(p * (1 - .0001 * (i + 1)), z) for i in range(50)], [(p * (1 + .0001 * (i + 1)), z) for i in range(50)], self.t - 60, self.t, self.seq, "okx", sym)
-    def tiers(self, sym, px): self.ok(); o = dict(okx_live=50.0, binance_table=75.0); return [[1e4, 50.0, .01, o], [1e6, 10.0, .05, dict(o, okx_live=10.0)]], self.t
+    def tiers(self, sym, px=None): self.ok(); return [[1e4, 50.0, .01], [1e6, 10.0, .05]], self.t
+    def own_limit(self, sym, tiers, px): return [[hi, lev, mmr, dict(okx_live=lev, binance_table=75.0)] for hi, lev, mmr in tiers]
+    route = True; ROUTE = dict(deposit_open=True, withdraw_open=True, min_withdraw=.000001, min_deposit=.01)
+    def route_open(self, src, dst, asset, network, amount=0.0): return dict(ok=self.route, why=[] if self.route else ["막힘"], evidence=dict(checked_kst=B.iso(self.t), note=dict(self.ROUTE, checked_kst=B.iso(self.t - H), valid_until_kst=B.iso(self.t + H))))
     def mark(self, sym): self.ok(); return (self.px() if sym == X else 5e4), self.t
     def next_funding(self, sym): self.ok(); return (self.t // (8 * H) + 1) * 8 * H, self.rate
     def funding_history(self, sym, since): self.ok(); return {t: self.rate for t in range(-(-since // (8 * H)) * 8 * H, self.t + 1, 8 * H)}
@@ -137,11 +140,6 @@ class Whole(unittest.TestCase):
         b = self.make(lambda m: 100 if not 70 <= m < 75 else 96); self.run_min(b, 100); self.assertTrue(b.m["trade"])      # 정각과 정각 사이에 잠깐 내렸다 돌아옴
         self.assertGreater(b.m["live_mdd"], b.m["mdd"] + .05); self.assertEqual({x["basis"] for x in self.marks()}, {"시작", "체결 직후", "매시 정각"}); self.assertTrue(all({"time_kst", "usdtkrw", "equity_krw", "peak_krw", "drawdown_pct"} <= set(x) for x in self.marks())); self.assertEqual([B.ms(x["at_kst"]) for x in self.marks() if x["basis"] == "매시 정각"], [T0 + H]); self.clean()
 
-    def test_marks_missed_while_offline_are_filled_from_the_candle_that_ended_then(self):
-        b = self.make(lambda m: 100 if m < 100 else 101); self.run_min(b, 50); b.flush(); self.mk.t = T0 + 3 * H + 20 * M
-        c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 1); x = [m for m in self.marks() if m["basis"] == "매시 정각"]
-        self.assertEqual([B.ms(m["at_kst"]) for m in x], [T0 + H, T0 + 2 * H, T0 + 3 * H]); self.assertTrue(all("끊겨" in m["how"] for m in x)); self.assertEqual([round(m["close_prices"][KX], 6) for m in x], [99.99, 100.9899, 100.9899]); self.clean()      # 종가 100, 101, 101에 닫을 때의 벌어짐을 더함
-
     def test_krw_rate_is_the_candle_that_ended_just_before(self):
         b = self.make(); self.mk.krw = lambda t: 1300 + (t - T0) / M; self.run_min(b, 65); h = next(m for m in self.marks() if m["basis"] == "매시 정각"); self.assertEqual(h["usdtkrw"]["rate"], 1360)
         for r in self.rows():
@@ -192,12 +190,6 @@ class Clarified(Whole):
     def mdd(self): return audit.check_marks(self.rows(), self.marks(), CFG, self.fills())[1]
 
     def test_drawdown_uses_only_start_hour_marks_fills_and_the_end(self): super().test_drawdown_uses_only_start_hour_marks_fills_and_the_end()
-
-    def test_marks_missed_while_offline_are_filled_from_the_candle_that_ended_then(self):
-        """기한이 지나도록 끊겼던 정각은 앞선 분봉으로 금액을 낸다. 보류로 남기지 않고 낙폭에도 들어간다."""
-        b = self.make(lambda m: 100 if m < 100 else 99); self.run_min(b, 50); self.assertTrue(b.m["trade"]); b.flush(); self.mk.t = T0 + 3 * H + 20 * M; self.mk.krw = lambda t: 1345.5 - (t - T0) / M / 1000; c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 2); x = self.hour()
-        self.assertEqual([m["status"] for m in x], ["잠정"] * 3 + ["정산 완료"] * 3); self.assertEqual([(m["usdtkrw"]["earlier"], m["usdtkrw"]["rate"]) for m in x[3:]], [(1, 1345.5 - (60 * h - 1) / 1000) for h in (1, 2, 3)]); self.assertEqual((c.m["tail"], c.m["wait"]), ([], []))
-        self.assertGreater(c.m["mdd"], .04); self.assertIn("벌어짐", x[-1]["how"]); self.assertLess(x[-1]["close_prices"][KX], 99); self.assertGreater(x[-1]["close_prices"][KX], 98.9); self.assertAlmostEqual(self.mdd(), c.m["mdd"] * 100, 3); self.clean()
 
     def test_normal_marks_are_final_at_once_with_the_evidence(self):
         b = self.make(); self.run_min(b, 65); x = next(m for m in self.marks() if m["basis"] == "매시 정각"); self.assertEqual(x["status"], "확정"); f = x["usdtkrw"]; at = T0 + H
@@ -279,8 +271,9 @@ class Clarified(Whole):
                 self.assertEqual([m["status"] for m in x], ["잠정", "정산 완료"]); self.assertEqual(x[1]["usdtkrw"].get("later"), want); self.assertEqual(c.m["wait"], []); self.clean()
 
     def test_a_missed_hour_within_the_limit_is_confirmed_after_the_restart(self):
-        b = self.make(); self.run_min(b, 58); b.flush(); self.mk.t = T0 + H + 4 * M; self.mk.krw = lambda t: 1300 + (t - T0) / M; c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 1); x = self.hour()
-        self.assertEqual([m["status"] for m in x], ["잠정", "정산 완료"]); self.assertEqual(x[1]["usdtkrw"]["rate"], 1360); self.assertLessEqual(B.ms(x[0]["usdtkrw"]["candle_close_kst"]), T0 + H); self.assertIn("벌어짐", x[1]["how"]); self.clean()
+        """현금(이동 중 USDT)만 있던 정각. 4분 뒤 이어진 작업이 아직 기한 안이라 원래 분봉으로 정산한다."""
+        b = self.make(); self.run_min(b, 5); b.b.s["transit"][0]["arrive"] += 5 * H; b.flush(); self.mk.t = T0 + H + 4 * M; self.mk.krw = lambda t: 1300 + (t - T0) / M; c = B.Bot(b.cfg, self.mk, self.d.name, True, sleep=self.mk.sleep); self.run_min(c, 1); x = self.hour()
+        self.assertEqual([m["status"] for m in x], ["잠정", "정산 완료"]); self.assertEqual(x[1]["usdtkrw"]["rate"], 1360); self.assertLessEqual(B.ms(x[0]["usdtkrw"]["candle_close_kst"]), T0 + H); self.assertEqual(audit.check_marks(self.rows(), self.marks(), CFG, self.fills())[0], [])
 
     def test_an_answer_that_does_not_reach_back_is_no_proof_of_absence(self):
         """4분 뒤의 새 분봉을 물은 답에는 최근 5개만 들어 있어 원래 분봉의 자리까지 가지 않는다. 그것만 보고 뒤 분봉으로 확정하면 안 된다."""

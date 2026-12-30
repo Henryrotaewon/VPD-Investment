@@ -2,14 +2,17 @@ name: Claude Finals
 # 본선 1·2·3라운드 작업. main에 있을 때만 돌고, settings.json의 confirmed가 true이고 그 라운드의 시작 시각이 된 뒤에만 새 원장을 시작한다.
 on:
   workflow_dispatch:
+    inputs:
+      rehearse: {description: '예행 시작 시각(유닉스 초). 비우면 본선. 예행은 다른 장부 브랜치에 쌓이고 성적이 아님', required: false, default: ''}
   schedule:
     - cron: '7,37 18-23 2,10,18 1 *'    # 1월 3일, 11일, 19일 03:07~08:37 KST. 깃허브 예약은 몇 시간 늦을 수 있어 일찍부터 여러 번 부른다
-    - cron: '17 * 2-26 1 *'             # 이어 주기가 끊겼을 때의 예비. 시작 26시간 전부터는 켜진 작업이 09:00까지 이어 가며 기다린다
+    - cron: '17 * 1-26 1 *'             # 이어 주기가 끊겼을 때의 예비. 시작 36시간 전부터는 켜진 작업이 09:00까지 이어 가며 기다린다
+    - cron: '11,41 * 30,31 12 *'        # 개막 전 확인: 이 작업의 예약이 실제로 불리는지 본다. 시작까지 오래 남았으면 시험만 하고 바로 끝난다
 permissions:
   contents: write
   actions: write     # 다음 작업을 부르는 데만 씀
 concurrency:
-  group: claude-round2
+  group: claude-round2${{ inputs.rehearse && '-rehearsal' || '' }}
   cancel-in-progress: false
 jobs:
   paper:
@@ -18,11 +21,14 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m unittest discover -s claude_round2/tests
-      - run: claude_round2/open_ledger.sh claude-finals-arena
+      - run: claude_round2/tests/run.sh        # 묶음을 나란히 돌려, 작업이 바뀌는 틈을 짧게 한다
+      - name: Rehearsal settings
+        if: inputs.rehearse != ''
+        run: claude_round2/rehearsal/auto.sh '${{ inputs.rehearse }}'
+      - run: claude_round2/open_ledger.sh "${LEDGER:-claude-finals-arena}"
       - id: loop
         run: claude_round2/run_contest.sh
       - name: Hand over
         if: ${{ !cancelled() && steps.loop.outcome != 'skipped' && steps.loop.outputs.again == '1' }}
         env: {GH_TOKEN: '${{ github.token }}'}
-        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/claude-round2.yml/dispatches" -f ref=main
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/claude-round2.yml/dispatches" -f ref=main -f "inputs[rehearse]=${{ inputs.rehearse }}"
