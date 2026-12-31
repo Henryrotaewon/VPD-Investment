@@ -1067,7 +1067,7 @@ if __name__ == "__main__":
                         end_eq = record_equity(st, kind="end")
                     if not st.get("valuation_provisional"):
                         st["end_equity"] = end_eq
-                    if st["lev"] and datetime.fromisoformat(st["lev"]["last_funding"]) < datetime.fromisoformat(st["ends_at"]):
+                    if st["lev"] and st.get("end_equity") is not None and datetime.fromisoformat(st["lev"]["last_funding"]) < datetime.fromisoformat(st["ends_at"]):
                         lev = st["lev"]
                         st.setdefault("pending_funding", []).append(
                             {"asset": lev["asset"], "side": lev["side"],
@@ -1078,7 +1078,7 @@ if __name__ == "__main__":
                              "end_equity": end_eq if not st.get("valuation_provisional") else None})
                 except Exception as e:
                     log_event({"type": "end_eval_missing", "error": str(e)[:200]})
-            st["status"] = "finished"
+            st["status"] = "finished" if st.get("end_equity") is not None else "running"
             save_state(st)
             _j = os.path.join(HERE, f"journal_{ROUND}.json")
             if os.path.exists(_j):
