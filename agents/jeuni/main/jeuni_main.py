@@ -305,13 +305,13 @@ def record_equity(st, fx=None, kind=None):
 
 
 # ---------- 현물 체결 (재고 포함) ----------
-def spot_buy(st, venue, asset, krw_amount, reason, fx):
+def spot_buy(st, venue, asset, krw_amount, reason, fx, book=None):
     if now() >= datetime.fromisoformat(st["ends_at"]):
         raise RuntimeError("round ended")
     """현금으로 코인 매수. 잔고 부족/호가 부족/오래된 호가면 체결 안 함."""
     if krw_amount <= 0 or st["cash"][venue] < krw_amount:
         return None
-    book = fetch_book(venue, asset)
+    book = book or fetch_book(venue, asset)
     if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S:
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
@@ -334,14 +334,14 @@ def spot_buy(st, venue, asset, krw_amount, reason, fx):
     return qty
 
 
-def spot_sell(st, venue, asset, qty, reason, fx):
+def spot_sell(st, venue, asset, qty, reason, fx, book=None):
     if now() >= datetime.fromisoformat(st["ends_at"]):
         raise RuntimeError("round ended")
     """보유 코인 매도. 보유수량 부족이면 체결 안 함 (없는 코인 매도 금지)."""
     held = st["coins"][venue].get(asset, 0.0)
     if qty <= 0 or held < qty:
         return None
-    book = fetch_book(venue, asset)
+    book = book or fetch_book(venue, asset)
     if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S:
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
@@ -397,7 +397,8 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=400_000.0):
         return False
     if abs(book_buy["recv_ts"] - book_sell["recv_ts"]) > ARB_MAX_SKEW_S:
         return False
-    if time.time() - max(book_buy["recv_ts"], book_sell["recv_ts"]) > QUOTE_MAX_AGE_S:
+    if not all(0 <= time.time() - b["recv_ts"] <= QUOTE_MAX_AGE_S
+               for b in (book_buy, book_sell)):
         return False
     conv_b = fx if book_buy["currency"] == "USDT" else 1.0
     conv_s = fx if book_sell["currency"] == "USDT" else 1.0
@@ -408,12 +409,12 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=400_000.0):
     size = min(max_krw, st["cash"][buy_v] * 0.95, held * bid_krw * 0.98)
     if size < 100_000:
         return False
-    qty = spot_buy(st, buy_v, asset, size, f"arb_buy_vs_{sell_v}", fx)
+    qty = spot_buy(st, buy_v, asset, size, f"arb_buy_vs_{sell_v}", fx, book=book_buy)
     if qty is None:
         return False
     # 매수 체결 후 매도 쪽: 실패하면 다음 실제 호가로 정리 (한쪽 체결 규칙)
     sell_qty = min(qty, st["coins"][sell_v].get(asset, 0.0))
-    proceeds = spot_sell(st, sell_v, asset, sell_qty, f"arb_sell_vs_{buy_v}", fx)
+    proceeds = spot_sell(st, sell_v, asset, sell_qty, f"arb_sell_vs_{buy_v}", fx, book=book_sell)
     if proceeds is None:
         log_event({"type": "arb_one_leg", "asset": asset, "buy_venue": buy_v,
                    "sell_venue": sell_v, "qty_bought": qty,
