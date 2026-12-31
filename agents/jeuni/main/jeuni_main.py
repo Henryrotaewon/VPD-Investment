@@ -609,11 +609,15 @@ def settle_pending_funding(st):
                        "mark_price": mark, "fx_usdt_krw": fx,
                        "pending": True, "price_source": "okx_funding_rate_history"})
             if pf.get("end_equity") is not None:
+                settled_eq = pf["end_equity"] - signed
+                st["peak_equity"] = max(st["peak_equity"], settled_eq)
+                dd = (st["peak_equity"] - settled_eq) / st["peak_equity"] * 100 if st["peak_equity"] else 0
+                st["mdd_pct"] = max(st["mdd_pct"], dd)
                 log_event({"type": "equity_snapshot", "kind": "end_settled",
-                           "equity": pf["end_equity"] - signed,
+                           "equity": settled_eq,
                            "mdd_pct": st["mdd_pct"], "fx_usdt_krw": fx,
                            "peak_equity": st["peak_equity"],
-                           "drawdown_pct": 0.0})
+                           "drawdown_pct": dd})
         later = any(datetime.fromtimestamp(int(h["fundingTime"]) / 1000, tz=timezone.utc)
                     > datetime.fromisoformat(pf["to"]) for h in hist)
         remaining = any(datetime.fromisoformat(pf["from"])
@@ -1037,17 +1041,14 @@ if __name__ == "__main__":
                 st["status"] = "finished"
                 late = (now() - datetime.fromisoformat(st["ends_at"])).total_seconds() > 120
                 try:
-                    for _ in range(12):
-                        settle_funding(st)
-                        if not st["lev"] or datetime.fromisoformat(st["lev"]["last_funding"]) >= datetime.fromisoformat(st["ends_at"]):
-                            break
-                        time.sleep(5)
+                    settle_funding(st)
                     if late:
                         log_event({"type": "end_eval_missing", "note": "09:00 evaluation missing, late run"})
                         end_eq = record_equity(st, kind="end_late")
                     else:
                         end_eq = record_equity(st, kind="end")
-                    st["end_equity"] = end_eq
+                    if not st.get("valuation_provisional"):
+                        st["end_equity"] = end_eq
                     if st["lev"] and datetime.fromisoformat(st["lev"]["last_funding"]) < datetime.fromisoformat(st["ends_at"]):
                         lev = st["lev"]
                         st.setdefault("pending_funding", []).append(
@@ -1055,7 +1056,8 @@ if __name__ == "__main__":
                              "contracts": lev.get("contracts", 0), "ctVal": lev.get("ctVal", 0),
                              "from": datetime.fromisoformat(lev["last_funding"]).astimezone(timezone.utc).isoformat(),
                              "to": datetime.fromisoformat(st["ends_at"]).astimezone(timezone.utc).isoformat(),
-                             "fx": st.get("last_fx"), "end_equity": end_eq})
+                             "fx": st.get("last_fx"),
+                             "end_equity": end_eq if not st.get("valuation_provisional") else None})
                 except Exception as e:
                     log_event({"type": "end_eval_missing", "error": str(e)[:200]})
             st["status"] = "finished"
