@@ -65,3 +65,17 @@
 {"ts": "2026-12-31T17:11:18.800066+09:00", "event_id": "a082b95f8f2543d89e98c839fcd3544a", "type": "fx_eval", "rate": 1341.0, "source": "original"}
 {"ts": "2026-12-31T17:11:40.373731+09:00", "event_id": "61c29e14f57f4982b46df9a46f35cf35", "type": "eval_missing", "missing": ["hourly"]}
 {"ts": "2026-12-31T17:11:40.377725+09:00", "event_id": "c0b1f642778a4e2c9f22c6f5cd73117d", "type": "equity_snapshot", "kind": "late", "equity": 4960291.3901060335, "mdd_pct": 0.7941721978793294, "fx_usdt_krw": 1341.0, "peak_equity": 5000000.0, "drawdown_pct": 0.7941721978793294}
+{"ts": "2026-12-31T18:00:17.214532+09:00", "event_id": "eb0caf6f9dfe419a9d766359a41b0bea", "type": "fx_eval", "rate": 1341.0, "source": "original"}
+{"ts": "2026-12-31T18:01:15.040098+09:00", "event_id": "296fa4a5c22c40f28a6da6e36d2f7992", "type": "eval_missing", "missing": ["gate:BTC"]}
+{"ts": "2026-12-31T18:01:22.601555+09:00", "event_id": "a9734e48e21345e689f6182c2ba133b9", "type": "mmr_fallback", "note": "공식 수치 확인 불가·공통값 적용", "checked_at": "2026-12-31T18:01:22.601517+09:00"}
+{"ts": "2026-12-31T18:03:03.306561+09:00", "event_id": "998eb4fec3174df1b2a7b16521a25196", "type": "fx_eval", "rate": 1341.0, "source": "original"}
+{"ts": "2026-12-31T18:03:30.496093+09:00", "event_id": "a6a04c54e0834453ab80e5216aa7d00a", "type": "eval_missing", "missing": ["hourly"]}
+{"ts": "2026-12-31T18:03:30.500496+09:00", "event_id": "cbd9fd24a05744f7aa750ce82d763c89", "type": "equity_snapshot", "kind": "late", "equity": 4951705.199676846, "mdd_pct": 0.9658960064630769, "fx_usdt_krw": 1341.0, "peak_equity": 5000000.0, "drawdown_pct": 0.9658960064630769}
+{"ts": "2026-12-31T19:00:01.635984+09:00", "event_id": "03c33da62ef94cee911c768fa9b0425f", "type": "fx_eval", "rate": 1342.0, "source": "original"}
+{"ts": "2026-12-31T19:00:26.154139+09:00", "event_id": "c82a136e7f044c6d8bbb8696f18cb28a", "type": "equity_snapshot", "kind": "hourly", "equity": 4944445.8600555705, "mdd_pct": 1.1110827988885903, "fx_usdt_krw": 1342.0, "peak_equity": 5000000.0, "drawdown_pct": 1.1110827988885903}
+{"ts": "2026-12-31T19:00:33.952757+09:00", "event_id": "b070e4a396f8499d9e94d37a10056194", "type": "mmr_fallback", "note": "공식 수치 확인 불가·공통값 적용", "checked_at": "2026-12-31T19:00:33.952720+09:00"}
+{"ts": "2026-12-31T19:02:15.813951+09:00", "event_id": "52503e036d9640d28fc79b0f23084a56", "type": "fx_eval", "rate": 1342.0, "source": "original"}
+{"ts": "2026-12-31T20:00:05.901353+09:00", "event_id": "51e5ce75c6464d0f883e7a59ac94c655", "type": "fx_eval", "rate": 1343.0, "source": "original"}
+{"ts": "2026-12-31T20:00:29.959384+09:00", "event_id": "d2325882dc0f41a9854f356e8aef3c1e", "type": "equity_snapshot", "kind": "hourly", "equity": 4938777.485839343, "mdd_pct": 1.224450283213146, "fx_usdt_krw": 1343.0, "peak_equity": 5000000.0, "drawdown_pct": 1.224450283213146}
+{"ts": "2026-12-31T20:00:37.986011+09:00", "event_id": "3aa0f0ed4da84c39b4743d384d3f7a4b", "type": "mmr_fallback", "note": "공식 수치 확인 불가·공통값 적용", "checked_at": "2026-12-31T20:00:37.985982+09:00"}
+{"ts": "2026-12-31T20:02:18.841703+09:00", "event_id": "1efadec41b70427bb0458f4f62424727", "type": "fx_eval", "rate": 1343.0, "source": "original"}
