@@ -79,3 +79,4 @@
 {"ts": "2026-12-31T20:00:29.959384+09:00", "event_id": "d2325882dc0f41a9854f356e8aef3c1e", "type": "equity_snapshot", "kind": "hourly", "equity": 4938777.485839343, "mdd_pct": 1.224450283213146, "fx_usdt_krw": 1343.0, "peak_equity": 5000000.0, "drawdown_pct": 1.224450283213146}
 {"ts": "2026-12-31T20:00:37.986011+09:00", "event_id": "3aa0f0ed4da84c39b4743d384d3f7a4b", "type": "mmr_fallback", "note": "공식 수치 확인 불가·공통값 적용", "checked_at": "2026-12-31T20:00:37.985982+09:00"}
 {"ts": "2026-12-31T20:02:18.841703+09:00", "event_id": "1efadec41b70427bb0458f4f62424727", "type": "fx_eval", "rate": 1343.0, "source": "original"}
+{"ts": "2026-12-31T20:06:52.814585+09:00", "event_id": "dd6ddd8801c1487583e9e53d9552b4a2", "type": "fx_eval", "rate": 1343.0, "source": "original"}
