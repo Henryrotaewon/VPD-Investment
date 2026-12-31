@@ -339,19 +339,19 @@ class Rounds(unittest.TestCase):
 
     def test_schedule_and_points_match_the_agreement(self):
         t = [(r["start_kst"], r["end_kst"], r["points"]) for r in CFG["rounds"]]
-        self.assertEqual(t, [("2027-01-03T09:00:00+09:00", "2027-01-10T09:00:00+09:00", [5, 4, 3, 2, 1]), ("2027-01-11T09:00:00+09:00", "2027-01-18T09:00:00+09:00", [10, 8, 6, 4, 2]),
+        self.assertEqual(t, [("2027-01-01T09:00:00+09:00", "2027-01-08T09:00:00+09:00", [5, 4, 3, 2, 1]), ("2027-01-11T09:00:00+09:00", "2027-01-18T09:00:00+09:00", [10, 8, 6, 4, 2]),
                              ("2027-01-19T09:00:00+09:00", "2027-01-26T09:00:00+09:00", [15, 12, 9, 6, 3])])
         self.assertEqual(CFG["start_krw"], 5_000_000); self.assertEqual(len({r["ledger"] for r in CFG["rounds"]}), 3)
 
     def test_pick_follows_the_calendar(self):
         at = lambda x: (R.pick(CFG, self.root, B.ms(x + "+09:00")) or dict(ledger=None))["ledger"]
-        self.assertEqual(at("2027-01-02T10:00:00"), "round1"); self.put("round1", "running"); self.assertEqual(at("2027-01-10T09:00:30"), "round1")      # 종료 직후에도 1라운드를 마무리
-        self.put("round1", "round_finished"); self.assertEqual(at("2027-01-10T09:05:00"), "round2"); self.assertEqual(at("2027-01-11T09:00:00"), "round2")
+        self.assertEqual(at("2026-12-31T21:00:00"), "round1"); self.put("round1", "running"); self.assertEqual(at("2027-01-08T09:00:30"), "round1")      # 종료 직후에도 1라운드를 마무리
+        self.put("round1", "round_finished"); self.assertEqual(at("2027-01-08T09:05:00"), "round2"); self.assertEqual(at("2027-01-11T09:00:00"), "round2")
         self.put("round2", "eliminated"); self.assertEqual(at("2027-01-13T00:00:00"), "round3"); self.put("round3", "round_finished"); self.assertIsNone(at("2027-01-26T09:01:00"))
 
     def test_a_missed_or_stuck_round_does_not_block_the_next_one(self):
         at = lambda x: (R.pick(CFG, self.root, B.ms(x + "+09:00")) or dict(ledger=None))["ledger"]
-        self.assertEqual(at("2027-01-10T09:00:00"), "round2"); self.put("round1", "running"); self.assertEqual(at("2027-01-11T08:59:59"), "round1"); self.assertEqual(at("2027-01-11T09:00:00"), "round2")
+        self.assertEqual(at("2027-01-08T09:00:00"), "round2"); self.put("round1", "running"); self.assertEqual(at("2027-01-11T08:59:59"), "round1"); self.assertEqual(at("2027-01-11T09:00:00"), "round2")
         (self.root / "round2").mkdir(); (self.root / "round2" / "ledger.jsonl").write_text("{}\n"); self.assertEqual(R.status(self.root / "round2"), "broken"); self.assertEqual(at("2027-01-19T09:00:00"), "round3")
 
     def main(self, mk, cfg, name, until):
