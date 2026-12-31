@@ -294,11 +294,14 @@ def equity(st, fx=None):
 
 
 def record_equity(st, fx=None, kind=None):
+    provisional_fx = False
     if fx is None:
         try:
             fx, src = usdt_krw_eval(on_wait=lambda: manage_lev(st, None))
             log_event({"type": "fx_eval", "rate": fx, "source": src})
-        except Exception: fx = st.get("last_fx")
+            provisional_fx = src != "original"
+        except Exception:
+            fx = st.get("last_fx"); provisional_fx = True
     eq = equity(st, fx)
     if st.get("valuation_provisional"):
         if kind in ("end", "end_late"):
@@ -311,22 +314,32 @@ def record_equity(st, fx=None, kind=None):
         dd = (st["peak_equity"] - eq) / st["peak_equity"] * 100
         st["mdd_pct"] = max(st["mdd_pct"], dd)
     st["equity_curve"].append({"ts": now().isoformat(), "equity": eq})
+    _fields = {"fx_usdt_krw": fx, "peak_equity": st["peak_equity"],
+               "drawdown_pct": (st["peak_equity"]-eq)/st["peak_equity"]*100 if st["peak_equity"] else 0}
+    if provisional_fx:
+        _fields["provisional"] = True
     if now().hour == 7 and now().minute >= 30 and st.get("last_0730_snapshot") != now().date().isoformat():
         st["last_0730_snapshot"] = now().date().isoformat()
-        log_event({"type": "equity_snapshot", "kind": "daily_0730", "equity": eq,
-                   "mdd_pct": st["mdd_pct"]})
+        if now().minute < 32:
+            log_event({"type": "equity_snapshot", "kind": "daily_0730", "equity": eq,
+                       "mdd_pct": st["mdd_pct"], **_fields})
+        else:
+            log_event({"type": "eval_missing", "missing": ["daily_0730"]})
+            log_event({"type": "equity_snapshot", "kind": "late", "equity": eq,
+                       "mdd_pct": st["mdd_pct"], **_fields})
     if kind:
         log_event({"type": "equity_snapshot", "kind": kind, "equity": eq,
-                   "mdd_pct": st["mdd_pct"], "fx_usdt_krw": fx,
-                   "peak_equity": st["peak_equity"],
-                   "drawdown_pct": (st["peak_equity"]-eq)/st["peak_equity"]*100 if st["peak_equity"] else 0})
+                   "mdd_pct": st["mdd_pct"], **_fields})
     hour_key = now().strftime("%Y-%m-%dT%H")
     if kind not in ("end", "end_late") and st.get("last_hourly_snapshot") != hour_key:
         st["last_hourly_snapshot"] = hour_key
-        log_event({"type": "equity_snapshot", "kind": "hourly", "equity": eq,
-                   "mdd_pct": st["mdd_pct"], "fx_usdt_krw": fx,
-                   "peak_equity": st["peak_equity"],
-                   "drawdown_pct": (st["peak_equity"]-eq)/st["peak_equity"]*100 if st["peak_equity"] else 0})
+        if now().minute < 2:
+            log_event({"type": "equity_snapshot", "kind": "hourly", "equity": eq,
+                       "mdd_pct": st["mdd_pct"], **_fields})
+        else:
+            log_event({"type": "eval_missing", "missing": ["hourly"]})
+            log_event({"type": "equity_snapshot", "kind": "late", "equity": eq,
+                       "mdd_pct": st["mdd_pct"], **_fields})
     return eq
 
 
