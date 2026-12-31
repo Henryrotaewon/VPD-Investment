@@ -241,7 +241,7 @@ def book_vwap(book, side, qty=None, amount=None, used=None):
 def depth_used(st, venue, asset, side, book):
     key = f"{venue}:{asset}:{side}"
     rec = st.setdefault("depth_used", {}).get(key)
-    sig = [book.get("book_ts"), book["asks"][:1], book["bids"][:1]]
+    sig = [book.get("book_ts"), [list(x) for x in book["asks"][:1]], [list(x) for x in book["bids"][:1]]]
     if not rec or rec.get("sig") != sig:
         rec = {"sig": sig, "used": {}}
         st["depth_used"][key] = rec
