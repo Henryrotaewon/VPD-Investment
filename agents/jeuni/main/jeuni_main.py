@@ -705,10 +705,15 @@ def manage_lev(st, fx):
                      if float(t["minSz"]) <= contracts <= float(t["maxSz"])), tiers[-1])
         mmr = float(tier["mmr"])
         settlement_basis += f"_tier{tier['tier']}"
-    except Exception:
-        mmr = 0.025  # 확인 불가 시 대체값
-        settlement_basis = "fallback_mmr_2.5pct+liquidation_fee_0.05pct_mark_notional"
-        log_event({"type": "mmr_fallback", "note": "공식 수치 확인 불가·공통값 적용", "checked_at": now().isoformat()})
+        lev["mmr_ok"] = [mmr, settlement_basis, now().isoformat()]
+    except Exception as e:
+        if lev.get("mmr_ok"):
+            mmr, settlement_basis, at = lev["mmr_ok"]
+            log_event({"type": "mmr_cached", "mmr": mmr, "checked_at": at, "error": repr(e)[:200]})
+        else:
+            mmr = 0.025  # 확인 불가 시 대체값
+            settlement_basis = "fallback_mmr_2.5pct+liquidation_fee_0.05pct_mark_notional"
+            log_event({"type": "mmr_fallback", "note": "공식 수치 확인 불가·공통값 적용", "checked_at": now().isoformat(), "error": repr(e)[:200]})
     maintenance = notional_krw * mmr
     equity_margin = lev["margin"] + lev_pnl_krw(lev, px, fx)
     reason = None
