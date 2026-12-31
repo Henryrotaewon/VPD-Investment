@@ -351,7 +351,7 @@ def spot_buy(st, venue, asset, krw_amount, reason, fx, book=None):
     if krw_amount <= 0 or st["cash"][venue] < krw_amount:
         return None
     book = book or fetch_book(venue, asset)
-    if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S or (book.get("book_ts") is not None and not 0 <= time.time() - book["book_ts"] <= QUOTE_MAX_AGE_S):
+    if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S or (book.get("book_ts") is not None and not 0 <= now().timestamp() - book["book_ts"] <= QUOTE_MAX_AGE_S):
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
     amount_native = krw_amount / conv
@@ -382,7 +382,7 @@ def spot_sell(st, venue, asset, qty, reason, fx, book=None):
     if qty <= 0 or held < qty:
         return None
     book = book or fetch_book(venue, asset)
-    if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S or (book.get("book_ts") is not None and not 0 <= time.time() - book["book_ts"] <= QUOTE_MAX_AGE_S):
+    if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S or (book.get("book_ts") is not None and not 0 <= now().timestamp() - book["book_ts"] <= QUOTE_MAX_AGE_S):
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
     px, sold = book_vwap(book, "sell", qty=qty, used=depth_used(st, venue, asset, "sell", book)["used"])
@@ -460,7 +460,7 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=400_000.0):
     except Exception:
         proceeds = None
     if proceeds is None:
-        st["pending_leg"] = {"venue": sell_v, "asset": asset, "qty": sell_qty}
+        st.setdefault("pending_leg", []).append({"venue": sell_v, "asset": asset, "qty": sell_qty})
         log_event({"type": "arb_one_leg", "asset": asset, "buy_venue": buy_v,
                    "sell_venue": sell_v, "qty_bought": qty, "pending_qty": sell_qty,
                    "note": "sell leg failed; pending_leg saved, unwind next step"})
@@ -857,18 +857,20 @@ def step(st):
     trades_before = st["trades"]
     settle_pending_funding(st)
     if st.get("pending_leg"):
-        pl = st["pending_leg"]
-        try:
-            qty = min(pl["qty"], st["coins"][pl["venue"]].get(pl["asset"], 0.0))
-            if qty > 0 and spot_sell(st, pl["venue"], pl["asset"], qty,
-                                     "arb_pending_unwind", fx) is not None:
-                st["pending_leg"] = None
-            elif qty <= 0:
-                st["pending_leg"] = None
-        except Exception as e:
-            log_event({"type": "arb_one_leg", "asset": pl["asset"],
-                       "sell_venue": pl["venue"], "pending_qty": pl["qty"],
-                       "error": str(e)[:200]})
+        if isinstance(st["pending_leg"], dict):
+            st["pending_leg"] = [st["pending_leg"]]
+        for pl in list(st["pending_leg"]):
+            try:
+                qty = min(pl["qty"], st["coins"][pl["venue"]].get(pl["asset"], 0.0))
+                if qty > 0 and spot_sell(st, pl["venue"], pl["asset"], qty,
+                                         "arb_pending_unwind", fx) is not None:
+                    st["pending_leg"].remove(pl)
+                elif qty <= 0:
+                    st["pending_leg"].remove(pl)
+            except Exception as e:
+                log_event({"type": "arb_one_leg", "asset": pl["asset"],
+                           "sell_venue": pl["venue"], "pending_qty": pl["qty"],
+                           "error": str(e)[:200]})
     process_transfers(st)
     if not st["inventory_bought"]:
         buy_initial_inventory(st, fx)
