@@ -165,35 +165,42 @@ def usdt_krw(target_end=None, on_wait=None):
 
 def kr_book(venue, asset):
     base = "https://api.upbit.com" if venue == "upbit" else "https://api.bithumb.com"
-    t0 = time.time()
-    units = get(f"{base}/v1/orderbook?markets=KRW-{asset}")[0]["orderbook_units"]
+    resp = get(f"{base}/v1/orderbook?markets=KRW-{asset}")
+    recv_ts = time.time()
+    units = resp[0]["orderbook_units"]
     asks = [(u["ask_price"], u["ask_size"]) for u in units]
     bids = [(u["bid_price"], u["bid_size"]) for u in units]
-    return {"asks": asks, "bids": bids, "recv_ts": t0, "currency": "KRW"}
+    book_ts = resp[0].get("timestamp")
+    return {"asks": asks, "bids": bids, "recv_ts": recv_ts,
+            "book_ts": book_ts / 1000 if book_ts else None, "currency": "KRW"}
 
 
 def okx_book(asset):
-    t0 = time.time()
     d = get(f"https://www.okx.com/api/v5/market/books?instId={asset}-USDT&sz=50")["data"][0]
+    recv_ts = time.time()
     return {"asks": [(float(p), float(s)) for p, s, *_ in d["asks"]],
             "bids": [(float(p), float(s)) for p, s, *_ in d["bids"]],
-            "recv_ts": t0, "currency": "USDT"}
+            "recv_ts": recv_ts,
+            "book_ts": int(d["ts"]) / 1000 if d.get("ts") else None,
+            "currency": "USDT"}
 
 
 def gate_book(asset):
-    t0 = time.time()
     d = get(f"https://api.gateio.ws/api/v4/spot/order_book?currency_pair={asset}_USDT&limit=50")
+    recv_ts = time.time()
     return {"asks": [(float(p), float(s)) for p, s in d["asks"]],
             "bids": [(float(p), float(s)) for p, s in d["bids"]],
-            "recv_ts": t0, "currency": "USDT"}
+            "recv_ts": recv_ts,
+            "book_ts": float(d["current"]) / 1000 if d.get("current") else None,
+            "currency": "USDT"}
 
 
 def binance_book(asset):
-    t0 = time.time()
     d = get(f"https://data-api.binance.vision/api/v3/depth?symbol={asset}USDT&limit=50")
+    recv_ts = time.time()
     return {"asks": [(float(p), float(s)) for p, s in d["asks"]],
             "bids": [(float(p), float(s)) for p, s in d["bids"]],
-            "recv_ts": t0, "currency": "USDT"}
+            "recv_ts": recv_ts, "book_ts": None, "currency": "USDT"}
 
 
 def fetch_book(venue, asset):
@@ -305,7 +312,7 @@ def spot_buy(st, venue, asset, krw_amount, reason, fx):
     if krw_amount <= 0 or st["cash"][venue] < krw_amount:
         return None
     book = fetch_book(venue, asset)
-    if time.time() - book["recv_ts"] > QUOTE_MAX_AGE_S:
+    if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S:
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
     amount_native = krw_amount / conv
@@ -322,7 +329,7 @@ def spot_buy(st, venue, asset, krw_amount, reason, fx):
     log_event({"type": "buy", "venue": venue, "asset": asset, "krw": krw_amount,
                "qty": qty, "price_native": px, "currency": book["currency"],
                "fx_usdt_krw": fx, "fee": fee, "reason": reason,
-               "book_top10": book["asks"][:10], "book_recv_ts": book["recv_ts"],
+               "book_top10": book["asks"][:10], "book_recv_ts": book["recv_ts"], "book_ts": book.get("book_ts"),
                "balances_after": balances_snapshot(st)})
     return qty
 
@@ -335,7 +342,7 @@ def spot_sell(st, venue, asset, qty, reason, fx):
     if qty <= 0 or held < qty:
         return None
     book = fetch_book(venue, asset)
-    if time.time() - book["recv_ts"] > QUOTE_MAX_AGE_S:
+    if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S:
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
     px, sold = book_vwap(book, "sell", qty=qty)
@@ -353,7 +360,7 @@ def spot_sell(st, venue, asset, qty, reason, fx):
                "krw_gross": gross_krw, "price_native": px,
                "currency": book["currency"], "fx_usdt_krw": fx, "fee": fee,
                "reason": reason, "book_top10": book["bids"][:10],
-               "book_recv_ts": book["recv_ts"],
+               "book_recv_ts": book["recv_ts"], "book_ts": book.get("book_ts"),
                "balances_after": balances_snapshot(st)})
     return gross_krw - fee
 
