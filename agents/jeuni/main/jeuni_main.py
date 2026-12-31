@@ -54,8 +54,14 @@ def now():
 
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return json.loads(r.read().decode())
+    for i in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return json.loads(r.read().decode())
+        except Exception:
+            if i == 2:
+                raise
+            time.sleep(1)
 
 
 _CURRENT_STATE = [None]
