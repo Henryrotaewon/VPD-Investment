@@ -584,7 +584,8 @@ def settle_pending_funding(st):
             hist = get(f"https://www.okx.com/api/v5/public/funding-rate-history?instId={pf['asset']}-USDT-SWAP&limit=100")["data"]
         except Exception:
             continue
-        done = False
+        done = True
+        matched = False
         for h in hist:
             ft = datetime.fromtimestamp(int(h["fundingTime"]) / 1000, tz=timezone.utc)
             if not (datetime.fromisoformat(pf["from"]) < ft <= datetime.fromisoformat(pf["to"])):
@@ -594,7 +595,9 @@ def settle_pending_funding(st):
                 candles = get(f"https://www.okx.com/api/v5/market/history-mark-price-candles?instId={pf['asset']}-USDT-SWAP&bar=1m&after={int(h['fundingTime'])+60000}&limit=5")["data"]
                 mark = float(min(candles, key=lambda c: abs(int(c[0]) - int(h["fundingTime"])))[4])
             except Exception:
-                mark = okx_swap_mark(pf["asset"])
+                done = False
+                continue
+            matched = True
             fx = st.get("last_fx") or pf.get("fx") or 1450.0
             funding = pf["contracts"] * pf["ctVal"] * mark * rate * fx
             signed = funding if pf["side"] == "long" else -funding
@@ -604,8 +607,7 @@ def settle_pending_funding(st):
                        "funding_time": ft.isoformat(), "krw": funding,
                        "mark_price": mark, "fx_usdt_krw": fx,
                        "pending": True, "price_source": "okx_funding_rate_history"})
-            done = True
-        if done:
+        if done and matched:
             st["pending_funding"].remove(pf)
 
 
@@ -629,7 +631,7 @@ def settle_funding(st):
             candles = get(f"https://www.okx.com/api/v5/market/history-mark-price-candles?instId={lev['asset']}-USDT-SWAP&bar=1m&after={int(h['fundingTime'])+60000}&limit=5")["data"]
             mark = float(min(candles, key=lambda c: abs(int(c[0]) - int(h["fundingTime"])))[4])
         except Exception:
-            mark = okx_swap_mark(lev["asset"])
+            continue
         fx = st.get("last_fx") or lev.get("fx_entry") or 1450.0
         funding = lev_qty(lev) * mark * rate * fx
         lev["margin"] -= funding if lev["side"] == "long" else -funding
@@ -711,14 +713,9 @@ def manage_lev(st, fx):
         value = 0.0 if reason == "liquidation" else max(0.0, closed + close_pnl_krw)
         fee = (lev_notional_krw(lev, exit_px, fx) * frac
                * (FEES["okx_swap"] + EXTRA_COST)) if value > 0 else 0.0
-        # 정산 못 한 펀딩 구간 저장 (조회 실패/미발표 시 소실 방지)
-        try:
-            _hist = get(f"https://www.okx.com/api/v5/public/funding-rate-history?instId={lev['asset']}-USDT-SWAP&limit=100")["data"]
-            _times = [int(h["fundingTime"]) for h in _hist]
-        except Exception:
-            _times = []
+        # last_funding 뒤 미확인 정산 구간이 있으면 pending_funding 저장
         _last = datetime.fromisoformat(lev["last_funding"])
-        if not _times or max(_times) / 1000 < now().timestamp() - 8 * 3600:
+        if _last < now():
             st.setdefault("pending_funding", []).append(
                 {"asset": lev["asset"], "side": lev["side"],
                  "contracts": lev.get("contracts", 0) * frac, "ctVal": lev.get("ctVal", 0),
