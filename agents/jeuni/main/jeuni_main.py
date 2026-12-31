@@ -661,8 +661,8 @@ def manage_lev(st, fx):
     # 유지증거금/강제청산: OKX 공식 구간표 우선, 확인 불가 시 유지증거금률 2.5% (원칙 3-3)
     # 유지증거금 계산: 명목금액(마크가격 기준) x 2.5% (공식 구간표 확인 불가 시 대체값)
     notional_krw = lev_notional_krw(lev, px, fx)
-    liquidation_fee = notional_krw * 0.00075  # OKX 강제청산 수수료율 0.075%
-    settlement_basis = "okx_position_tiers_tier_mmr+liquidation_fee_0.075pct_mark_notional"
+    liquidation_fee = notional_krw * 0.0005  # OKX 강제청산 수수료율 0.05%
+    settlement_basis = "okx_position_tiers_tier_mmr+liquidation_fee_0.05pct_mark_notional"
     try:
         tiers = get(f"https://www.okx.com/api/v5/public/position-tiers?instType=SWAP&instFamily={lev['asset']}-USDT&tdMode=cross")["data"]
         contracts = lev.get("contracts", 0)
@@ -672,7 +672,7 @@ def manage_lev(st, fx):
         settlement_basis += f"_tier{tier['tier']}"
     except Exception:
         mmr = 0.025  # 확인 불가 시 대체값
-        settlement_basis = "fallback_mmr_2.5pct+liquidation_fee_0.075pct_mark_notional"
+        settlement_basis = "fallback_mmr_2.5pct+liquidation_fee_0.05pct_mark_notional"
         log_event({"type": "mmr_fallback", "note": "공식 수치 확인 불가·공통값 적용", "checked_at": now().isoformat()})
     maintenance = notional_krw * mmr
     equity_margin = lev["margin"] + lev_pnl_krw(lev, px, fx)
