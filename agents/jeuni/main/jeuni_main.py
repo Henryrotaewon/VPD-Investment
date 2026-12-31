@@ -934,7 +934,7 @@ def _prior_candle_close(target_end=None):
     """원래 분봉보다 먼저 끝난 업비트 1분봉 중 가장 최근 종가 (2026-12-30 12:51)."""
     now_kst = now().replace(tzinfo=None)
     base = target_end or now_kst.replace(second=0, microsecond=0)
-    to = base.strftime("%Y-%m-%dT%H:%M:%S")
+    to = (base - timedelta(hours=9)).strftime("%Y-%m-%dT%H:%M:%S")  # 업비트 to는 UTC
     candles = get(f"https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10&to={to}")
     cands = []
     for c in candles:
