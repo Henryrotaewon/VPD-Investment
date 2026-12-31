@@ -309,10 +309,15 @@ def record_equity(st, fx=None, kind=None):
         else:
             log_event({"type": "eval_missing", "missing": st["valuation_provisional"]})
         return eq
-    st["peak_equity"] = max(st["peak_equity"], eq)
-    if st["peak_equity"] > 0:
-        dd = (st["peak_equity"] - eq) / st["peak_equity"] * 100
-        st["mdd_pct"] = max(st["mdd_pct"], dd)
+    _will_log = bool(kind) or (now().hour == 7 and now().minute >= 30
+        and st.get("last_0730_snapshot") != now().date().isoformat()) or (
+        kind not in ("end", "end_late")
+        and st.get("last_hourly_snapshot") != now().strftime("%Y-%m-%dT%H"))
+    if _will_log:
+        st["peak_equity"] = max(st["peak_equity"], eq)
+        if st["peak_equity"] > 0:
+            dd = (st["peak_equity"] - eq) / st["peak_equity"] * 100
+            st["mdd_pct"] = max(st["mdd_pct"], dd)
     st["equity_curve"].append({"ts": now().isoformat(), "equity": eq})
     _fields = {"fx_usdt_krw": fx, "peak_equity": st["peak_equity"],
                "drawdown_pct": (st["peak_equity"]-eq)/st["peak_equity"]*100 if st["peak_equity"] else 0}
