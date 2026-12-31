@@ -440,11 +440,15 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=400_000.0):
         return False
     # 매수 체결 후 매도 쪽: 실패하면 다음 실제 호가로 정리 (한쪽 체결 규칙)
     sell_qty = min(qty, st["coins"][sell_v].get(asset, 0.0))
-    proceeds = spot_sell(st, sell_v, asset, sell_qty, f"arb_sell_vs_{buy_v}", fx, book=book_sell)
+    try:
+        proceeds = spot_sell(st, sell_v, asset, sell_qty, f"arb_sell_vs_{buy_v}", fx, book=book_sell)
+    except Exception:
+        proceeds = None
     if proceeds is None:
+        st["pending_leg"] = {"venue": sell_v, "asset": asset, "qty": sell_qty}
         log_event({"type": "arb_one_leg", "asset": asset, "buy_venue": buy_v,
-                   "sell_venue": sell_v, "qty_bought": qty,
-                   "note": "sell leg failed; position held, will retry next step"})
+                   "sell_venue": sell_v, "qty_bought": qty, "pending_qty": sell_qty,
+                   "note": "sell leg failed; pending_leg saved, unwind next step"})
         return True
     return True
 
@@ -742,6 +746,19 @@ def step(st):
                 record_equity(st, fx)  # 보류 평가금액도 순위 MDD에 포함
             return equity(st, fx) if fx else st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
+    if st.get("pending_leg"):
+        pl = st["pending_leg"]
+        try:
+            qty = min(pl["qty"], st["coins"][pl["venue"]].get(pl["asset"], 0.0))
+            if qty > 0 and spot_sell(st, pl["venue"], pl["asset"], qty,
+                                     "arb_pending_unwind", fx) is not None:
+                st["pending_leg"] = None
+            elif qty <= 0:
+                st["pending_leg"] = None
+        except Exception as e:
+            log_event({"type": "arb_one_leg", "asset": pl["asset"],
+                       "sell_venue": pl["venue"], "pending_qty": pl["qty"],
+                       "error": str(e)[:200]})
     process_transfers(st)
     if not st["inventory_bought"]:
         buy_initial_inventory(st, fx)
