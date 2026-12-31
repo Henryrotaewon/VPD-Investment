@@ -524,6 +524,19 @@ def okx_swap_max_leverage(asset):
     return float(d["lever"]), now().isoformat(), float(d["ctVal"]), float(d["lotSz"]), float(d["minSz"])
 
 
+def lev_qty(lev):
+    return lev.get("contracts", 0) * lev.get("ctVal", 0)
+
+
+def lev_notional_krw(lev, px, fx=None):
+    return lev_qty(lev) * px * (fx or lev.get("fx_entry") or 1450.0)
+
+
+def lev_pnl_krw(lev, px, fx=None):
+    direction = 1 if lev["side"] == "long" else -1
+    return direction * lev_qty(lev) * (px - lev["entry"]) * (fx or lev.get("fx_entry") or 1450.0)
+
+
 def lev_margin_value(st):
     lev = st["lev"]
     if not lev:
@@ -534,11 +547,9 @@ def lev_margin_value(st):
     except Exception:
         st.setdefault("valuation_provisional", []).append("okx_swap")
         px = lev["entry"]
-    direction = 1 if lev["side"] == "long" else -1
-    pnl_pct = direction * (px / lev["entry"] - 1) * lev["leverage"]
-    notional = lev["margin"] * lev["leverage"] * (px / lev["entry"])
+    notional = lev_notional_krw(lev, px)
     close_cost = notional * (FEES["okx_swap"] + EXTRA_COST)
-    return max(0.0, lev["margin"] * (1 + pnl_pct) - close_cost)
+    return max(0.0, lev["margin"] + lev_pnl_krw(lev, px) - close_cost)
 
 
 def settle_funding(st):
@@ -556,7 +567,7 @@ def settle_funding(st):
         if ft <= last or ft > now() or ft > ends:
             continue
         rate = float(h["fundingRate"])
-        funding = lev["margin"] * lev["leverage"] * rate
+        funding = lev_notional_krw(lev, lev["entry"]) * rate
         lev["margin"] -= funding if lev["side"] == "long" else -funding
         st["fees_paid"] += abs(funding)
         last = ft
@@ -576,14 +587,14 @@ def manage_lev(st, fx):
     except Exception:
         return
     direction = 1 if lev["side"] == "long" else -1
-    pnl_pct = direction * (px / lev["entry"] - 1) * lev["leverage"]
+    pnl_pct = lev_pnl_krw(lev, px, fx) / lev["margin"] if lev["margin"] else 0
     lev["peak_pnl_pct"] = max(lev.get("peak_pnl_pct", pnl_pct), pnl_pct)
     settle_funding(st)
     if now() >= datetime.fromisoformat(st["ends_at"]):
         return
     # 유지증거금/강제청산: OKX 공식 구간표 우선, 확인 불가 시 유지증거금률 2.5% (원칙 3-3)
     # 유지증거금 계산: 명목금액(마크가격 기준) x 2.5% (공식 구간표 확인 불가 시 대체값)
-    notional_krw = lev["margin"] * lev["leverage"] * (px / lev["entry"])
+    notional_krw = lev_notional_krw(lev, px, fx)
     try:
         tiers = get(f"https://www.okx.com/api/v5/public/position-tiers?instType=SWAP&instFamily={lev['asset']}-USDT&tdMode=cross")["data"]
         mmr = float(tiers[0]["mmr"])  # OKX 공식 유지증거금률 (예: XRP 0.4%)
@@ -591,7 +602,7 @@ def manage_lev(st, fx):
         mmr = 0.025  # 확인 불가 시 대체값
         log_event({"type": "mmr_fallback", "note": "공식 수치 확인 불가·공통값 적용", "checked_at": now().isoformat()})
     maintenance = notional_krw * mmr
-    equity_margin = lev["margin"] * (1 + pnl_pct)
+    equity_margin = lev["margin"] + lev_pnl_krw(lev, px, fx)
     reason = None
     if equity_margin <= maintenance:
         reason = "liquidation"
@@ -608,7 +619,7 @@ def manage_lev(st, fx):
                 _, _, ct_val, lot_sz, _ = okx_swap_max_leverage(lev["asset"])
                 close_book = get(f"https://www.okx.com/api/v5/market/books?instId={lev['asset']}-USDT-SWAP&sz=50")["data"][0]
                 levels = close_book["bids"] if lev["side"] == "long" else close_book["asks"]
-                qty = lev["margin"] * lev["leverage"] / lev["entry"] / (fx or 1450.0)
+                qty = lev_qty(lev)
                 remaining, spent, got = qty, 0.0, 0.0
                 for bpx, sz, *_ in levels:
                     bpx, sz = float(bpx), float(sz)
@@ -625,14 +636,16 @@ def manage_lev(st, fx):
             except Exception:
                 return
         closed = lev["margin"] * frac
-        close_pnl = direction * (exit_px / lev["entry"] - 1) * lev["leverage"]
-        value = 0.0 if reason == "liquidation" else max(0.0, closed * (1 + close_pnl))
-        fee = (closed * lev["leverage"] * (exit_px / lev["entry"])
+        close_pnl_krw = lev_pnl_krw(lev, exit_px, fx) * frac
+        value = 0.0 if reason == "liquidation" else max(0.0, closed + close_pnl_krw)
+        fee = (lev_notional_krw(lev, exit_px, fx) * frac
                * (FEES["okx_swap"] + EXTRA_COST)) if value > 0 else 0.0
         st["cash"]["okx"] += max(0.0, value - fee)
         st["realized_pnl"] += max(0.0, value - fee) - closed
         st["fees_paid"] += fee; st["trades"] += 1
         lev["margin"] -= closed
+        if "contracts" in lev:
+            lev["contracts"] *= (1 - frac)
         if frac >= 1.0:
             st["lev"] = None
         log_event({"type": "lev_close" if frac >= 1.0 else "lev_partial_close",
@@ -701,7 +714,8 @@ def maybe_open_lev(st, eq, fx):
     st["cash"]["okx"] -= margin + fee
     st["fees_paid"] += fee; st["trades"] += 1
     st["lev"] = {"asset": asset, "side": side, "margin": margin, "entry": entry,
-                 "leverage": leverage, "peak_pnl_pct": 0.0,
+                 "leverage": leverage, "contracts": contracts, "ctVal": ct_val,
+                 "fx_entry": fx, "peak_pnl_pct": 0.0,
                  "opened_at": now().isoformat(), "last_funding": now().isoformat()}
     log_event({"type": "lev_open", "asset": asset, "side": side, "margin": margin,
                "entry": entry, "leverage": leverage, "exchange_max_leverage": max_lev,
