@@ -566,14 +566,20 @@ def settle_funding(st):
         ft = datetime.fromtimestamp(int(h["fundingTime"]) / 1000, tz=last.tzinfo)
         if ft <= last or ft > now() or ft > ends:
             continue
-        rate = float(h["fundingRate"])
-        funding = lev_notional_krw(lev, lev["entry"]) * rate
+        rate = float(h["realizedRate"])
+        try:
+            candles = get(f"https://www.okx.com/api/v5/market/history-mark-price-candles?instId={lev['asset']}-USDT-SWAP&bar=1m&after={int(h['fundingTime'])+60000}&limit=5")["data"]
+            mark = float(min(candles, key=lambda c: abs(int(c[0]) - int(h["fundingTime"])))[4])
+        except Exception:
+            mark = okx_swap_mark(lev["asset"])
+        fx = st.get("last_fx") or lev.get("fx_entry") or 1450.0
+        funding = lev_qty(lev) * mark * rate * fx
         lev["margin"] -= funding if lev["side"] == "long" else -funding
         st["fees_paid"] += abs(funding)
         last = ft
         lev["last_funding"] = last.isoformat()
         log_event({"type": "funding", "asset": lev["asset"], "rate": rate,
-                   "funding_time": ft.isoformat(), "krw": funding,
+                   "funding_time": ft.isoformat(), "krw": funding, "mark_price": mark, "fx_usdt_krw": fx,
                    "price_source": "okx_funding_rate_history"})
     lev["last_funding"] = last.isoformat()
 
