@@ -607,6 +607,12 @@ def settle_pending_funding(st):
                        "funding_time": ft.isoformat(), "krw": funding,
                        "mark_price": mark, "fx_usdt_krw": fx,
                        "pending": True, "price_source": "okx_funding_rate_history"})
+            if pf.get("end_equity") is not None:
+                log_event({"type": "equity_snapshot", "kind": "end_settled",
+                           "equity": pf["end_equity"] - signed,
+                           "mdd_pct": st["mdd_pct"], "fx_usdt_krw": fx,
+                           "peak_equity": st["peak_equity"],
+                           "drawdown_pct": 0.0})
         if done and matched:
             st["pending_funding"].remove(pf)
 
@@ -1032,9 +1038,18 @@ if __name__ == "__main__":
                         time.sleep(5)
                     if late:
                         log_event({"type": "end_eval_missing", "note": "09:00 evaluation missing, late run"})
-                        record_equity(st, kind="end_late")
+                        end_eq = record_equity(st, kind="end_late")
                     else:
-                        record_equity(st, kind="end")
+                        end_eq = record_equity(st, kind="end")
+                    st["end_equity"] = end_eq
+                    if st["lev"] and datetime.fromisoformat(st["lev"]["last_funding"]) < datetime.fromisoformat(st["ends_at"]):
+                        lev = st["lev"]
+                        st.setdefault("pending_funding", []).append(
+                            {"asset": lev["asset"], "side": lev["side"],
+                             "contracts": lev.get("contracts", 0), "ctVal": lev.get("ctVal", 0),
+                             "from": datetime.fromisoformat(lev["last_funding"]).astimezone(timezone.utc).isoformat(),
+                             "to": datetime.fromisoformat(st["ends_at"]).astimezone(timezone.utc).isoformat(),
+                             "fx": st.get("last_fx"), "end_equity": end_eq})
                 except Exception as e:
                     log_event({"type": "end_eval_missing", "error": str(e)[:200]})
             st["status"] = "finished"
