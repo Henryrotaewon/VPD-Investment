@@ -732,6 +732,7 @@ def manage_lev(st, fx):
                    "book_ts": close_book.get("ts") if close_book else None,
                    "price_source": "okx_swap_book_vwap" if reason != "liquidation" else "okx_swap_mark",
                    "balances_after": balances_snapshot(st)})
+        record_equity(st, fx, kind="fill")
 
 def maybe_open_lev(st, eq, fx):
     if now() >= datetime.fromisoformat(st["ends_at"]):
@@ -835,6 +836,12 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
+    if not st.get("start_snapshot_done"):
+        st["start_snapshot_done"] = True
+        log_event({"type": "equity_snapshot", "kind": "start", "equity": START_KRW,
+                   "mdd_pct": 0.0, "fx_usdt_krw": fx,
+                   "peak_equity": START_KRW, "drawdown_pct": 0.0})
+    trades_before = st["trades"]
     settle_pending_funding(st)
     if st.get("pending_leg"):
         pl = st["pending_leg"]
@@ -863,11 +870,14 @@ def step(st):
                     fills += 1
             except Exception as e:
                 log_event({"type": "arb_error", "asset": asset, "error": str(e)[:200]})
-    if fills or st["trades"]:
+    if st["trades"] > trades_before:
         eq = record_equity(st, kind="fill")
     else:
         eq = record_equity(st)
+    trades_before = st["trades"]
     maybe_open_lev(st, eq, fx)
+    if st["trades"] > trades_before:
+        eq = record_equity(st, kind="fill")
     return eq
 
 
