@@ -629,7 +629,7 @@ def settle_pending_funding(st):
         remaining = any(datetime.fromisoformat(pf["from"])
                         < datetime.fromtimestamp(int(h["fundingTime"]) / 1000, tz=timezone.utc)
                         <= datetime.fromisoformat(pf["to"]) for h in hist)
-        if done and (matched or (later and not remaining)):
+        if done and not remaining and (later or datetime.fromisoformat(pf["from"]) >= datetime.fromisoformat(pf["to"])):
             st["pending_funding"].remove(pf)
 
 
