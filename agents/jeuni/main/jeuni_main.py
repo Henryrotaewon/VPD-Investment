@@ -552,7 +552,39 @@ def lev_margin_value(st):
     return max(0.0, lev["margin"] + lev_pnl_krw(lev, px) - close_cost)
 
 
+def settle_pending_funding(st):
+    for pf in list(st.get("pending_funding", [])):
+        try:
+            hist = get(f"https://www.okx.com/api/v5/public/funding-rate-history?instId={pf['asset']}-USDT-SWAP&limit=100")["data"]
+        except Exception:
+            continue
+        done = False
+        for h in hist:
+            ft = datetime.fromtimestamp(int(h["fundingTime"]) / 1000, tz=timezone.utc)
+            if not (datetime.fromisoformat(pf["from"]) < ft <= datetime.fromisoformat(pf["to"])):
+                continue
+            rate = float(h["realizedRate"])
+            try:
+                candles = get(f"https://www.okx.com/api/v5/market/history-mark-price-candles?instId={pf['asset']}-USDT-SWAP&bar=1m&after={int(h['fundingTime'])+60000}&limit=5")["data"]
+                mark = float(min(candles, key=lambda c: abs(int(c[0]) - int(h["fundingTime"])))[4])
+            except Exception:
+                mark = okx_swap_mark(pf["asset"])
+            fx = st.get("last_fx") or pf.get("fx") or 1450.0
+            funding = pf["contracts"] * pf["ctVal"] * mark * rate * fx
+            signed = funding if pf["side"] == "long" else -funding
+            st["cash"]["okx"] -= signed
+            st["fees_paid"] += abs(funding)
+            log_event({"type": "funding", "asset": pf["asset"], "rate": rate,
+                       "funding_time": ft.isoformat(), "krw": funding,
+                       "mark_price": mark, "fx_usdt_krw": fx,
+                       "pending": True, "price_source": "okx_funding_rate_history"})
+            done = True
+        if done:
+            st["pending_funding"].remove(pf)
+
+
 def settle_funding(st):
+    settle_pending_funding(st)
     lev = st["lev"]
     if not lev:
         return
@@ -646,6 +678,20 @@ def manage_lev(st, fx):
         value = 0.0 if reason == "liquidation" else max(0.0, closed + close_pnl_krw)
         fee = (lev_notional_krw(lev, exit_px, fx) * frac
                * (FEES["okx_swap"] + EXTRA_COST)) if value > 0 else 0.0
+        # 정산 못 한 펀딩 구간 저장 (조회 실패/미발표 시 소실 방지)
+        try:
+            _hist = get(f"https://www.okx.com/api/v5/public/funding-rate-history?instId={lev['asset']}-USDT-SWAP&limit=100")["data"]
+            _times = [int(h["fundingTime"]) for h in _hist]
+        except Exception:
+            _times = []
+        _last = datetime.fromisoformat(lev["last_funding"])
+        if not _times or max(_times) / 1000 < now().timestamp() - 8 * 3600:
+            st.setdefault("pending_funding", []).append(
+                {"asset": lev["asset"], "side": lev["side"],
+                 "contracts": lev.get("contracts", 0) * frac, "ctVal": lev.get("ctVal", 0),
+                 "from": _last.astimezone(timezone.utc).isoformat(),
+                 "to": now().astimezone(timezone.utc).isoformat(),
+                 "fx": fx or st.get("last_fx")})
         st["cash"]["okx"] += max(0.0, value - fee)
         st["realized_pnl"] += max(0.0, value - fee) - closed
         st["fees_paid"] += fee; st["trades"] += 1
@@ -766,6 +812,7 @@ def step(st):
                 record_equity(st, fx)  # 보류 평가금액도 순위 MDD에 포함
             return equity(st, fx) if fx else st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
+    settle_pending_funding(st)
     if st.get("pending_leg"):
         pl = st["pending_leg"]
         try:
@@ -927,6 +974,7 @@ if __name__ == "__main__":
             print(json.dumps({"status": "waiting", "starts_at": st["starts_at"]}))
             sys.exit(0)
         if now() >= datetime.fromisoformat(st["ends_at"]):
+            settle_pending_funding(st)
             if st.get("status") != "finished":
                 st["status"] = "finished"
                 late = (now() - datetime.fromisoformat(st["ends_at"])).total_seconds() > 120
