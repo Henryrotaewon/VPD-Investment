@@ -916,7 +916,7 @@ def usdt_krw_eval(target_end=None, on_wait=None):
                 closes[end] = float(c["trade_price"])
         except Exception:
             pass
-        if elapsed <= 60 and target_end in closes:
+        if target_end in closes:
             return closes[target_end], "original"
         if elapsed >= 60:
             for k in range(1, 6):
