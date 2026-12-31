@@ -812,15 +812,15 @@ def step(st):
             except Exception:
                 continue
         if fx is None:
-            log_event({"type": "fx_provisional_hold", "error": str(e)[:200],
-                       "note": "고정 분봉 미수신, 잠정 보류 평가도 MDD 포함"})
-            fx = st.get("last_fx") or 0.0
-            if st["lev"]:
-                try: manage_lev(st, fx or 1450.0)
-                except Exception: pass
-            if fx:
-                record_equity(st, fx)  # 보류 평가금액도 순위 MDD에 포함
-            return equity(st, fx) if fx else st.get("peak_equity", START_KRW)
+            try:
+                fx = _prior_candle_close(target_end)
+            except Exception:
+                log_event({"type": "eval_missing", "missing": ["fx_usdt_krw"],
+                           "error": str(e)[:200]})
+                if st["lev"]:
+                    try: manage_lev(st, None)
+                    except Exception: pass
+                return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
     settle_pending_funding(st)
     if st.get("pending_leg"):
@@ -932,9 +932,10 @@ def usdt_krw_eval(target_end=None, on_wait=None):
 
 def _prior_candle_close(target_end=None):
     """원래 분봉보다 먼저 끝난 업비트 1분봉 중 가장 최근 종가 (2026-12-30 12:51)."""
-    candles = get("https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10")
     now_kst = now().replace(tzinfo=None)
     base = target_end or now_kst.replace(second=0, microsecond=0)
+    to = base.strftime("%Y-%m-%dT%H:%M:%S")
+    candles = get(f"https://api.upbit.com/v1/candles/minutes/1?market=KRW-USDT&count=10&to={to}")
     cands = []
     for c in candles:
         start = datetime.fromisoformat(c["candle_date_time_kst"])
