@@ -351,7 +351,7 @@ def spot_buy(st, venue, asset, krw_amount, reason, fx, book=None):
     if krw_amount <= 0 or st["cash"][venue] < krw_amount:
         return None
     book = book or fetch_book(venue, asset)
-    if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S or (book.get("book_ts") is not None and not 0 <= now().timestamp() - book["book_ts"] <= QUOTE_MAX_AGE_S):
+    if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S or (book.get("book_ts") is not None and now().timestamp() - book["book_ts"] > QUOTE_MAX_AGE_S):
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
     amount_native = krw_amount / conv
@@ -382,7 +382,7 @@ def spot_sell(st, venue, asset, qty, reason, fx, book=None):
     if qty <= 0 or held < qty:
         return None
     book = book or fetch_book(venue, asset)
-    if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S or (book.get("book_ts") is not None and not 0 <= now().timestamp() - book["book_ts"] <= QUOTE_MAX_AGE_S):
+    if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S or (book.get("book_ts") is not None and now().timestamp() - book["book_ts"] > QUOTE_MAX_AGE_S):
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
     px, sold = book_vwap(book, "sell", qty=qty, used=depth_used(st, venue, asset, "sell", book)["used"])
