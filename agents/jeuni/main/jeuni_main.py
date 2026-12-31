@@ -279,8 +279,10 @@ def equity(st, fx=None):
                 continue
             try:
                 book = fetch_book(v, asset)
-                px = book["bids"][0][0]
-                total += qty * px * (fx if book["currency"] == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
+                px, sold = book_vwap(book, "sell", qty=qty)
+                if px is None or sold < qty * 0.99:
+                    raise ValueError("insufficient book depth")
+                total += sold * px * (fx if book["currency"] == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
             except Exception:
                 provisional.append(f"{v}:{asset}")
     st["valuation_provisional"] = provisional
@@ -542,8 +544,19 @@ def lev_margin_value(st):
     if not lev:
         return 0.0
     try:
-        book = get(f"https://www.okx.com/api/v5/market/books?instId={lev['asset']}-USDT-SWAP&sz=5")["data"][0]
-        px = float(book["bids"][0][0]) if lev["side"] == "long" else float(book["asks"][0][0])
+        book = get(f"https://www.okx.com/api/v5/market/books?instId={lev['asset']}-USDT-SWAP&sz=50")["data"][0]
+        levels = book["bids"] if lev["side"] == "long" else book["asks"]
+        qty = lev_qty(lev)
+        ct_val = lev.get("ctVal", 0)
+        remaining, spent, got = qty, 0.0, 0.0
+        for bpx, sz, *_ in levels:
+            take = min(remaining, float(sz) * ct_val * BOOK_CAP)
+            spent += take * float(bpx); got += take; remaining -= take
+            if remaining <= 0:
+                break
+        if got < qty * 0.99:
+            raise ValueError("insufficient book depth")
+        px = spent / got
     except Exception:
         st.setdefault("valuation_provisional", []).append("okx_swap")
         px = lev["entry"]
