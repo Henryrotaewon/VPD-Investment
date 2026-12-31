@@ -213,13 +213,13 @@ def fetch_book(venue, asset):
     return binance_book(asset)
 
 
-def book_vwap(book, side, qty=None, amount=None):
+def book_vwap(book, side, qty=None, amount=None, used=None):
     """호가 잔량 10% 상한 안에서 VWAP. 부족하면 None (부분체결 금지)."""
     levels = book["asks"] if side == "buy" else book["bids"]
     if amount is not None:  # 금액 기준 매수
         remaining, spent, got = amount, 0.0, 0.0
-        for px, sz in levels:
-            level_amt = px * sz * BOOK_CAP
+        for i, (px, sz) in enumerate(levels):
+            level_amt = px * max(sz * BOOK_CAP - (used or {}).get(str(i), 0.0), 0.0)
             take = min(remaining, level_amt)
             spent += take; got += take / px; remaining -= take
             if remaining <= 0:
@@ -228,14 +228,38 @@ def book_vwap(book, side, qty=None, amount=None):
             return spent / got, got
         return None, 0.0
     remaining, sold, proceeds = qty, 0.0, 0.0
-    for px, sz in levels:
-        take = min(remaining, sz * BOOK_CAP)
+    for i, (px, sz) in enumerate(levels):
+        take = min(remaining, max(sz * BOOK_CAP - (used or {}).get(str(i), 0.0), 0.0))
         sold += take; proceeds += take * px; remaining -= take
         if remaining <= 0:
             break
     if sold > 0 and remaining <= qty * 0.01:
         return proceeds / sold, sold
     return None, 0.0
+
+
+def depth_used(st, venue, asset, side, book):
+    key = f"{venue}:{asset}:{side}"
+    rec = st.setdefault("depth_used", {}).get(key)
+    sig = [book.get("book_ts"), book["asks"][:1], book["bids"][:1]]
+    if not rec or rec.get("sig") != sig:
+        rec = {"sig": sig, "used": {}}
+        st["depth_used"][key] = rec
+    return rec
+
+
+def depth_record(st, venue, asset, side, book, qty):
+    rec = depth_used(st, venue, asset, side, book)
+    levels = book["asks"] if side == "buy" else book["bids"]
+    remaining = qty
+    for i, (px, sz) in enumerate(levels):
+        cap = max(sz * BOOK_CAP - rec["used"].get(str(i), 0.0), 0.0)
+        take = min(remaining, cap)
+        if take > 0:
+            rec["used"][str(i)] = rec["used"].get(str(i), 0.0) + take
+            remaining -= take
+        if remaining <= 0:
+            break
 
 
 # ---------- 잔고/평가 ----------
@@ -316,7 +340,7 @@ def spot_buy(st, venue, asset, krw_amount, reason, fx, book=None):
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
     amount_native = krw_amount / conv
-    px, qty = book_vwap(book, "buy", amount=amount_native)
+    px, qty = book_vwap(book, "buy", amount=amount_native, used=depth_used(st, venue, asset, "buy", book)["used"])
     if px is None or now() >= datetime.fromisoformat(st["ends_at"]):
         return None
     fee = krw_amount * (FEES[venue] + EXTRA_COST)
@@ -326,6 +350,7 @@ def spot_buy(st, venue, asset, krw_amount, reason, fx, book=None):
     st["coins"][venue][asset] = st["coins"][venue].get(asset, 0.0) + qty
     st["coin_cost"][venue][asset] = st["coin_cost"][venue].get(asset, 0.0) + krw_amount + fee
     st["fees_paid"] += fee; st["trades"] += 1
+    depth_record(st, venue, asset, "buy", book, qty)
     log_event({"type": "buy", "venue": venue, "asset": asset, "krw": krw_amount,
                "qty": qty, "price_native": px, "currency": book["currency"],
                "fx_usdt_krw": fx, "fee": fee, "reason": reason,
@@ -345,7 +370,7 @@ def spot_sell(st, venue, asset, qty, reason, fx, book=None):
     if not 0 <= time.time() - book["recv_ts"] <= QUOTE_MAX_AGE_S:
         return None
     conv = fx if book["currency"] == "USDT" else 1.0
-    px, sold = book_vwap(book, "sell", qty=qty)
+    px, sold = book_vwap(book, "sell", qty=qty, used=depth_used(st, venue, asset, "sell", book)["used"])
     if px is None or now() >= datetime.fromisoformat(st["ends_at"]):
         return None
     gross_krw = sold * px * conv
@@ -356,6 +381,7 @@ def spot_sell(st, venue, asset, qty, reason, fx, book=None):
     st["cash"][venue] += gross_krw - fee
     st["realized_pnl"] += (gross_krw - fee) - cost_basis
     st["fees_paid"] += fee; st["trades"] += 1
+    depth_record(st, venue, asset, "sell", book, sold)
     log_event({"type": "sell", "venue": venue, "asset": asset, "qty": sold,
                "krw_gross": gross_krw, "price_native": px,
                "currency": book["currency"], "fx_usdt_krw": fx, "fee": fee,
