@@ -344,7 +344,7 @@ def record_equity(st, fx=None, kind=None):
 
 
 # ---------- 현물 체결 (재고 포함) ----------
-def spot_buy(st, venue, asset, krw_amount, reason, fx, book=None):
+def spot_buy(st, venue, asset, krw_amount, reason, fx, book=None, fill_eval=True):
     if now() >= datetime.fromisoformat(st["ends_at"]):
         raise RuntimeError("round ended")
     """현금으로 코인 매수. 잔고 부족/호가 부족/오래된 호가면 체결 안 함."""
@@ -371,10 +371,12 @@ def spot_buy(st, venue, asset, krw_amount, reason, fx, book=None):
                "fx_usdt_krw": fx, "fee": fee, "reason": reason,
                "book_top10": book["asks"][:10], "book_recv_ts": book["recv_ts"], "book_ts": book.get("book_ts"),
                "balances_after": balances_snapshot(st)})
+    if fill_eval:
+        record_equity(st, fx, kind="fill")
     return qty
 
 
-def spot_sell(st, venue, asset, qty, reason, fx, book=None):
+def spot_sell(st, venue, asset, qty, reason, fx, book=None, fill_eval=True):
     if now() >= datetime.fromisoformat(st["ends_at"]):
         raise RuntimeError("round ended")
     """보유 코인 매도. 보유수량 부족이면 체결 안 함 (없는 코인 매도 금지)."""
@@ -403,6 +405,8 @@ def spot_sell(st, venue, asset, qty, reason, fx, book=None):
                "reason": reason, "book_top10": book["bids"][:10],
                "book_recv_ts": book["recv_ts"], "book_ts": book.get("book_ts"),
                "balances_after": balances_snapshot(st)})
+    if fill_eval:
+        record_equity(st, fx, kind="fill")
     return gross_krw - fee
 
 
@@ -450,13 +454,13 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=400_000.0):
     size = min(max_krw, st["cash"][buy_v] * 0.95, held * bid_krw * 0.98)
     if size < 100_000:
         return False
-    qty = spot_buy(st, buy_v, asset, size, f"arb_buy_vs_{sell_v}", fx, book=book_buy)
+    qty = spot_buy(st, buy_v, asset, size, f"arb_buy_vs_{sell_v}", fx, book=book_buy, fill_eval=False)
     if qty is None:
         return False
     # 매수 체결 후 매도 쪽: 실패하면 다음 실제 호가로 정리 (한쪽 체결 규칙)
     sell_qty = min(qty, st["coins"][sell_v].get(asset, 0.0))
     try:
-        proceeds = spot_sell(st, sell_v, asset, sell_qty, f"arb_sell_vs_{buy_v}", fx, book=book_sell)
+        proceeds = spot_sell(st, sell_v, asset, sell_qty, f"arb_sell_vs_{buy_v}", fx, book=book_sell, fill_eval=False)
     except Exception:
         proceeds = None
     if proceeds is None:
@@ -464,7 +468,9 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=400_000.0):
         log_event({"type": "arb_one_leg", "asset": asset, "buy_venue": buy_v,
                    "sell_venue": sell_v, "qty_bought": qty, "pending_qty": sell_qty,
                    "note": "sell leg failed; pending_leg saved, unwind next step"})
+        record_equity(st, fx, kind="fill")
         return True
+    record_equity(st, fx, kind="fill")
     return True
 
 
@@ -898,10 +904,7 @@ def step(st):
                     fills += 1
             except Exception as e:
                 log_event({"type": "arb_error", "asset": asset, "error": str(e)[:200]})
-    if st["trades"] > trades_before:
-        eq = record_equity(st, kind="fill")
-    else:
-        eq = record_equity(st)
+    eq = record_equity(st)
     trades_before = st["trades"]
     maybe_open_lev(st, eq, fx)
     if st["trades"] > trades_before:
