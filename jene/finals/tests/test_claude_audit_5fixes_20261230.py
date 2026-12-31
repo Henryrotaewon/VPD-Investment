@@ -718,14 +718,14 @@ class Bug3FundingEdgeCasesTest(unittest.TestCase):
             md = AuditFakeMD()
             cfg = E.load_config()
             paths = E.round_paths(cfg, 1, d)
-            # 종료일 2027-01-10 00:00 KRW-USDT 매수·전송 → 00:15 숏 0.012 BTC 진입 (마지막 정산 00:15, 다음 펀딩 01:00)
-            t_start = to_kst("2027-01-10T00:00:00+09:00")
+            # 종료일 2027-01-08 00:00 KRW-USDT 매수·전송 → 00:15 숏 0.012 BTC 진입 (마지막 정산 00:15, 다음 펀딩 01:00)
+            t_start = to_kst("2027-01-08T00:00:00+09:00")
             cfg, paths, fx0 = _setup_perp_round(d, md, t_start=t_start, contracts=120,
                                                  ct_val=0.0001, entry=100000.0)
             t_entry = t_start + timedelta(minutes=15)
-            ft1 = ts_ms("2027-01-10T01:00:00+09:00")
+            ft1 = ts_ms("2027-01-08T01:00:00+09:00")
             # 08:30 (종료 09:00 전): 펀딩 조회 장애 중 손절 청산(종가 104000) → pending (00:15, 08:30] qty 0.012, 01:00 포함
-            t_close = to_kst("2027-01-10T08:30:00+09:00")
+            t_close = to_kst("2027-01-08T08:30:00+09:00")
             c_ts = ts_ms(t_close - timedelta(minutes=5))
             candle = {"ts": c_ts, "o": 100000.0, "h": 105000.0, "l": 100000.0, "c": 104000.0, "confirm": True}
             _perp_md_for(md, t_close, 104000.0, [candle])
@@ -736,7 +736,7 @@ class Bug3FundingEdgeCasesTest(unittest.TestCase):
             self.assertEqual(st1["book"]["positions"], {})
 
             # 09:02: 종료 시각 이후 첫 실행 → END 스냅샷 남기고 ENDED. 이때도 아직 조회 장애(큐 유지)
-            t_end = to_kst("2027-01-10T09:02:00+09:00")
+            t_end = to_kst("2027-01-08T09:02:00+09:00")
             _perp_md_for(md, t_end, 104000.0, [])
             md.funding_hist[INST] = None
             self.assertEqual(_run_cycle_locked_clock(cfg, t_end, d, md), 0)
@@ -748,12 +748,12 @@ class Bug3FundingEdgeCasesTest(unittest.TestCase):
             self.assertEqual(len(end_rows), 1)
 
             # 09:05: status ENDED — 그런데 조회가 복구됐다 → 종료 뒤 backfill 패스가 01:00 펀딩을 정산한다
-            t_after = to_kst("2027-01-10T09:05:00+09:00")
+            t_after = to_kst("2027-01-08T09:05:00+09:00")
             _perp_md_for(md, t_after, 104000.0, _ft_candle())
             md.funding_hist[INST] = [
-                {"fundingTime": str(ts_ms("2027-01-09T17:00:00+09:00")), "realizedRate": "0.0002"},
+                {"fundingTime": str(ts_ms("2027-01-07T17:00:00+09:00")), "realizedRate": "0.0002"},
                 {"fundingTime": str(ft1), "realizedRate": str(RATE)},
-                {"fundingTime": str(ts_ms("2027-01-10T09:00:00+09:00")), "realizedRate": "0.0001"},
+                {"fundingTime": str(ts_ms("2027-01-08T09:00:00+09:00")), "realizedRate": "0.0001"},
             ]
             usdt_before = float(st2["book"]["venues"]["okx"]["USDT"])
             self.assertEqual(_run_cycle_locked_clock(cfg, t_after, d, md), 0)
@@ -839,7 +839,7 @@ class Bug4NetLiquidationTest(unittest.TestCase):
             cfg = E.load_config()
             paths = E.round_paths(cfg, 1, d)
             md = AuditFakeMD()
-            t0 = T0
+            t0 = to_kst("2027-01-01T09:00:00+09:00")   # 새 1R 개막 2027-01-01 09:00 KST
             md.rows = _fx_rows_for(t0)
             md.recv_ms = ts_ms(t0)
             md.quotes = {"KRW-X": ([[100.0, 1_000_000]], [[99.9, 1_000_000]], 100.0),
@@ -886,8 +886,8 @@ class Bug4NetLiquidationTest(unittest.TestCase):
             aud = finals_audit.audit_rows(rows)
             self.assertTrue(aud["ok"], aud["errors"])
 
-            # 종료 스냅샷(END): 2027-01-10 09:05 — bid 가 내려간 뒤이므로 END 도 bid × 0.999 로 계산돼야 한다
-            t_end = to_kst("2027-01-10T09:05:00+09:00")
+            # 종료 스냅샷(END): 2027-01-08 09:05 — bid 가 내려간 뒤이므로 END 도 bid × 0.999 로 계산돼야 한다
+            t_end = to_kst("2027-01-08T09:05:00+09:00")
             md.rows = _fx_rows_for(t_end)
             md.recv_ms = ts_ms(t_end)
             md.quotes = {"KRW-X": ([[95.0, 1_000_000]], [[94.9, 1_000_000]], 95.0),

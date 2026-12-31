@@ -8,9 +8,10 @@
    → +30% 고점 갱신 → +27% 유지 → +25.9%(고점 −4.1%p < −4.0%p)에서 전량 청산(LIQUIDATED)
    / +22% 직후 급락 시 max(하한 18.0%, 고점 −4.0%p) = 18.0% 하한선에서 전량 청산.
    ROUND_LOCK 이벤트 mode · peak_return_pct · trigger_pct, 원장 감사(audit) 통과.
-② 1/8(금) 미국 고용보고서 신규 진입 쿨다운 (entry_cooldown_windows)
-   2027-01-08 22:00~23:00 KST: 22:15 신규 진입 차단(ENTRY_COOLDOWN) · 보유 포지션 손절은 정상 실행,
-   21:59 및 23:01 은 정상 진입 허용.
+② 미국 고용보고서 신규 진입 쿨다운 (entry_cooldown_windows)
+   운영 config 창은 2027-01-08 22:00~23:00 KST 그대로(사용자 확정). 다만 새 1R(1/1 09:00~1/8 09:00)은
+   그 창 전에 끝나므로, 이 시험은 config 사본에서만 같은 창을 1R 안(2027-01-06 22:00~23:00 KST)으로 옮겨
+   22:15 신규 진입 차단(ENTRY_COOLDOWN) · 보유 포지션 손절 정상 실행 · 21:59 및 23:01 정상 진입 허용을 검증한다.
 ③ 개막 첫 24시간 워밍업 슬롯 (가짜 BULL 방어)
    round_start + 1h BULL: 최대 2슬롯 × 20%(최대 노출 40%) 제한,
    round_start + 24h + 1m BULL: 4슬롯 × 24%(최대 94%) 복귀, CRASH 는 워밍업 중에도 0슬롯.
@@ -43,8 +44,8 @@ from test_claude_audit_5fixes_20261230 import (  # noqa: E402
 )
 
 KST = timezone(timedelta(hours=9))
-T0 = to_kst("2027-01-03T09:00:00+09:00")
-FX = {"fx_krw": 1350.0, "source": "test", "candle_kst": "2027-01-03T08:59:00+09:00", "fallback": False}
+T0 = to_kst("2027-01-01T09:00:00+09:00")
+FX = {"fx_krw": 1350.0, "source": "test", "candle_kst": "2027-01-01T08:59:00+09:00", "fallback": False}
 
 
 def _cand(market: str, coin: str) -> dict:
@@ -249,26 +250,35 @@ class EntryCooldownTest(unittest.TestCase):
         self._set_t(md, t)
         return md
 
+    @staticmethod
+    def _cfg_with_window_in_round1():
+        """운영 config 창(2027-01-08 22:00~23:00)은 새 1R(1/1 09:00~1/8 09:00) 밖이라, 시험 사본에서만 같은 창을 1R 안으로 옮긴다."""
+        cfg = E.load_config()
+        cfg["entry_cooldown_windows"] = [dict(cfg["entry_cooldown_windows"][0],
+                                              start_kst="2027-01-06T22:00:00+09:00",
+                                              end_kst="2027-01-06T23:00:00+09:00")]
+        return cfg
+
     def test_2a_entry_blocked_2215_allowed_2159_and_2301(self):
         with tempfile.TemporaryDirectory() as d:
-            cfg = E.load_config()
+            cfg = self._cfg_with_window_in_round1()
             paths = E.round_paths(cfg, 1, d)
             qx = ([[100.0, 1_000_000]], [[99.9, 1_000_000]], 100.0)
             qy = ([[200.0, 1_000_000]], [[199.8, 1_000_000]], 200.0)
 
-            # 1/3 09:00 라운드 시작
+            # 1/1 09:00 라운드 시작
             md = self._md(T0, {"KRW-X": qx, "KRW-Y": qy})
             self.assertEqual(_run_cycle_locked_clock(cfg, T0, d, md, candidates=[]), 0)
 
             # 21:59 — 아직 창 밖: 정상 진입 허용
-            t_pre = to_kst("2027-01-08T21:59:00+09:00")
+            t_pre = to_kst("2027-01-06T21:59:00+09:00")
             self._set_t(md, t_pre)
             self.assertEqual(_run_cycle_locked_clock(cfg, t_pre, d, md, candidates=[CAND_X]), 0)
             rows = _ledger(paths)
             self.assertEqual([r["symbol"] for r in rows if r.get("trade_kind") == "spot_buy"], ["KRW-X"])
 
             # 22:15 — 창 안: 신규 진입 차단 + ENTRY_COOLDOWN 이벤트
-            t_in = to_kst("2027-01-08T22:15:00+09:00")
+            t_in = to_kst("2027-01-06T22:15:00+09:00")
             self._set_t(md, t_in)
             self.assertEqual(_run_cycle_locked_clock(cfg, t_in, d, md, candidates=[CAND_Y]), 0)
             rows = _ledger(paths)
@@ -277,14 +287,14 @@ class EntryCooldownTest(unittest.TestCase):
             cd_ev = [r for r in rows if r.get("type") == "event" and r.get("event") == "ENTRY_COOLDOWN"]
             self.assertEqual(len(cd_ev), 1)
             self.assertEqual(cd_ev[0]["reason"], "US_NFP_2026_12")
-            self.assertEqual(cd_ev[0]["window_start_kst"], "2027-01-08T22:00:00+09:00")
-            self.assertEqual(cd_ev[0]["window_end_kst"], "2027-01-08T23:00:00+09:00")
+            self.assertEqual(cd_ev[0]["window_start_kst"], "2027-01-06T22:00:00+09:00")
+            self.assertEqual(cd_ev[0]["window_end_kst"], "2027-01-06T23:00:00+09:00")
             st = E.load_state(paths["state"])
             self.assertEqual([p["market"] for p in st["spot_positions"]], ["KRW-X"])
             self.assertTrue(finals_audit.audit_rows(rows)["ok"])
 
             # 22:30 — 같은 창, 두 번째 회차: 여전히 차단, ENTRY_COOLDOWN 이벤트는 창당 1회만
-            t_in2 = to_kst("2027-01-08T22:30:00+09:00")
+            t_in2 = to_kst("2027-01-06T22:30:00+09:00")
             self._set_t(md, t_in2)
             self.assertEqual(_run_cycle_locked_clock(cfg, t_in2, d, md, candidates=[CAND_Y]), 0)
             rows = _ledger(paths)
@@ -292,7 +302,7 @@ class EntryCooldownTest(unittest.TestCase):
             self.assertEqual(len([r for r in rows if r.get("event") == "ENTRY_COOLDOWN"]), 1)
 
             # 23:01 — 창 밖: 정상 진입 허용
-            t_post = to_kst("2027-01-08T23:01:00+09:00")
+            t_post = to_kst("2027-01-06T23:01:00+09:00")
             self._set_t(md, t_post)
             self.assertEqual(_run_cycle_locked_clock(cfg, t_post, d, md, candidates=[CAND_Y]), 0)
             rows = _ledger(paths)
@@ -302,7 +312,7 @@ class EntryCooldownTest(unittest.TestCase):
 
     def test_2b_held_position_stop_still_executes_during_cooldown(self):
         with tempfile.TemporaryDirectory() as d:
-            cfg = E.load_config()
+            cfg = self._cfg_with_window_in_round1()
             paths = E.round_paths(cfg, 1, d)
             qx = ([[100.0, 1_000_000]], [[99.9, 1_000_000]], 100.0)
             qy = ([[200.0, 1_000_000]], [[199.8, 1_000_000]], 200.0)
@@ -310,8 +320,8 @@ class EntryCooldownTest(unittest.TestCase):
             self.assertEqual(_run_cycle_locked_clock(cfg, T0, d, md, candidates=[CAND_X]), 0)
             self.assertEqual([p["market"] for p in E.load_state(paths["state"])["spot_positions"]], ["KRW-X"])
 
-            # 1/8 22:15 — 창 안에서 X 가격이 하드스톱(−5% → 95) 아래(94)로: 손절은 정상 실행, Y 신규 진입만 차단
-            t_in = to_kst("2027-01-08T22:15:00+09:00")
+            # 1/6 22:15 — 창 안에서 X 가격이 하드스톱(−5% → 95) 아래(94)로: 손절은 정상 실행, Y 신규 진입만 차단
+            t_in = to_kst("2027-01-06T22:15:00+09:00")
             md.quotes["KRW-X"] = ([[94.0, 1_000_000]], [[93.9, 1_000_000]], 94.0)
             self._set_t(md, t_in)
             self.assertEqual(_run_cycle_locked_clock(cfg, t_in, d, md, candidates=[CAND_Y]), 0)
@@ -417,7 +427,7 @@ class WarmupSlotTest(unittest.TestCase):
             wrapper = _FourSymbolMD(_BullMD, dict(self.QUOTES))
             md = wrapper.md
             self._set_t(md, T0)
-            # 1/3 09:00 라운드 시작
+            # 1/1 09:00 라운드 시작
             self.assertEqual(_run_cycle_locked_clock(cfg, T0, d, md, candidates=[]), 0)
 
             # round_start + 1h — BULL 이어도 워밍업: 최대 2슬롯 × 20% (최대 40%)

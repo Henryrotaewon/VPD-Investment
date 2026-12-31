@@ -460,7 +460,7 @@ class PriorCandleEngineTest(unittest.TestCase):
     def test_scheduled_boundary_snapshot_waits_5min_then_prior_final(self):
         """매시 정각 경계 봉이 없으면 PROVISIONAL+5분 감시 → k=1..5 도 없으면 앞선 분봉으로 FINAL."""
         cfg = E.load_config()
-        start = to_kst("2027-01-03T09:00:00+09:00")
+        start = to_kst("2027-01-01T09:00:00+09:00")
         state = E.new_state(cfg, 1, start)
         b = Book(ledger=Ledger(None))
         b.deposit("upbit", "KRW", 4_000_000, start)
@@ -472,10 +472,10 @@ class PriorCandleEngineTest(unittest.TestCase):
         state["last_final_fx"] = {"fx_krw": 1340.0, "fx_source": "test", "fx_ref_ms": ts_ms(start),
                                   "fx_candle_end_ms": ts_ms(start), "fx_candle_slot": "primary",
                                   "fx_candle_offset_min": 0}
-        b_ms = ts_ms("2027-01-03T10:00:00+09:00")
-        now = to_kst("2027-01-03T10:00:20+09:00")
-        md = FakeMD(_rows(("2027-01-03T09:58:00+09:00", 1344.0),     # 경계 봉(09:59~10:00) 없음, 앞선 분봉은 있음
-                          ("2027-01-03T10:00:00+09:00", 1352.0)))    # k=1 (10:00~10:01) 은 진행 중
+        b_ms = ts_ms("2027-01-01T10:00:00+09:00")
+        now = to_kst("2027-01-01T10:00:20+09:00")
+        md = FakeMD(_rows(("2027-01-01T09:58:00+09:00", 1344.0),     # 경계 봉(09:59~10:00) 없음, 앞선 분봉은 있음
+                          ("2027-01-01T10:00:00+09:00", 1352.0)))    # k=1 (10:00~10:01) 은 진행 중
         out = E.scheduled_snapshots(cfg, b, state, now, {}, {"fx_krw": 1340.0, "fx_status": "FINAL"}, md=md)
         self.assertEqual(len(out), 1)
         row = out[0]
@@ -484,14 +484,14 @@ class PriorCandleEngineTest(unittest.TestCase):
         self.assertEqual(row["fx_ref_ms"], b_ms)
         self.assertEqual(len(state["fx_holds"]), 1)
         # 10:06:00.001 — 5개 모두 못 받음 → 앞선 분봉(09:58~09:59, 1344)으로 FINAL
-        out2 = E.settle_fx_holds(md, b, state, to_kst("2027-01-03T10:06:00.001+09:00"))
+        out2 = E.settle_fx_holds(md, b, state, to_kst("2027-01-01T10:06:00.001+09:00"))
         self.assertEqual(len(out2), 1)
         s = out2[0]
         self.assertEqual(s["fx_status"], FX_FINAL)
         self.assertEqual(s["fx_candle_slot"], "prior_upbit")
         self.assertEqual(s["fx_candle_offset_min"], -1)
         self.assertAlmostEqual(s["fx_krw"], 1344.0)
-        self.assertEqual(s["fx_candle_end_ms"], ts_ms("2027-01-03T09:59:00+09:00"))
+        self.assertEqual(s["fx_candle_end_ms"], ts_ms("2027-01-01T09:59:00+09:00"))
         self.assertEqual(state["fx_holds"], [])
         aud = finals_audit.audit_rows(b.ledger.rows)
         self.assertTrue(aud["ok"], aud["errors"])

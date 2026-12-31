@@ -447,7 +447,7 @@ class FxFiveMinEvalTest(unittest.TestCase):
     # ⑧ 매시 정각 스케줄 스냅샷도 경계 봉이 아직 없으면 PROVISIONAL+5분 예외 보류로 등록되고 나중에 정산된다
     def test_08_scheduled_boundary_missing_primary_waits_with_5min_exception(self):
         cfg = E.load_config()
-        start = to_kst("2027-01-03T09:00:00+09:00")
+        start = to_kst("2027-01-01T09:00:00+09:00")
         state = E.new_state(cfg, 1, start)
         b = Book(ledger=Ledger(None))
         b.deposit("upbit", "KRW", 4_000_000, start)
@@ -459,9 +459,9 @@ class FxFiveMinEvalTest(unittest.TestCase):
         state["last_final_fx"] = {"fx_krw": 1340.0, "fx_source": "test", "fx_ref_ms": ts_ms(start),
                                   "fx_candle_end_ms": ts_ms(start), "fx_candle_slot": "primary",
                                   "fx_candle_offset_min": 0}
-        b_ms = ts_ms("2027-01-03T10:00:00+09:00")
-        now = to_kst("2027-01-03T10:00:20+09:00")
-        rows = _rows(("2027-01-03T10:00:00+09:00", 1352.0))   # 경계 봉(09:59~10:00) 없음, k=1 봉은 아직 진행 중
+        b_ms = ts_ms("2027-01-01T10:00:00+09:00")
+        now = to_kst("2027-01-01T10:00:20+09:00")
+        rows = _rows(("2027-01-01T10:00:00+09:00", 1352.0))   # 경계 봉(09:59~10:00) 없음, k=1 봉은 아직 진행 중
         md = FakeEvalMD(rows)
         md.recv_ms = ts_ms(now)
         out = E.scheduled_snapshots(cfg, b, state, now, {}, {"fx_krw": 1340.0, "fx_status": "FINAL"}, md=md)
@@ -478,7 +478,7 @@ class FxFiveMinEvalTest(unittest.TestCase):
         self.assertEqual(h["target_seq"], row["seq"])
         self.assertEqual(h["deadline_ms"], b_ms + 6 * MIN)
         # 10:01:30 에 k=1 봉(10:00~10:01) 도착 → offset 1 FINAL 정산
-        out2 = E.settle_fx_holds(md, b, state, to_kst("2027-01-03T10:01:30+09:00"))
+        out2 = E.settle_fx_holds(md, b, state, to_kst("2027-01-01T10:01:30+09:00"))
         self.assertEqual(len(out2), 1)
         self.assertEqual(out2[0]["fx_status"], FX_FINAL)
         self.assertEqual(out2[0]["fx_candle_offset_min"], 1)

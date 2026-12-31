@@ -439,8 +439,8 @@ class StrategyFilterTest(unittest.TestCase):
         self.assertIn("support.bithumb.com", f["note"])
         self.assertEqual(self.cfg["quote_rules"]["level_use_fraction"], 0.10)
         self.assertEqual(self.cfg["quote_rules"]["max_entry_age_ms"], 5000)
-        self.assertEqual(self.cfg["rounds"]["1"]["start_kst"], "2027-01-03T09:00:00+09:00")
-        self.assertEqual(self.cfg["rounds"]["1"]["end_kst"], "2027-01-10T09:00:00+09:00")
+        self.assertEqual(self.cfg["rounds"]["1"]["start_kst"], "2027-01-01T09:00:00+09:00")
+        self.assertEqual(self.cfg["rounds"]["1"]["end_kst"], "2027-01-08T09:00:00+09:00")
         # 2026-12-30 08:54 KST 확정 Gate BTC_USDT 요율은 참고 메모로만 반영(Jene 거래소 목록 불변)
         self.assertIn("Gate BTC_USDT", f["note"])
         self.assertNotIn("gate", {k.split("_")[0] for k in f if k.endswith("_pct")})
@@ -474,7 +474,7 @@ class EnginePureTest(unittest.TestCase):
 
     def test_scheduled_hourly_and_0730(self):
         cfg = self.cfg
-        now = to_kst("2027-01-03T09:00:00+09:00")
+        now = to_kst("2027-01-01T09:00:00+09:00")
         state = finals_engine.new_state(cfg, 1, now)
         book = Book(ledger=Ledger(None))
         book.deposit("upbit", "KRW", 5_000_000, now)
@@ -484,14 +484,14 @@ class EnginePureTest(unittest.TestCase):
         self.assertEqual(rows, [])
         rows = finals_engine.scheduled_snapshots(cfg, book, state, now + timedelta(hours=1, minutes=3), {}, FX)
         self.assertEqual([r["snapshot_kind"] for r in rows], ["HOURLY"])
-        self.assertEqual(rows[0]["scheduled_kst"], "2027-01-03T10:00:00+09:00")
+        self.assertEqual(rows[0]["scheduled_kst"], "2027-01-01T10:00:00+09:00")
         # 다음날 07:31 → 정각 누락은 이벤트, 07:00 정각과 07:30 일일 스냅샷
-        t2 = to_kst("2027-01-04T07:31:00+09:00")
+        t2 = to_kst("2027-01-02T07:31:00+09:00")
         rows2 = finals_engine.scheduled_snapshots(cfg, book, state, t2, {}, FX)
         kinds = [r["snapshot_kind"] for r in rows2]
         self.assertIn("HOURLY", kinds)
         self.assertIn("DAILY_0730", kinds)
-        self.assertEqual(state["meta"]["last_0730_date"], "2027-01-04")
+        self.assertEqual(state["meta"]["last_0730_date"], "2027-01-02")
 
     def test_finalize_end_snapshot(self):
         now = to_kst("2027-01-03T09:00:00+09:00")
@@ -708,13 +708,13 @@ class FxGraceTest(unittest.TestCase):
         """감사 보완 2항 — 매시 정각 스냅샷은 정각을 기준시각으로 직전 완료 1분봉을 고정한다."""
         from market import build_upbit_fx
         cfg = finals_engine.load_config()
-        start = to_kst("2027-01-03T09:00:00+09:00")
+        start = to_kst("2027-01-01T09:00:00+09:00")
         state = finals_engine.new_state(cfg, 1, start)
         book = new_book(5_000_000)
         book.snapshot("START", start, {}, {"fx_krw": 1347.0, "source": "test", "fx_status": "FINAL"})
-        now = to_kst("2027-01-03T10:00:20+09:00")          # 정각 +20초 (유예 60초 안)
-        b_ms = ts_ms("2027-01-03T10:00:00+09:00")
-        boundary_rows = self._rows(("2027-01-03T09:59:00+09:00", 1344.0))
+        now = to_kst("2027-01-01T10:00:20+09:00")          # 정각 +20초 (유예 60초 안)
+        b_ms = ts_ms("2027-01-01T10:00:00+09:00")
+        boundary_rows = self._rows(("2027-01-01T09:59:00+09:00", 1344.0))
         fx_now = build_upbit_fx(boundary_rows, ts_ms(now), ts_ms(now))   # 실행 시각 기준도 같은 09:59~10:00 봉
         calls = []
 
@@ -728,7 +728,7 @@ class FxGraceTest(unittest.TestCase):
         snap = rows[0]
         self.assertEqual(calls, [b_ms])                    # 경계 시각을 기준시각으로 재조회
         self.assertEqual(snap["snapshot_kind"], "HOURLY")
-        self.assertEqual(snap["scheduled_kst"], "2027-01-03T10:00:00+09:00")
+        self.assertEqual(snap["scheduled_kst"], "2027-01-01T10:00:00+09:00")
         self.assertEqual(snap["fx_ref_basis"], "scheduled")
         self.assertEqual(snap["scheduled_lag_ms"], 20_000)
         self.assertEqual(snap["fx_ref_ms"], b_ms)           # 기준시각 = 10:00:00.000 정각
@@ -741,12 +741,12 @@ class FxGraceTest(unittest.TestCase):
         """정각 +60초를 넘긴 실행: 경계 봉은 유예 밖 → 실제 실행 시각 기준( FINAL ) + 지연 사실 명시."""
         from market import build_upbit_fx
         cfg = finals_engine.load_config()
-        start = to_kst("2027-01-03T09:00:00+09:00")
+        start = to_kst("2027-01-01T09:00:00+09:00")
         state = finals_engine.new_state(cfg, 1, start)
         book = new_book(5_000_000)
         book.snapshot("START", start, {}, {"fx_krw": 1347.0, "source": "test", "fx_status": "FINAL"})
-        now = to_kst("2027-01-03T10:03:00+09:00")          # 정각 +3분
-        cur_rows = self._rows(("2027-01-03T10:02:00+09:00", 1350.0))
+        now = to_kst("2027-01-01T10:03:00+09:00")          # 정각 +3분
+        cur_rows = self._rows(("2027-01-01T10:02:00+09:00", 1350.0))
         fx_now = build_upbit_fx(cur_rows, ts_ms(now), ts_ms(now))
 
         class _MD:
@@ -766,12 +766,12 @@ class FxGraceTest(unittest.TestCase):
     def test_end_snapshot_uses_scheduled_boundary_within_grace(self):
         from market import build_upbit_fx
         cfg = finals_engine.load_config()
-        start = to_kst("2027-01-03T09:00:00+09:00")
+        start = to_kst("2027-01-01T09:00:00+09:00")
         state = finals_engine.new_state(cfg, 1, start)
         book = new_book(5_000_000)
         end = to_kst(state["meta"]["end_kst"])
         now = end + timedelta(seconds=25)
-        boundary_rows = self._rows(("2027-01-10T08:59:00+09:00", 1341.0))
+        boundary_rows = self._rows(("2027-01-08T08:59:00+09:00", 1341.0))
         fx_now = build_upbit_fx(boundary_rows, ts_ms(now), ts_ms(now))
         calls = []
 

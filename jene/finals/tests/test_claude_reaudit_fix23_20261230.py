@@ -37,7 +37,7 @@ from test_claude_audit_5fixes_20261230 import (  # noqa: E402
     _setup_perp_round, CAND_X, INST, T0,
 )
 
-KST_END = "2027-01-10T09:00:00+09:00"
+KST_END = "2027-01-08T09:00:00+09:00"
 
 
 def _fh(*rows):
@@ -70,14 +70,14 @@ class FixARoundEndFundingTest(unittest.TestCase):
 
     def _hold_short_into_end(self, d, md):
         """종료일 00:00 KRW-USDT 매수·전송 → 00:15 숏 0.012 BTC 진입, 02:00 회차에서 01:00 펀딩까지 정산."""
-        t_start = to_kst("2027-01-10T00:00:00+09:00")
+        t_start = to_kst("2027-01-08T00:00:00+09:00")
         cfg, paths, _fx0 = _setup_perp_round(d, md, t_start=t_start, contracts=120,
                                              ct_val=0.0001, entry=100000.0)
-        t_01 = to_kst("2027-01-10T01:00:00+09:00")
-        t_02 = to_kst("2027-01-10T02:00:00+09:00")
+        t_01 = to_kst("2027-01-08T01:00:00+09:00")
+        t_02 = to_kst("2027-01-08T02:00:00+09:00")
         _perp_md_for(md, t_02, 100000.0, [])
-        md.funding_hist[INST] = _fh(("2027-01-09T17:00:00+09:00", 0.0002),
-                                    ("2027-01-10T01:00:00+09:00", 0.0002))
+        md.funding_hist[INST] = _fh(("2027-01-07T17:00:00+09:00", 0.0002),
+                                    ("2027-01-08T01:00:00+09:00", 0.0002))
         self.assertEqual(_run_cycle_locked_clock(cfg, t_02, d, md), 0)
         rows = _ledger(paths)
         fund = [r for r in rows if r.get("type") == "funding"]
@@ -99,8 +99,8 @@ class FixARoundEndFundingTest(unittest.TestCase):
             # 09:00 KST 정확히 = 라운드 종료(round_end_ms) — 09:00 정산 줄(0.001)이 게시되어 있다
             t_end = to_kst(KST_END)
             _perp_md_for(md, t_end, 100000.0, [_perp_candle(ts_ms(t_end), 100000.0)])
-            md.funding_hist[INST] = _fh(("2027-01-09T17:00:00+09:00", 0.0002),
-                                        ("2027-01-10T01:00:00+09:00", 0.0002),
+            md.funding_hist[INST] = _fh(("2027-01-07T17:00:00+09:00", 0.0002),
+                                        ("2027-01-08T01:00:00+09:00", 0.0002),
                                         (KST_END, 0.001))
             self.assertEqual(_run_cycle_locked_clock(cfg, t_end, d, md), 0)
             rows = _ledger(paths)
@@ -134,10 +134,10 @@ class FixARoundEndFundingTest(unittest.TestCase):
             self.assertTrue(aud["ok"], aud["errors"])
 
             # 09:30 ENDED 회차: 같은 09:00 줄이 또 보여도 다시 부과하지 않는다
-            t_30 = to_kst("2027-01-10T09:30:00+09:00")
+            t_30 = to_kst("2027-01-08T09:30:00+09:00")
             _perp_md_for(md, t_30, 100000.0, [_perp_candle(ts_ms(t_end), 100000.0)])
-            md.funding_hist[INST] = _fh(("2027-01-09T17:00:00+09:00", 0.0002),
-                                        ("2027-01-10T01:00:00+09:00", 0.0002),
+            md.funding_hist[INST] = _fh(("2027-01-07T17:00:00+09:00", 0.0002),
+                                        ("2027-01-08T01:00:00+09:00", 0.0002),
                                         (KST_END, 0.001))
             self.assertEqual(_run_cycle_locked_clock(cfg, t_30, d, md), 0)
             rows2 = _ledger(paths)
@@ -161,8 +161,8 @@ class FixARoundEndFundingTest(unittest.TestCase):
             # 09:00 시점: 09:00 정산 줄이 아직 게시 전(01:00 줄까지만 응답)
             t_end = to_kst(KST_END)
             _perp_md_for(md, t_end, 100000.0, [])
-            md.funding_hist[INST] = _fh(("2027-01-09T17:00:00+09:00", 0.0002),
-                                        ("2027-01-10T01:00:00+09:00", 0.0002))
+            md.funding_hist[INST] = _fh(("2027-01-07T17:00:00+09:00", 0.0002),
+                                        ("2027-01-08T01:00:00+09:00", 0.0002))
             self.assertEqual(_run_cycle_locked_clock(cfg, t_end, d, md), 0)
             rows = _ledger(paths)
             fund = [r for r in rows if r.get("type") == "funding"]
@@ -174,7 +174,7 @@ class FixARoundEndFundingTest(unittest.TestCase):
             self.assertEqual(len(q), 1, "게시 전 09:00 정산 구간을 큐에 남겨야 한다")
             rec = q[0]
             self.assertEqual(rec["status"], "PENDING_FUNDING_BACKFILL")
-            self.assertEqual(rec["from_ms"], ts_ms("2027-01-10T01:00:00+09:00"))
+            self.assertEqual(rec["from_ms"], ts_ms("2027-01-08T01:00:00+09:00"))
             self.assertEqual(rec["to_ms"], ts_ms(KST_END))
             self.assertEqual(rec["awaiting_funding_ms"], ts_ms(KST_END))
             self.assertAlmostEqual(rec["segments"][0]["qty_coin"], 0.012, places=12)
@@ -182,10 +182,10 @@ class FixARoundEndFundingTest(unittest.TestCase):
             self.assertTrue(aud["ok"], aud["errors"])
 
             # 09:30 ENDED 회차: 09:00 정산 줄(0.001)이 드디어 게시 → backfill 1회
-            t_30 = to_kst("2027-01-10T09:30:00+09:00")
+            t_30 = to_kst("2027-01-08T09:30:00+09:00")
             _perp_md_for(md, t_30, 100000.0, [_perp_candle(ts_ms(t_end), 100000.0)])
-            md.funding_hist[INST] = _fh(("2027-01-09T17:00:00+09:00", 0.0002),
-                                        ("2027-01-10T01:00:00+09:00", 0.0002),
+            md.funding_hist[INST] = _fh(("2027-01-07T17:00:00+09:00", 0.0002),
+                                        ("2027-01-08T01:00:00+09:00", 0.0002),
                                         (KST_END, 0.001))
             self.assertEqual(_run_cycle_locked_clock(cfg, t_30, d, md), 0)
             rows2 = _ledger(paths)
@@ -203,10 +203,10 @@ class FixARoundEndFundingTest(unittest.TestCase):
             self.assertTrue(finals_audit.audit_rows(rows2)["ok"], finals_audit.audit_rows(rows2)["errors"])
 
             # 09:45 한 번 더 — 같은 09:00 줄을 또 봐도 이중 부과·재큐 없음
-            t_45 = to_kst("2027-01-10T09:45:00+09:00")
+            t_45 = to_kst("2027-01-08T09:45:00+09:00")
             _perp_md_for(md, t_45, 100000.0, [_perp_candle(ts_ms(t_end), 100000.0)])
-            md.funding_hist[INST] = _fh(("2027-01-09T17:00:00+09:00", 0.0002),
-                                        ("2027-01-10T01:00:00+09:00", 0.0002),
+            md.funding_hist[INST] = _fh(("2027-01-07T17:00:00+09:00", 0.0002),
+                                        ("2027-01-08T01:00:00+09:00", 0.0002),
                                         (KST_END, 0.001))
             self.assertEqual(_run_cycle_locked_clock(cfg, t_45, d, md), 0)
             rows3 = _ledger(paths)
