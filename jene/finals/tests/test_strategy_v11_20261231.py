@@ -14,6 +14,9 @@
 ③ 개막 첫 24시간 워밍업 슬롯 (가짜 BULL 방어)
    round_start + 1h BULL: 최대 2슬롯 × 20%(최대 노출 40%) 제한,
    round_start + 24h + 1m BULL: 4슬롯 × 24%(최대 94%) 복귀, CRASH 는 워밍업 중에도 0슬롯.
+④ v1.1.1(2026-12-31) 이익 잠금 LIQUIDATED 잔량 재청산 — run_cycle 종단 3건
+   LIQUIDATED 뒤 남은 물량(부분 체결 · 현물 호가 조회 실패 NO_QUOTE · 선물 호가 없음)을
+   다음 회차 _round_lock_check 가 다시 전량 청산한다.
 """
 from __future__ import annotations
 
@@ -35,7 +38,8 @@ from core import Book, Ledger, QuoteBook, make_quote, iso_kst, to_kst, ts_ms  # 
 import audit as finals_audit  # noqa: E402
 import engine as E  # noqa: E402
 from test_claude_audit_5fixes_20261230 import (  # noqa: E402
-    AuditFakeMD, CAND_X, CAND_Y, _args, _fx_rows_for, _ledger, _run_cycle_locked_clock,
+    AuditFakeMD, CAND_X, CAND_Y, INST, _args, _fx_rows_for, _ledger, _run_cycle_locked_clock,
+    _setup_perp_round,
 )
 
 KST = timezone(timedelta(hours=9))
@@ -464,6 +468,197 @@ class WarmupSlotTest(unittest.TestCase):
                              "CRASH 는 워밍업 중에도 0슬롯")
             self.assertEqual(E.load_state(paths["state"])["spot_positions"], [])
             self.assertTrue(finals_audit.audit_rows(rows)["ok"])
+
+
+# ==========================================================================
+# ④ v1.1.1(2026-12-31) 이익 잠금 LIQUIDATED 잔량 재청산 (run_cycle 종단 3건)
+# ==========================================================================
+class LiquidatedRemainderReliquidationTest(unittest.TestCase):
+    """이익 잠금이 LIQUIDATED 로 바뀐 회차에 다 팔지 못해도 다음 회차에 남은 잔량을 다시 전량 청산한다.
+
+    실제 config 의 기준(+15% STOP_NEW · +22% PROFIT_TRAIL · 고점 −4.0%p · 하한 18.0%)은
+    현물 슬롯 20~24% · 선물 15% 증거금(2배) 규모에서 TP1(+20%/+11%)·손절에 먼저 걸려
+    소액 가격 변동으로는 도달할 수 없다. 그래서 시험에서는 기준값만 같은 구조로 축소한다
+    (활성 +0.10% · 트레일 −0.30%p · 하한 0.00% — 고점 +0.74% → 트리거 +0.44%).
+    """
+
+    @staticmethod
+    def _lock_cfg(cfg):
+        pl = cfg["profit_lock"]
+        pl["stop_new_return_pct"] = 0.05
+        pl["liquidate_all_return_pct"] = 0.10
+        pl["round_lock_trail_drawdown_pct"] = 0.30
+        pl["round_lock_floor_pct"] = 0.0
+        return cfg
+
+    @staticmethod
+    def _set_t(md, t: datetime):
+        md.rows = list(_fx_rows_for(t))
+        md.recv_ms = ts_ms(t)
+
+    def _spot_to_profit_trail(self, cfg, d, md) -> tuple[dict, dict]:
+        """T0 개막 → T1 KRW-X 진입 → T2 104원(+4%) 상승으로 PROFIT_TRAIL 활성화."""
+        paths = E.round_paths(cfg, 1, d)
+        md.quotes = {"KRW-X": ([[100.0, 1_000_000]], [[99.9, 1_000_000]], 100.0)}
+        self._set_t(md, T0)
+        self.assertEqual(_run_cycle_locked_clock(cfg, T0, d, md, candidates=[]), 0, "라운드 개막")
+
+        t1 = T0 + timedelta(minutes=30)
+        md.quotes = {"KRW-X": ([[100.1, 1_000_000]], [[100.0, 1_000_000]], 100.0)}
+        self._set_t(md, t1)
+        self.assertEqual(_run_cycle_locked_clock(cfg, t1, d, md, candidates=[CAND_X]), 0)
+        st = E.load_state(paths["state"])
+        self.assertEqual([p["market"] for p in st["spot_positions"]], ["KRW-X"], "KRW-X 현물 진입")
+
+        t2 = T0 + timedelta(minutes=60)
+        md.quotes = {"KRW-X": ([[104.1, 1_000_000]], [[104.0, 1_000_000]], 104.0)}
+        self._set_t(md, t2)
+        self.assertEqual(_run_cycle_locked_clock(cfg, t2, d, md, candidates=[]), 0)
+        st = E.load_state(paths["state"])
+        self.assertEqual(st["meta"]["round_lock"], "PROFIT_TRAIL", "+104원 → 고점 추적 활성화")
+        self.assertEqual(len(st["spot_positions"]), 1, "PROFIT_TRAIL 은 즉시 청산하지 않는다")
+        return paths, st
+
+    def _spot_sells(self, paths):
+        return [r for r in _ledger(paths) if r.get("trade_kind") == "spot_sell"]
+
+    def test_4a_spot_partial_liquidation_remainder_sold_next_cycle(self):
+        """① 얇은 매수호가(잔량 3,000개 = 10% 상한 300개)에서 부분 청산 → 다음 회차 호가 충분 시 나머지 전량 매도."""
+        with tempfile.TemporaryDirectory() as d:
+            cfg = self._lock_cfg(copy.deepcopy(E.load_config()))
+            md = AuditFakeMD()
+            paths, st = self._spot_to_profit_trail(cfg, d, md)
+            qty0 = float(st["spot_positions"][0]["qty"])
+
+            # T3: 102원(−1.9% < 트리거) → LIQUIDATED. 매수호가 잔량 3,000개뿐 → 300개만 체결·잔량 남음
+            t3 = T0 + timedelta(minutes=90)
+            md.quotes = {"KRW-X": ([[102.1, 1_000_000]], [[102.0, 3_000]], 102.0)}
+            self._set_t(md, t3)
+            self.assertEqual(_run_cycle_locked_clock(cfg, t3, d, md, candidates=[]), 0)
+            st = E.load_state(paths["state"])
+            self.assertEqual(st["meta"]["round_lock"], "LIQUIDATED")
+            self.assertEqual(len(st["spot_positions"]), 1, "얇은 호가 — 부분 청산 뒤 잔량이 남아야 한다")
+            self.assertAlmostEqual(float(st["spot_positions"][0]["qty"]), qty0 - 300.0, places=6)
+            sells = self._spot_sells(paths)
+            self.assertEqual(len(sells), 1)
+            self.assertEqual(sells[0]["reason"], "PROFIT_LOCK")
+            self.assertEqual(sells[0]["ts_kst"], iso_kst(t3))
+            self.assertTrue(sells[0]["partial"])
+            self.assertAlmostEqual(float(sells[0]["qty"]), 300.0, places=6)
+
+            # T4: 매수호가 잔량 1,000,000개로 충분 → 다음 회차가 LIQUIDATED 잔량을 그대로 이어 전량 매도
+            t4 = T0 + timedelta(minutes=120)
+            md.quotes = {"KRW-X": ([[102.1, 1_000_000]], [[102.0, 1_000_000]], 102.0)}
+            self._set_t(md, t4)
+            self.assertEqual(_run_cycle_locked_clock(cfg, t4, d, md, candidates=[]), 0)
+            st = E.load_state(paths["state"])
+            self.assertEqual(st["meta"]["round_lock"], "LIQUIDATED")
+            self.assertEqual(st["spot_positions"], [], "LIQUIDATED 잔량이 다음 회차에 전부 팔려야 한다")
+            self.assertAlmostEqual(float(st["book"]["venues"]["upbit"]["coins"].get("X", 0.0)), 0.0, places=9)
+            sells = self._spot_sells(paths)
+            self.assertEqual(len(sells), 2, "추가 매도는 1건(나머지 전량)만")
+            self.assertEqual([r["reason"] for r in sells], ["PROFIT_LOCK", "PROFIT_LOCK"])
+            self.assertEqual(sells[1]["ts_kst"], iso_kst(t4))
+            self.assertFalse(sells[1]["partial"])
+            self.assertAlmostEqual(float(sells[1]["qty"]), qty0 - 300.0, places=6)
+            self.assertTrue(finals_audit.audit_rows(_ledger(paths))["ok"])
+
+    def test_4b_spot_no_quote_liquidation_remainder_sold_next_cycle(self):
+        """② 현물 호가 조회 실패(NO_QUOTE)로 전량 남음 → 다음 회차 호가 복구 시 전량 매도 완료."""
+        with tempfile.TemporaryDirectory() as d:
+            cfg = self._lock_cfg(copy.deepcopy(E.load_config()))
+            md = AuditFakeMD()
+            paths, st = self._spot_to_profit_trail(cfg, d, md)
+            qty0 = float(st["spot_positions"][0]["qty"])
+
+            # T3: 102원 → LIQUIDATED 이지만 업비트 호가 조회 실패 → PROFIT_LOCK 매도 거절(NO_QUOTE)·전량 유지
+            t3 = T0 + timedelta(minutes=90)
+            md.quotes = {"KRW-X": ([[102.1, 1_000_000]], [[102.0, 1_000_000]], 102.0)}
+            md.fail_upbit_single = {"KRW-X"}
+            self._set_t(md, t3)
+            self.assertEqual(_run_cycle_locked_clock(cfg, t3, d, md, candidates=[]), 0)
+            st = E.load_state(paths["state"])
+            self.assertEqual(st["meta"]["round_lock"], "LIQUIDATED")
+            self.assertEqual(len(st["spot_positions"]), 1)
+            self.assertAlmostEqual(float(st["spot_positions"][0]["qty"]), qty0, places=9)
+            self.assertEqual(self._spot_sells(paths), [], "호가가 없으면 매도 체결 0건")
+            rows = _ledger(paths)
+            rejected = [r for r in rows if r.get("event") == "EXIT_REJECTED" and "NO_QUOTE" in str(r.get("detail"))]
+            self.assertEqual(len(rejected), 1, "NO_QUOTE 거절이 EXIT_REJECTED 로 남는다")
+            self.assertIn("PROFIT_LOCK", rejected[0]["detail"])
+            self.assertEqual(rejected[0]["ts_kst"], iso_kst(t3))
+
+            # T4: 호가 복구 → 다음 회차가 LIQUIDATED 잔량 전량 매도
+            md.fail_upbit_single = set()
+            t4 = T0 + timedelta(minutes=120)
+            self._set_t(md, t4)
+            self.assertEqual(_run_cycle_locked_clock(cfg, t4, d, md, candidates=[]), 0)
+            st = E.load_state(paths["state"])
+            self.assertEqual(st["meta"]["round_lock"], "LIQUIDATED")
+            self.assertEqual(st["spot_positions"], [])
+            self.assertAlmostEqual(float(st["book"]["venues"]["upbit"]["coins"].get("X", 0.0)), 0.0, places=9)
+            sells = self._spot_sells(paths)
+            self.assertEqual(len(sells), 1)
+            self.assertEqual(sells[0]["reason"], "PROFIT_LOCK")
+            self.assertEqual(sells[0]["ts_kst"], iso_kst(t4))
+            self.assertFalse(sells[0]["partial"])
+            self.assertAlmostEqual(float(sells[0]["qty"]), qty0, places=6)
+            self.assertTrue(finals_audit.audit_rows(_ledger(paths))["ok"])
+
+    def test_4c_perp_no_quote_liquidation_remainder_closed_next_cycle(self):
+        """③ 선물 호가 없음으로 계약 남음 → 다음 회차 호가 복구 시 전량 청산 완료."""
+        with tempfile.TemporaryDirectory() as d:
+            md = AuditFakeMD()
+            cfg, paths, _fx0 = _setup_perp_round(d, md, contracts=10, ct_val=1.0, entry=100.0, side="short",
+                                                usdt_buy=800.0)
+            self._lock_cfg(cfg)
+            key = f"okx:{INST}"
+            self.assertEqual(list(E.load_state(paths["state"])["book"]["positions"]), [key])
+
+            # T2: 마크 97달러(숏 +3%) → PROFIT_TRAIL 활성화
+            t2 = T0 + timedelta(minutes=30)
+            md.mark_px[INST] = 97.0
+            md.okx_books[INST] = ([[97.1, 100_000]], [[97.0, 100_000]])
+            md.candles[INST] = []
+            md.funding_hist[INST] = []
+            self._set_t(md, t2)
+            self.assertEqual(_run_cycle_locked_clock(cfg, t2, d, md, candidates=[]), 0)
+            st = E.load_state(paths["state"])
+            self.assertEqual(st["meta"]["round_lock"], "PROFIT_TRAIL")
+            self.assertAlmostEqual(float(st["book"]["positions"][key]["contracts"]), 10.0, places=9)
+
+            # T3: 마크 100달러 → 트리거 이하 → LIQUIDATED 이지만 OKX 호가 없음 → PROFIT_LOCK 청산 거절(NO_QUOTE)
+            t3 = T0 + timedelta(minutes=60)
+            md.mark_px[INST] = 100.0
+            md.okx_books.pop(INST, None)
+            self._set_t(md, t3)
+            self.assertEqual(_run_cycle_locked_clock(cfg, t3, d, md, candidates=[]), 0)
+            st = E.load_state(paths["state"])
+            self.assertEqual(st["meta"]["round_lock"], "LIQUIDATED")
+            self.assertIn(key, st["book"]["positions"], "선물 호가가 없으면 계약이 남는다")
+            self.assertAlmostEqual(float(st["book"]["positions"][key]["contracts"]), 10.0, places=9)
+            rows = _ledger(paths)
+            self.assertEqual([r for r in rows if r.get("trade_kind") == "swap_close"], [])
+            rejected = [r for r in rows if r.get("event") == "EXIT_REJECTED" and "NO_QUOTE" in str(r.get("detail"))]
+            self.assertEqual(len(rejected), 1)
+            self.assertIn("PROFIT_LOCK", rejected[0]["detail"])
+            self.assertEqual(rejected[0]["ts_kst"], iso_kst(t3))
+
+            # T4: OKX 호가 복구 → 다음 회차가 LIQUIDATED 잔여 계약을 전량 청산
+            t4 = T0 + timedelta(minutes=90)
+            md.okx_books[INST] = ([[100.1, 100_000]], [[100.0, 100_000]])
+            self._set_t(md, t4)
+            self.assertEqual(_run_cycle_locked_clock(cfg, t4, d, md, candidates=[]), 0)
+            st = E.load_state(paths["state"])
+            self.assertEqual(st["meta"]["round_lock"], "LIQUIDATED")
+            self.assertEqual(st["book"]["positions"], {}, "LIQUIDATED 잔여 계약이 다음 회차에 전량 청산돼야 한다")
+            closes = [r for r in _ledger(paths) if r.get("trade_kind") == "swap_close"]
+            self.assertEqual(len(closes), 1)
+            self.assertEqual(closes[0]["reason"], "PROFIT_LOCK")
+            self.assertEqual(closes[0]["ts_kst"], iso_kst(t4))
+            self.assertTrue(closes[0]["closed"])
+            self.assertAlmostEqual(float(closes[0]["contracts"]), 10.0, places=9)
+            self.assertTrue(finals_audit.audit_rows(_ledger(paths))["ok"])
 
 
 if __name__ == "__main__":

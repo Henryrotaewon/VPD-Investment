@@ -2460,10 +2460,16 @@ def _round_lock_check(cfg: dict, md, book: Book, state: dict, now: datetime, fx_
     """
     pl = cfg.get("profit_lock") or {}
     meta = state["meta"]
-    if not pl.get("enabled") or meta.get("round_lock") == "LIQUIDATED":
+    if not pl.get("enabled"):
         return
     sfx = eval_fx if eval_fx is not None else fx_info
     clock = clock or _make_order_clock(now)
+    if meta.get("round_lock") == "LIQUIDATED":
+        # v1.1.1(2026-12-31): 부분 체결·현물 호가 조회 실패(NO_QUOTE)·선물 호가 없음으로 남은 잔량을
+        # 다음 회차부터 다시 전량 청산한다. 다 팔려 잔량이 없으면 아무 것도 하지 않고 바로 반환한다.
+        if state["spot_positions"] or book.state["positions"]:
+            _round_lock_liquidate_all(cfg, md, book, state, now, fx_info, marks, qs, eval_fx=sfx, clock=clock)
+        return
     initial = float(meta["initial_krw"])
     eq = float(book.valuation(marks, fx_info)["equity_krw"])
     # 부동소수점 잡음(예: 6,100,000/5,000,000 → 21.999999999999996%)으로 경계가 빗나가지 않게 1e-6%p 로 반올림
