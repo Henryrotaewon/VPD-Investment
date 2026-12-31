@@ -897,6 +897,8 @@ def step(st):
                 log_event({"type": "arb_one_leg", "asset": pl["asset"],
                            "sell_venue": pl["venue"], "pending_qty": pl["qty"],
                            "error": str(e)[:200]})
+    if now().minute < 2 or (now().hour == 7 and 30 <= now().minute < 32):
+        record_equity(st)
     process_transfers(st)
     if not st["inventory_bought"]:
         buy_initial_inventory(st, fx)
