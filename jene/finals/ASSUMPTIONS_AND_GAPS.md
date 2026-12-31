@@ -98,7 +98,7 @@
 - 우리 계산기가 제공하는 원장 표준 필드는 `README.md`의 "원장 줄 스키마" 참조.
 
 ### 2-6. 전략 규칙에서 나온 가정
-- 라운드 이익 락(+15% 신규 중지, +22% 전량 청산)은 **전략 규칙**이지 계산 방식이 아니다. 전량 청산도 실제 호가로 체결한다.
+- 라운드 이익 락(전략 v1.1: +15% 신규 중지 → +22% `PROFIT_TRAIL` 활성화·고점 −4.0%p·하한 18.0% 이하에서 전량 청산), 이벤트 창 신규 진입 쿨다운(1/8 22:00~23:00 KST), 개막 첫 24시간 워밍업 슬롯(2슬롯×20%·최대 40%)은 **전략 규칙**이지 계산 방식이 아니다. 전량 청산도 실제 호가로 체결한다(상세 §2-14).
 - 국면 판정·신호 점수는 예비 엔진의 검증된 함수(읽기 전용 재사용)와 동일하며, VPD 가중치 0%라 스캔 신선도에 따른 차이는 없다.
 
 ### 2-7. 추가 회람 `AURORA-COMMON-CLARIFICATION-20261229-v1` ①~③ 대응 현황 — **`AURORA-FINAL-RECONFIRM-20261229-2049`(2026-12-29 20:49 KST) 최종 확정 반영 완료**
@@ -243,6 +243,18 @@
 
 ---
 
+### 2-14. 전략 v1.1 (2026-12-31) 고도화 3가지 — 이익 락 트레일 · 이벤트 창 진입 쿨다운 · 개막 24시간 워밍업
+
+전략 규칙만 바꿨고 체결·비용·평가 계산 방식은 그대로다(4-3). 동결 v3/v4 fixture·어댑터·결과 파일, `entry_guards`, 감사 수정(§2-11~2-13)은 건드리지 않았다.
+
+1. **① 계좌 이익 락 트레일 전환** (`profit_lock.round_lock_trail_drawdown_pct=4.0`, `profit_lock.round_lock_floor_pct=18.0`): +15% `STOP_NEW` 유지 → +22% 도달 시 즉시 전량 청산하지 않고 **`PROFIT_TRAIL` 활성화**(이후 누적 순청산 수익률 고점 `lock_peak_return_pct` 추적) → 현재 수익률이 `max(18.0%, 고점 − 4.0%p)` 이하로 내려오면 그때 전량 청산 후 라운드 종료까지 현금 보유(`LIQUIDATED`). `ROUND_LOCK` 이벤트에 `mode`·`peak_return_pct`·`trigger_pct`(·`action`·`return_pct`) 기록, 원장 복구(`reconcile_state_with_ledger`)도 `mode`·`peak_return_pct` 로 락 상태를 되살린다. config 에 트레일 파라미터가 없으면 구버전(+22% 즉시 청산)으로 돈다. 수익률 비교는 1e-6%p 반올림으로 경계 부동소수점 잡음을 없앴다.
+2. **② 이벤트 창 신규 진입 쿨다운** (`config.entry_cooldown_windows`: 2027-01-08 22:00~23:00 KST, `reason: US_NFP_2026_12`): `[start, end)` 구간에는 신규 진입(현물 `_enter_spots` · 선물 `_enter_perps` · 증거금용 USDT 매수 `_ensure_okx_usdt`)만 차단하고, 보유 포지션 손절·익절·트레일링·강제청산·펀딩 정산·환율 확정·스냅샷은 정상 실행한다. 차단 시 원장에 `ENTRY_COOLDOWN` 이벤트(창마다 1회, reason·window_start_kst·window_end_kst·scope).
+3. **③ 개막 첫 24시간 워밍업 슬롯** (`config.warmup`: `warmup_hours=24`, `warmup_max_slots=2`, `warmup_slot_pct=0.20`, `warmup_max_exposure_pct=0.40`): `round_start <= now < round_start + 24h` 동안 국면별 현물 표와 워밍업 상한(2슬롯 × 20% · 최대 노출 40%) 중 더 작은 쪽을 쓴다(CRASH 0슬롯 유지). 24시간 뒤(`now >= round_start+24h`) 기존 국면별 표(BULL 4슬롯 × 24% · 최대 94%)로 자동 복귀. 선물 슬리브는 대상 아님.
+
+**시험**: `tests/test_strategy_v11_20261231.py` 10건(① +15% STOP_NEW → +22% PROFIT_TRAIL → +30% 고점 갱신 → +27% 유지 → +25.9% 전량 청산·LIQUIDATED / +22% 뒤 급락 시 18.0% 하한 청산 / 트레일 파라미터 없는 구버전 경로 / 원장 ROUND_LOCK 이벤트로 락 상태 복구, ② 21:59 허용·22:15 차단·22:30 재차단(이벤트 1회)·23:01 허용, 쿨다운 중 보유 HARD_STOP 정상 실행, 창 경계, ③ 워밍업 표·경계·BULL 2슬롯 → 24h 뒤 4슬롯·CRASH 0슬롯) — **단위 138/138 · 자체 공통 11/11 · 공식 v3 13/13(`--no-write`) · 공식 v4 15/15(`--no-write`) · 결과 파일 SHA256 불변**.
+
+---
+
 ## 3. 외부 협의·확정이 필요한 항목
 
 | # | 항목 | 상태 | 필요 조치 |
@@ -280,6 +292,7 @@
 - [x] 2026-12-30 감사 피드백 1~3번 보완(엔진 `29a45b55`): ① `market.okx_quote` 계약 수 × ctVal → 코인 수(진입·깊이 점검·청산 통일, ctVal 미확인 `CTVAL_UNAVAILABLE` 차단, 청산은 저장 `ct_val`) ② 신규 진입·증거금용 USDT 매수 주문 직전 호가 재조회 + 주문 시점 실제 시각(clock) 기준 발행·수신 나이 0<=age<=5000ms, 원장 `order_ts_ms`·`filled_at_ms`·`age_ts_ms`·`age_recv_ms`, 현물·선물·청산 일관 ③ 펀딩 조회 실패 중 청산 시 `state.pending_funding_settlements` 저장 → 복구 후 실제 `fundingTime`·`realizedRate` 로 `FUNDING_BACKFILL` append(중복 방지 키, `audit.py` 반영) · `config.entry_guards` 정상 true · **필수 시험 5종 `tests/test_audit_fixes_20261230.py` 12건 포함 단위 109/109 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 불변)** — 상세 §2-11
 - [x] 2026-12-30 Claude 교차 감사 1~5번 수정(§2-12): ① 선물 1분봉 트리거 `trigger_kst` KeyError ② 원장 append 직후 state 원자 저장·원장-상태 복구(`reconcile_state_with_ledger`)·종목별 호가 격리·`rounds/roundN/.run_cycle.lock` 배타 잠금 ③ 펀딩 backfill 경계 a~e(청산 이벤트별 segments 수량·원장 기반 이중 부과 방지·정산 줄 게시 전 보류·ENDED 이후 정산·backfill 줄 기록 직후 강제 종료 복구) ④ 순청산 평가(원칙 6-2: 현물 bid−수수료−추가비용, 선물 청산비용 원화 차감) MDD·END 일관·`exit_cost_est_krw` 원화 ⑤ 주문 시계 실시간 벽시계(`time.time()*1000`) — `tests/test_claude_audit_5fixes_20261230.py` 15건 포함 **단위 124/124 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 불변)**
 - [x] 2026-12-30 Claude 재감사 2·3번 + 문서 동기화(§2-13): (Fix A) `engine._settle_round_end_funding` — 라운드 종료 09:00 KST(`round_end_ms`) 경계 펀딩을 END 평가에 반영, 미게시·조회 실패 시 `pending_funding_settlements` 큐 → ENDED 이후 backfill(이중 부과 금지) (Fix B) 업비트 전역 `v1/ticker` 예외 격리(`TICKER_FETCH_FAILED`) — 후보 스캔·신규 진입만 생략, 선물 손절·강제청산·펀딩·현물 청산·환율 보류 정산·상태 저장 계속 (Fix C) §3 5번 자동 실행 현황 동기화 — `tests/test_claude_reaudit_fix23_20261230.py` 4건 포함 **단위 128/128 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
+- [x] 2026-12-31 전략 v1.1 고도화 3가지(§2-14): ① 이익 락 트레일(+22% PROFIT_TRAIL · 고점 −4.0%p · 하한 18.0%) ② 1/8 22:00~23:00 KST 신규 진입 쿨다운(`ENTRY_COOLDOWN`) ③ 개막 24시간 워밍업(2슬롯×20% · 40%) — `tests/test_strategy_v11_20261231.py` 10건 포함 **단위 138/138 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 미구현·가정 공개(이 문서)
 - [x] 공식 공통시험 v3(고정 커밋·SHA256) 독립 실행 13/13 통과
 - [x] 1/3 09:00 개막 예약 실행 등록 — `🏆 본선 1라운드 개막`(once, 2027-01-03 09:00 KST, `flexible: false`, 등록 2026-12-29 10:17 KST) + 30분 무거래 예행 증거 `🧪 본선 30분 자동실행 증거`(every 30m, `flexible: false`, 첫 실행 2026-12-30 22:53:27 KST, 저장소 기록 2회 이상 후 자동 정지 — 2회차 ≈23:23 KST). 라운드 중 30분 실거래 점검 예약은 개막 작업이 2027-01-03 09:00 KST 에 생성(§3 5번)

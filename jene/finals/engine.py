@@ -226,6 +226,7 @@ def new_state(cfg: dict, round_no: int, now: datetime) -> dict:
             "start_kst": iso_kst(start), "end_kst": iso_kst(r["end_kst"]), "initial_krw": float(r["initial_krw"]),
             "status": "ACTIVE", "created_kst": iso_kst(now), "last_run_kst": None, "runs": 0,
             "last_hourly_kst": iso_kst(start), "last_0730_date": None, "ended_kst": None, "round_lock": None,
+            "lock_peak_return_pct": None,   # v1.1 PROFIT_TRAIL 활성화 이후 누적 순청산 수익률 고점(%)
         },
         "book": new_book_state(),
         "spot_positions": [],
@@ -627,12 +628,19 @@ def reconcile_state_with_ledger(state: dict, book: Book, ledger: Ledger, cfg: di
     bs["totals"] = totals
     bs["counts"] = counts
     _reconcile_mdd_state(state, rows)
-    # 이익 락·라운드 종료 상태
+    # 이익 락·라운드 종료 상태 (v1.1 PROFIT_TRAIL 포함 — ROUND_LOCK 이벤트의 mode·peak_return_pct 로 복원)
     meta = state.setdefault("meta", {})
-    if not meta.get("round_lock"):
-        rl = [r for r in rows if r.get("type") == "event" and r.get("event") == "ROUND_LOCK"]
-        if rl:
+    rl = [r for r in rows if r.get("type") == "event" and r.get("event") == "ROUND_LOCK"]
+    if rl and not meta.get("round_lock"):
+        mode = rl[-1].get("mode")
+        if mode in ("STOP_NEW", "PROFIT_TRAIL", "LIQUIDATED"):
+            meta["round_lock"] = mode
+        else:   # 구버전 원장(mode 없음) 호환
             meta["round_lock"] = "LIQUIDATED" if "전량 청산" in str(rl[-1].get("detail") or "") else "STOP_NEW"
+    peaks = [float(r["peak_return_pct"]) for r in rl if r.get("peak_return_pct") is not None]
+    if peaks and (meta.get("lock_peak_return_pct") is None
+                  or max(peaks) > float(meta["lock_peak_return_pct"])):
+        meta["lock_peak_return_pct"] = max(peaks)
     hourly = [r.get("scheduled_kst") for r in rows
               if r.get("type") == "snapshot" and r.get("snapshot_kind") == "HOURLY" and r.get("scheduled_kst")]
     if hourly:
@@ -2153,12 +2161,14 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
     done: list[dict] = []
     if regime.get("regime") == "CRASH":
         return done
-    if state["meta"].get("round_lock") == "LIQUIDATED":
+    # 이익 락(v1.1): STOP_NEW · PROFIT_TRAIL(고점 추적 중) · LIQUIDATED 모두 신규 진입 금지
+    if state["meta"].get("round_lock"):
+        return done
+    # v1.1 ② 이벤트 창(예: 1/8 미국 고용보고서 22:00~23:00 KST) 에는 신규 진입만 금지 — 보유 관리·청산은 정상
+    if _note_entry_cooldown(cfg, book, state, now, "현물"):
         return done
     tbl = regime["table"]
     max_pos = int(tbl["max_positions"])
-    if state["meta"].get("round_lock") == "STOP_NEW":
-        return done
     ok_guard, why_guard = _entry_guard_ok(cfg, "spot")
     if not ok_guard:
         _event(book, now, "ENTRY_GUARD_OFF", f"현물 신규 진입 중지: {why_guard}")
@@ -2257,6 +2267,9 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
     if not pk.get("enabled") or regime.get("regime") == "CRASH":
         return done
     if state["meta"].get("round_lock"):
+        return done
+    # v1.1 ② 이벤트 창에는 신규 선물 진입·증거금 USDT 매수(_ensure_okx_usdt) 모두 차단 — 보유 관리·청산은 정상
+    if _note_entry_cooldown(cfg, book, state, now, "선물·증거금 USDT 매수"):
         return done
     ok_guard, why_guard = _entry_guard_ok(cfg, "perp")
     if not ok_guard:
@@ -2393,57 +2406,179 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
     return done
 
 
+def _round_lock_liquidate_all(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict,
+                              marks: dict, qs: QuoteBook, eval_fx: dict | None = None, clock=None) -> None:
+    """이익 락 전량 청산: 현물 → 선물 (라운드 종료까지 현금 보유)."""
+    sfx = eval_fx if eval_fx is not None else fx_info
+    clock = clock or _make_order_clock(now)
+    for pos in list(state["spot_positions"]):
+        q = _upbit_quotes_safe(md, [pos["market"]], book, now).get(pos["market"])
+        if q:
+            qs.put(q)
+        order_ms = int(clock())
+        try:
+            row = book.spot_sell("upbit", pos["market"], pos["qty"], qs, now, fx_info, reason="PROFIT_LOCK",
+                                 is_entry=False, now_ms=order_ms)
+            realized = _apply_spot_sell(cfg, state, pos, row, "PROFIT_LOCK", now)
+            book._row("realized", now, ref_seq=row.get("seq"), market=pos["market"], coin=pos.get("coin"),
+                      reason="PROFIT_LOCK", **realized)
+            _snap(book, "FILL", now, marks, sfx, note=f"이익 락 전량 청산 {pos['market']}")
+        except Reject as e:
+            _event(book, now, "EXIT_REJECTED", f"{pos['market']} PROFIT_LOCK 거절: {e.code}")
+    for key in list(book.state["positions"].keys()):
+        pos = book.state["positions"].get(key)
+        if pos is None:
+            continue
+        inst = pos["inst_id"]
+        q = _okx_quote_safe(md, inst, ct_val=pos.get("ct_val"), book=book, now=now)
+        if q:
+            qs.put(q)
+        order_ms = int(clock())
+        try:
+            row = book.swap_close(pos["venue"], inst, pos["contracts"], qs, now, fx_info, reason="PROFIT_LOCK",
+                                  now_ms=order_ms, is_entry=False)
+            _merge_pending_funding(state, pos, float(row.get("qty") or 0.0),
+                                   0.0 if row.get("closed") else float(pos.get("size_coin", 0.0)),
+                                   int(pos.get("last_funding_ms") or pos.get("opened_ms") or 0),
+                                   order_ms, now, close_row=row, reason="PROFIT_LOCK")
+            _snap(book, "FILL", now, marks, sfx, note=f"이익 락 전량 청산 {inst}")
+        except Reject as e:
+            _event(book, now, "EXIT_REJECTED", f"{inst} PROFIT_LOCK 거절: {e.code}")
+
+
 def _round_lock_check(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
                       qs: QuoteBook, eval_fx: dict | None = None, clock=None) -> None:
-    """누적수익률이 락 기준에 닿으면 신규 중지(+15%) 또는 전량 청산(+22%) (profit_lock)."""
+    """라운드 이익 락 (전략 v1.1, 2026-12-31).
+
+    - +15% 도달 → STOP_NEW(신규 진입 중지, 기존 포지션은 청산 규칙 유지) — 기존과 동일.
+    - +22% 도달 → 즉시 전량 청산하지 않고 PROFIT_TRAIL 활성화 — 활성화 시점 이후 누적 순청산 수익률
+      고점(lock_peak_return_pct)을 추적한다.
+    - PROFIT_TRAIL 중 누적 순청산 수익률이 max(lock_floor_pct=18.0%, lock_peak_return_pct − 4.0%p) 이하로
+      내려오면 그때 전량 청산 후 라운드 종료까지 현금 보유(LIQUIDATED).
+    - config 에 round_lock_trail_drawdown_pct·round_lock_floor_pct 가 없으면 구버전(+22% 즉시 전량 청산)으로 돈다.
+    - ROUND_LOCK 이벤트에 mode · peak_return_pct · trigger_pct 를 남긴다.
+    """
     pl = cfg.get("profit_lock") or {}
-    if not pl.get("enabled") or state["meta"].get("round_lock") == "LIQUIDATED":
+    meta = state["meta"]
+    if not pl.get("enabled") or meta.get("round_lock") == "LIQUIDATED":
         return
     sfx = eval_fx if eval_fx is not None else fx_info
     clock = clock or _make_order_clock(now)
-    initial = float(state["meta"]["initial_krw"])
+    initial = float(meta["initial_krw"])
     eq = float(book.valuation(marks, fx_info)["equity_krw"])
-    ret = (eq / initial - 1.0) * 100.0 if initial > 0 else 0.0
-    if ret >= float(pl.get("liquidate_all_return_pct", 22.0)):
-        # 전량 청산: 현물 → 선물
-        for pos in list(state["spot_positions"]):
-            q = _upbit_quotes_safe(md, [pos["market"]], book, now).get(pos["market"])
-            if q:
-                qs.put(q)
-            order_ms = int(clock())
-            try:
-                row = book.spot_sell("upbit", pos["market"], pos["qty"], qs, now, fx_info, reason="PROFIT_LOCK",
-                                     is_entry=False, now_ms=order_ms)
-                realized = _apply_spot_sell(cfg, state, pos, row, "PROFIT_LOCK", now)
-                book._row("realized", now, ref_seq=row.get("seq"), market=pos["market"], coin=pos.get("coin"),
-                          reason="PROFIT_LOCK", **realized)
-                _snap(book, "FILL", now, marks, sfx, note=f"이익 락 전량 청산 {pos['market']}")
-            except Reject as e:
-                _event(book, now, "EXIT_REJECTED", f"{pos['market']} PROFIT_LOCK 거절: {e.code}")
-        for key in list(book.state["positions"].keys()):
-            pos = book.state["positions"].get(key)
-            if pos is None:
-                continue
-            inst = pos["inst_id"]
-            q = _okx_quote_safe(md, inst, ct_val=pos.get("ct_val"), book=book, now=now)
-            if q:
-                qs.put(q)
-            order_ms = int(clock())
-            try:
-                row = book.swap_close(pos["venue"], inst, pos["contracts"], qs, now, fx_info, reason="PROFIT_LOCK",
-                                      now_ms=order_ms, is_entry=False)
-                _merge_pending_funding(state, pos, float(row.get("qty") or 0.0),
-                                       0.0 if row.get("closed") else float(pos.get("size_coin", 0.0)),
-                                       int(pos.get("last_funding_ms") or pos.get("opened_ms") or 0),
-                                       order_ms, now, close_row=row, reason="PROFIT_LOCK")
-                _snap(book, "FILL", now, marks, sfx, note=f"이익 락 전량 청산 {inst}")
-            except Reject as e:
-                _event(book, now, "EXIT_REJECTED", f"{inst} PROFIT_LOCK 거절: {e.code}")
-        state["meta"]["round_lock"] = "LIQUIDATED"
-        _event(book, now, "ROUND_LOCK", f"누적수익률 {ret:+.2f}% ≥ +{pl.get('liquidate_all_return_pct')}% → 전량 청산·신규 중지")
-    elif ret >= float(pl.get("stop_new_return_pct", 15.0)):
-        state["meta"]["round_lock"] = "STOP_NEW"
-        _event(book, now, "ROUND_LOCK", f"누적수익률 {ret:+.2f}% ≥ +{pl.get('stop_new_return_pct')}% → 신규 진입 중지(기존 포지션은 청산 규칙 유지)")
+    # 부동소수점 잡음(예: 6,100,000/5,000,000 → 21.999999999999996%)으로 경계가 빗나가지 않게 1e-6%p 로 반올림
+    ret = round((eq / initial - 1.0) * 100.0, 6) if initial > 0 else 0.0
+    stop_new_at = float(pl.get("stop_new_return_pct", 15.0))
+    liq_at = float(pl.get("liquidate_all_return_pct", 22.0))
+    trail_dd = pl.get("round_lock_trail_drawdown_pct")
+    floor_pct = pl.get("round_lock_floor_pct")
+    trail_enabled = trail_dd is not None and floor_pct is not None
+    lock = meta.get("round_lock")
+
+    if trail_enabled and lock == "PROFIT_TRAIL":
+        peak = float(meta.get("lock_peak_return_pct")) if meta.get("lock_peak_return_pct") is not None else ret
+        if ret > peak:
+            peak = ret
+            meta["lock_peak_return_pct"] = round(peak, 6)
+            _event(book, now, "ROUND_LOCK",
+                   f"누적수익률 {ret:+.2f}% — PROFIT_TRAIL 고점 갱신({peak:+.2f}%, 트리거 "
+                   f"{max(float(floor_pct), peak - float(trail_dd)):+.2f}%)",
+                   mode="PROFIT_TRAIL", peak_return_pct=round(peak, 4),
+                   trigger_pct=round(max(float(floor_pct), peak - float(trail_dd)), 4), action="peak_update")
+        trigger = max(float(floor_pct), peak - float(trail_dd))
+        if ret <= trigger:
+            _round_lock_liquidate_all(cfg, md, book, state, now, fx_info, marks, qs, eval_fx=sfx, clock=clock)
+            meta["round_lock"] = "LIQUIDATED"
+            _event(book, now, "ROUND_LOCK",
+                   f"누적수익률 {ret:+.2f}% ≤ 트리거 {trigger:+.2f}%(고점 {peak:+.2f}% − {float(trail_dd):.1f}%p, "
+                   f"하한 {float(floor_pct):.1f}%) → 전량 청산·신규 중지",
+                   mode="LIQUIDATED", peak_return_pct=round(peak, 4), trigger_pct=round(trigger, 4),
+                   return_pct=round(ret, 4), action="liquidate_all")
+        return
+
+    if trail_enabled and ret >= liq_at:
+        meta["round_lock"] = "PROFIT_TRAIL"
+        meta["lock_peak_return_pct"] = round(ret, 6)
+        trigger = max(float(floor_pct), ret - float(trail_dd))
+        _event(book, now, "ROUND_LOCK",
+               f"누적수익률 {ret:+.2f}% ≥ +{liq_at:g}% → PROFIT_TRAIL 활성화(고점 {ret:+.2f}% 추적, "
+               f"트리거 {trigger:+.2f}% 이하에서 전량 청산 — 즉시 청산하지 않음)",
+               mode="PROFIT_TRAIL", peak_return_pct=round(ret, 4), trigger_pct=round(trigger, 4),
+               action="activate")
+        return
+
+    if ret >= liq_at:
+        # 구버전 config(트레일 파라미터 없음): +22% 즉시 전량 청산
+        _round_lock_liquidate_all(cfg, md, book, state, now, fx_info, marks, qs, eval_fx=sfx, clock=clock)
+        meta["round_lock"] = "LIQUIDATED"
+        _event(book, now, "ROUND_LOCK", f"누적수익률 {ret:+.2f}% ≥ +{liq_at:g}% → 전량 청산·신규 중지",
+               mode="LIQUIDATED", peak_return_pct=round(ret, 4), trigger_pct=round(liq_at, 4),
+               return_pct=round(ret, 4), action="liquidate_all")
+    elif ret >= stop_new_at:
+        if lock != "STOP_NEW":
+            meta["round_lock"] = "STOP_NEW"
+            _event(book, now, "ROUND_LOCK",
+                   f"누적수익률 {ret:+.2f}% ≥ +{stop_new_at:g}% → 신규 진입 중지(기존 포지션은 청산 규칙 유지)",
+                   mode="STOP_NEW", peak_return_pct=round(ret, 4), trigger_pct=None, action="stop_new")
+
+
+def entry_cooldown_active(cfg: dict, now: datetime) -> dict | None:
+    """v1.1 ② 신규 진입 금지 구간(config.entry_cooldown_windows)이면 그 창을 돌려준다. [start_kst, end_kst)."""
+    for w in (cfg.get("entry_cooldown_windows") or []):
+        try:
+            s = to_kst(w["start_kst"])
+            e = to_kst(w["end_kst"])
+        except Exception:  # noqa: BLE001
+            continue
+        if s <= now < e:
+            return w
+    return None
+
+
+def _note_entry_cooldown(cfg: dict, book: Book, state: dict, now: datetime, scope: str) -> bool:
+    """신규 진입 금지 구간이면 True(차단). 원장에는 같은 창을 1회만 ENTRY_COOLDOWN 이벤트로 남긴다."""
+    w = entry_cooldown_active(cfg, now)
+    if w is None:
+        return False
+    key = f"{w.get('start_kst')}|{w.get('end_kst')}"
+    noted = state.setdefault("meta", {}).setdefault("entry_cooldown_noted", [])
+    if key not in noted:
+        noted.append(key)
+        _event(book, now, "ENTRY_COOLDOWN",
+               f"신규 진입 금지 구간({w.get('reason')}) {w.get('start_kst')} ~ {w.get('end_kst')} — "
+               f"{scope} 신규 진입 차단. 보유 포지션 손절·익절·트레일링·강제청산·펀딩 정산·환율 확정·스냅샷은 정상 실행",
+               reason=w.get("reason"), window_start_kst=w.get("start_kst"),
+               window_end_kst=w.get("end_kst"), scope=scope)
+    return True
+
+
+def warmup_active(cfg: dict, state: dict, now: datetime) -> bool:
+    """v1.1 ③ 개막 첫 N시간(워밍업) 안이면 True — round_start <= now < round_start + warmup_hours."""
+    w = cfg.get("warmup") or {}
+    hours = float(w.get("warmup_hours", 0) or 0)
+    if hours <= 0:
+        return False
+    start = to_kst(state["meta"]["start_kst"])
+    return start <= now < start + timedelta(hours=hours)
+
+
+def apply_warmup_table(cfg: dict, state: dict, now: datetime, table: dict | None) -> dict | None:
+    """v1.1 ③ 워밍업 슬롯 상한(기본 2슬롯 × 20% · 최대 노출 40%)과 국면별 표 중 더 작은 쪽을 쓴다(가짜 BULL 방어).
+
+    CRASH(0슬롯)처럼 국면별 표가 이미 더 작으면 그 값을 유지한다. 24시간이 지나면 기존 국면별 표로 자동 복귀.
+    """
+    if not table:
+        return table
+    w = cfg.get("warmup") or {}
+    if not warmup_active(cfg, state, now):
+        return table
+    out = dict(table)
+    out["max_positions"] = min(int(out.get("max_positions", 0)), int(w.get("warmup_max_slots", 2)))
+    out["slot_pct"] = min(float(out.get("slot_pct", 0.0)), float(w.get("warmup_slot_pct", 0.20)) * 100.0)
+    out["max_exposure_pct"] = min(float(out.get("max_exposure_pct", 0.0)),
+                                  float(w.get("warmup_max_exposure_pct", 0.40)) * 100.0)
+    out["warmup_cap_applied"] = True
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -2696,6 +2831,11 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
                    f"보유 포지션 관리만 계속한다(가격을 지어내지 않음): {type(e).__name__}: {e}")
             print(f"[WARN] BTC 국면용 시세 조회 실패 — 스캔·신규 진입 생략, 보유 포지션 관리만 계속: {type(e).__name__}: {e}",
                   file=sys.stderr)
+
+    # v1.1 ③ 개막 첫 24시간 워밍업 — BULL 이어도 현물 슬롯 상한(2슬롯 × 20% · 최대 40%, 국면 표가 더 작으면 그 값).
+    # 24시간이 지나면 기존 국면별 표(BULL 4슬롯 × 24% · 최대 94% 등)로 자동 복귀한다.
+    if not ticker_fetch_failed and regime.get("table"):
+        regime["table"] = apply_warmup_table(cfg, state, now, regime["table"])
 
     qs = QuoteBook(level_fraction=float(cfg["quote_rules"]["level_use_fraction"]))
     marks: dict[str, float] = {}

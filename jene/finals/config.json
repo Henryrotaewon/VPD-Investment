@@ -166,7 +166,20 @@
     "enabled": true,
     "stop_new_return_pct": 15.0,
     "liquidate_all_return_pct": 22.0,
-    "note": "순위 점수제(라운드 1위 5점)에서는 +수익을 지키는 것이 기대 순위를 높인다는 경쟁자 공개 연구(Claude contest6/7)를 반영. 누적 +15%에서 신규 진입 중지, +22%에서 전량 정리 후 라운드 종료까지 현금 보유."
+    "round_lock_trail_drawdown_pct": 4.0,
+    "round_lock_floor_pct": 18.0,
+    "note": "전략 v1.1 (2026-12-31) ① 계좌 이익 락 트레일 전환 — 순위 점수제(라운드 1위 5점)에서는 +수익을 지키는 것이 기대 순위를 높인다는 경쟁자 공개 연구(Claude contest6/7)를 반영. 누적 순청산 수익률 +15%에서 신규 진입 중지(STOP_NEW)는 유지하고, +22%에 닿으면 즉시 전량 청산하지 않고 PROFIT_TRAIL 을 켜서 그 뒤 고점(lock_peak_return_pct)을 추적한다. 현재 누적 순청산 수익률이 max(하한 lock_floor_pct 18.0%, 고점 − round_lock_trail_drawdown_pct 4.0%p) 이하로 내려오면 그때 전량 청산 후 라운드 종료까지 현금 보유(LIQUIDATED). 예: +22% 활성화 → +30% 고점 → 트리거 26.0% → +25.9% 에서 전량 청산 / +22% 직후 급락 시 하한 18.0% 에서 전량 청산. 원장 ROUND_LOCK 이벤트에 mode·peak_return_pct·trigger_pct 를 남긴다."
+  },
+  "entry_cooldown_windows": [
+    {"start_kst": "2027-01-08T22:00:00+09:00", "end_kst": "2027-01-08T23:00:00+09:00", "reason": "US_NFP_2026_12",
+     "note": "전략 v1.1 (2026-12-31) ② 1/8(금) 22:30 KST 미국 고용보고서 발표 전후 30분 — 이 구간에는 신규 진입(현물·선물·증거금 USDT 매수)만 금지한다. 기존 보유 포지션의 손절·익절·트레일링·강제청산·펀딩 정산·환율 확정·스냅샷은 모두 정상 실행. 차단 시 원장에 ENTRY_COOLDOWN 이벤트(창마다 1회). [start_kst, end_kst) 경계: 22:00:00 부터 23:00:00 직전까지."}
+  ],
+  "warmup": {
+    "warmup_hours": 24,
+    "warmup_max_slots": 2,
+    "warmup_slot_pct": 0.20,
+    "warmup_max_exposure_pct": 0.40,
+    "note": "전략 v1.1 (2026-12-31) ③ 개막 첫 24시간 워밍업 슬롯(가짜 BULL 방어) — round_start_ms ~ round_start_ms + 24h(1R 2027-01-03 09:00 ~ 2027-01-04 09:00 KST) 동안은 BULL 이어도 현물 슬롯 상한을 2슬롯 × 20% · 최대 노출 40% 로 제한한다(NEUTRAL/BEAR/CRASH 처럼 국면별 표가 이미 더 작으면 더 작은 쪽). 24시간이 지나면(now >= round_start + 24h) 기존 국면별 표(BULL 4슬롯 × 24% · 최대 94% 등)로 자동 복귀. 선물 슬리브는 워밍업 대상 아님."
   },
   "perp": {
     "enabled": true,
