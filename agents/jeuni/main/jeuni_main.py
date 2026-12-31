@@ -616,6 +616,8 @@ def settle_pending_funding(st):
                        "pending": True, "price_source": "okx_funding_rate_history"})
             if pf.get("end_equity") is not None:
                 settled_eq = pf["end_equity"] - signed
+                pf["end_equity"] = settled_eq
+                st["end_equity"] = settled_eq
                 st["peak_equity"] = max(st["peak_equity"], settled_eq)
                 dd = (st["peak_equity"] - settled_eq) / st["peak_equity"] * 100 if st["peak_equity"] else 0
                 st["mdd_pct"] = max(st["mdd_pct"], dd)
