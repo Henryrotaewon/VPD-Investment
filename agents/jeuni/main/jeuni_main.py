@@ -586,7 +586,7 @@ def settle_pending_funding(st):
             continue
         done = True
         matched = False
-        for h in hist:
+        for h in sorted(hist, key=lambda x: int(x["fundingTime"])):
             ft = datetime.fromtimestamp(int(h["fundingTime"]) / 1000, tz=timezone.utc)
             if not (datetime.fromisoformat(pf["from"]) < ft <= datetime.fromisoformat(pf["to"])):
                 continue
@@ -596,8 +596,9 @@ def settle_pending_funding(st):
                 mark = float(min(candles, key=lambda c: abs(int(c[0]) - int(h["fundingTime"])))[4])
             except Exception:
                 done = False
-                continue
+                break
             matched = True
+            pf["from"] = ft.isoformat()
             fx = st.get("last_fx") or pf.get("fx") or 1450.0
             funding = pf["contracts"] * pf["ctVal"] * mark * rate * fx
             signed = funding if pf["side"] == "long" else -funding
@@ -613,7 +614,12 @@ def settle_pending_funding(st):
                            "mdd_pct": st["mdd_pct"], "fx_usdt_krw": fx,
                            "peak_equity": st["peak_equity"],
                            "drawdown_pct": 0.0})
-        if done and matched:
+        later = any(datetime.fromtimestamp(int(h["fundingTime"]) / 1000, tz=timezone.utc)
+                    > datetime.fromisoformat(pf["to"]) for h in hist)
+        remaining = any(datetime.fromisoformat(pf["from"])
+                        < datetime.fromtimestamp(int(h["fundingTime"]) / 1000, tz=timezone.utc)
+                        <= datetime.fromisoformat(pf["to"]) for h in hist)
+        if done and (matched or (later and not remaining)):
             st["pending_funding"].remove(pf)
 
 
@@ -637,7 +643,7 @@ def settle_funding(st):
             candles = get(f"https://www.okx.com/api/v5/market/history-mark-price-candles?instId={lev['asset']}-USDT-SWAP&bar=1m&after={int(h['fundingTime'])+60000}&limit=5")["data"]
             mark = float(min(candles, key=lambda c: abs(int(c[0]) - int(h["fundingTime"])))[4])
         except Exception:
-            continue
+            break
         fx = st.get("last_fx") or lev.get("fx_entry") or 1450.0
         funding = lev_qty(lev) * mark * rate * fx
         lev["margin"] -= funding if lev["side"] == "long" else -funding
