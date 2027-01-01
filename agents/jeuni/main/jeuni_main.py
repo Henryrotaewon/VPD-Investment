@@ -580,7 +580,7 @@ def lev_margin_value(st):
     try:
         book = get(f"https://www.okx.com/api/v5/market/books?instId={lev['asset']}-USDT-SWAP&sz=50")["data"][0]
         levels = book["bids"] if lev["side"] == "long" else book["asks"]
-        qty = lev_qty(lev)
+        qty = lev_qty(lev) * frac
         ct_val = lev.get("ctVal", 0)
         remaining, spent, got = qty, 0.0, 0.0
         for bpx, sz, *_ in levels:
@@ -725,12 +725,14 @@ def manage_lev(st, fx):
         reason = "liquidation"
     elif pnl_pct <= -0.30:
         reason = "lev_stop"
+    elif pnl_pct <= -0.15 and not lev.get("de_risked"):
+        reason = "lev_de_risk_half"
     elif lev["peak_pnl_pct"] >= 0.40 and pnl_pct <= lev["peak_pnl_pct"] - 0.20:
         reason = "lev_trailing"
     elif pnl_pct >= 2.00:
         reason = "lev_take_profit"
     if reason:
-        exit_px, close_book, frac = px, None, 1.0
+        exit_px, close_book, frac = px, None, 0.5 if reason == "lev_de_risk_half" else 1.0
         if reason != "liquidation":
             try:
                 _, _, ct_val, lot_sz, _ = okx_swap_max_leverage(lev["asset"])
@@ -746,7 +748,7 @@ def manage_lev(st, fx):
                         break
                 if remaining > qty * 1e-9:
                     filled = math.floor(got / ct_val / lot_sz + 1e-9) * lot_sz * ct_val
-                    frac = filled / qty
+                    frac = filled / lev_qty(lev)
                 if got <= 0 or frac <= 0:
                     return
                 exit_px = spent / got
@@ -769,6 +771,8 @@ def manage_lev(st, fx):
         st["cash"]["okx"] += max(0.0, value - fee)
         st["realized_pnl"] += max(0.0, value - fee) - closed
         st["fees_paid"] += fee; st["trades"] += 1
+        if reason == "lev_de_risk_half":
+            lev["de_risked"] = True
         lev["margin"] -= closed
         if "contracts" in lev:
             lev["contracts"] *= (1 - frac)
@@ -913,8 +917,8 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v7":
-        st["strategy_version"] = "aggressive-v7"
+    if st.get("strategy_version") != "aggressive-v8":
+        st["strategy_version"] = "aggressive-v8"
         log_event({"type": "strategy_change", "version": "aggressive-v3",
                    "reason": "alt arbitrage with inventory replenishment",
                    "changes": {"arb_assets": ARB_ASSETS,
