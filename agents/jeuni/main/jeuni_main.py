@@ -444,7 +444,7 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=600_000.0):
         return False
     """양쪽 실제 호가, 수신 차이 2초 이내, 재고·현금·잔량 10% 상한 안에서만."""
     held = st["coins"][sell_v].get(asset, 0.0)
-    if held <= 0 or st["cash"][buy_v] < 100_000:
+    if held <= 0 or st["cash"][buy_v] < 50_000:
         return False
     try:
         book_buy = fetch_book(buy_v, asset)
@@ -460,11 +460,11 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=600_000.0):
     conv_s = fx if book_sell["currency"] == "USDT" else 1.0
     ask_krw = book_buy["asks"][0][0] * conv_b
     bid_krw = book_sell["bids"][0][0] * conv_s
-    required = FEES[buy_v] + FEES[sell_v] + 2 * EXTRA_COST + 0.0005
+    required = FEES[buy_v] + FEES[sell_v] + 2 * EXTRA_COST + 0.0001
     if ask_krw <= 0 or not required <= bid_krw / ask_krw - 1 <= 0.03:
         return False
     size = min(max_krw, st["cash"][buy_v] * 0.95, held * bid_krw * 0.98)
-    if size < 100_000:
+    if size < 50_000:
         return False
     qty = spot_buy(st, buy_v, asset, size, f"arb_buy_vs_{sell_v}", fx, book=book_buy, fill_eval=False)
     if qty is None:
@@ -894,13 +894,16 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v3":
+    if st.get("strategy_version") != "aggressive-v4":
         st["strategy_version"] = "aggressive-v3"
         log_event({"type": "strategy_change", "version": "aggressive-v3",
-                   "reason": "major-asset spreads below costs; alt spreads about 1%",
+                   "reason": "major spreads below costs; alt spreads about 1%; net 0.01% target",
                    "changes": {"arb_assets": ARB_ASSETS,
                                "alt_inventory": ALT_INVENTORY,
-                               "spread_sanity_cap": 0.03}})
+                               "spread_sanity_cap": 0.03,
+                               "net_buffer": 0.0001, "arb_min_krw": 50000,
+                               "arb_max_fills_per_step": 20,
+                               "arb_scan_cycles": 3}})
         for venue, assets in ALT_INVENTORY.items():
             for asset in assets:
                 if st["coins"][venue].get(asset, 0.0) <= 0:
@@ -940,15 +943,16 @@ def step(st):
         buy_initial_inventory(st, fx)
     manage_lev(st, fx)
     fills = 0
-    for asset in ARB_ASSETS:
-        for buy_v, sell_v in ARB_PAIRS:
-            if fills >= 5:
-                break
-            try:
-                if try_arb_pair(st, asset, buy_v, sell_v, fx):
-                    fills += 1
-            except Exception as e:
-                log_event({"type": "arb_error", "asset": asset, "error": str(e)[:200]})
+    for _cycle in range(3):
+        for asset in ARB_ASSETS:
+            for buy_v, sell_v in ARB_PAIRS:
+                if fills >= 20:
+                    break
+                try:
+                    if try_arb_pair(st, asset, buy_v, sell_v, fx):
+                        fills += 1
+                except Exception as e:
+                    log_event({"type": "arb_error", "asset": asset, "error": str(e)[:200]})
     eq = record_equity(st)
     trades_before = st["trades"]
     maybe_open_lev(st, eq, fx)
