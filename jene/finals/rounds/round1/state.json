@@ -8,22 +8,24 @@
     "initial_krw": 5000000.0,
     "status": "ACTIVE",
     "created_kst": "2027-01-01T09:02:35+09:00",
-    "last_run_kst": "2027-01-01T11:38:55+09:00",
-    "runs": 6,
-    "last_hourly_kst": "2027-01-01T11:00:00+09:00",
+    "last_run_kst": "2027-01-01T12:08:19+09:00",
+    "runs": 7,
+    "last_hourly_kst": "2027-01-01T12:00:00+09:00",
     "last_0730_date": null,
     "ended_kst": null,
     "round_lock": null,
     "lock_peak_return_pct": null,
-    "last_applied_seq": 9,
-    "last_applied_hash": "196ad14c591c239e82c6a70b353f8c405f52bfbebf5f1cb9e0dbae35dbdb32d0"
+    "last_applied_seq": 12,
+    "last_applied_hash": "01e37aef49544a3aed9e0290b7da639490ed201ef29e76a682010d2936eee175"
   },
   "book": {
     "venues": {
       "upbit": {
-        "KRW": 4916922.5620529875,
+        "KRW": 4126773.1063312064,
         "USDT": 0.0,
-        "coins": {}
+        "coins": {
+          "RITUAL": 19490.37273151
+        }
       },
       "bithumb": {
         "KRW": 0.0,
@@ -39,8 +41,8 @@
     "positions": {},
     "transit": [],
     "totals": {
-      "fees_krw": 844.5970424899999,
-      "extra_krw": 844.5970424899999,
+      "fees_krw": 1239.2770903030773,
+      "extra_krw": 1239.2770903030773,
       "realized_krw": 0.0,
       "funding_krw": 0.0,
       "fees_usdt": 0.0,
@@ -50,8 +52,8 @@
       "fx_trade_krw_adjustment": 0.0
     },
     "peak_equity_krw": 5000000.0,
-    "mdd_pct": -1.6615487589402456,
-    "last_equity_krw": 4916922.5620529875,
+    "mdd_pct": -1.732064927482846,
+    "last_equity_krw": 4913396.753625858,
     "mdd_chain": [
       {
         "seq": 2,
@@ -82,25 +84,63 @@
         "kind": "HOURLY",
         "fx_status": "FINAL",
         "eq": 4916922.5620529875
+      },
+      {
+        "seq": 11,
+        "kind": "FILL",
+        "fx_status": "FINAL",
+        "eq": 4913396.753625858
+      },
+      {
+        "seq": 12,
+        "kind": "HOURLY",
+        "fx_status": "FINAL",
+        "eq": 4913396.753625858
       }
     ],
     "counts": {
-      "fills": 2,
+      "fills": 3,
       "closed": 0,
       "wins": 0,
       "losses": 0
     }
   },
-  "spot_positions": [],
+  "spot_positions": [
+    {
+      "market": "KRW-RITUAL",
+      "coin": "RITUAL",
+      "qty": 19490.37273151,
+      "entry_price": 40.5,
+      "entry_price_eff": 40.540499999999994,
+      "cost_krw": 790149.4557217812,
+      "opened_at_kst": "2027-01-01T12:08:19+09:00",
+      "peak_price": 40.5,
+      "stop_price": 38.475,
+      "tp1_done": false,
+      "tp2_done": false,
+      "score": 71.9,
+      "vpd": 5.0,
+      "wpi5": 20.71,
+      "vwpi5": -15.49,
+      "vol_ratio": 3.48,
+      "chg24": 12.53,
+      "rs_pct": 12.41,
+      "spread_pct": 0.2472,
+      "book_impact_pct": 0.0,
+      "regime_at_entry": "BULL",
+      "last_price": 40.5,
+      "entry_quote_id": "upbit:KRW-RITUAL:1798772922772:1798772922772"
+    }
+  ],
   "cooldowns": {
     "KRW-TAIKO": "2027-01-02T10:02:53+09:00"
   },
   "last_prices": {},
   "signal_state": {
-    "ts_kst": "2027-01-01T11:38:55+09:00",
+    "ts_kst": "2027-01-01T12:08:19+09:00",
     "engine_version": "f2.0.0-preflight",
     "vpd_asof_kst": "2026-12-29 07:25:56 KST",
-    "vpd_age_hours": 76.22,
+    "vpd_age_hours": 76.71,
     "vpd_stale": true,
     "weight_profile": "stale_vpd",
     "applied_weights": {
@@ -112,10 +152,10 @@
       "rs": 0.2
     },
     "btc_regime": "BULL",
-    "btc_price_krw": 66600000.0,
-    "btc_chg24_pct": -0.22,
-    "btc_chg3_pct": 2.69,
-    "btc_ma20_gap_pct": 3.75,
+    "btc_price_krw": 66828000.0,
+    "btc_chg24_pct": 0.12,
+    "btc_chg3_pct": 3.05,
+    "btc_ma20_gap_pct": 4.09,
     "short_top": [],
     "long_top": []
   },
@@ -123,14 +163,14 @@
     {
       "market": "KRW-WAVES",
       "coin": "WAVES",
-      "score": 88.4,
-      "spread_pct": 0.722,
+      "score": 84.0,
+      "spread_pct": 0.749,
       "book_impact_pct": null,
-      "chg24": 12.1,
+      "chg24": 8.06,
       "wpi5": 61.4,
-      "rs_pct": 12.32,
-      "val24_krw": 7260400111.326367,
-      "vol_ratio": 5.62,
+      "rs_pct": 7.94,
+      "val24_krw": 7794780239.916852,
+      "vol_ratio": 6.03,
       "passed": false,
       "rejects": [
         "SPREAD_WIDE"
@@ -139,46 +179,60 @@
     {
       "market": "KRW-RITUAL",
       "coin": "RITUAL",
-      "score": 69.8,
-      "spread_pct": 0.2491,
-      "book_impact_pct": 0.992,
-      "chg24": 12.81,
+      "score": 71.9,
+      "spread_pct": 0.2472,
+      "book_impact_pct": 0.0,
+      "chg24": 12.53,
       "wpi5": 20.71,
-      "rs_pct": 13.03,
-      "val24_krw": 20945689268.633144,
-      "vol_ratio": 3.17,
-      "passed": false,
-      "rejects": [
-        "IMPACT_HIGH"
-      ]
+      "rs_pct": 12.41,
+      "val24_krw": 23027849244.81929,
+      "vol_ratio": 3.48,
+      "passed": true,
+      "rejects": []
     },
     {
       "market": "KRW-TAIKO",
       "coin": "TAIKO",
-      "score": 68.6,
-      "spread_pct": 0.1635,
-      "book_impact_pct": 0.2157,
-      "chg24": 3.74,
+      "score": 68.1,
+      "spread_pct": 0.655,
+      "book_impact_pct": null,
+      "chg24": 3.57,
       "wpi5": 23.71,
-      "rs_pct": 3.96,
-      "val24_krw": 9423795582.662054,
-      "vol_ratio": 34.46,
+      "rs_pct": 3.45,
+      "val24_krw": 9508188320.516407,
+      "vol_ratio": 34.76,
       "passed": false,
       "rejects": [
-        "COOLDOWN"
+        "SPREAD_WIDE"
       ]
     },
     {
       "market": "KRW-ONDO",
       "coin": "ONDO",
-      "score": 58.9,
+      "score": 58.5,
       "spread_pct": 0.533,
       "book_impact_pct": null,
       "chg24": 3.3,
       "wpi5": 43.29,
-      "rs_pct": 3.52,
-      "val24_krw": 12995187016.77918,
-      "vol_ratio": 1.41,
+      "rs_pct": 3.18,
+      "val24_krw": 12865184239.292307,
+      "vol_ratio": 1.4,
+      "passed": false,
+      "rejects": [
+        "SPREAD_WIDE"
+      ]
+    },
+    {
+      "market": "KRW-ZAMA",
+      "coin": "ZAMA",
+      "score": 57.2,
+      "spread_pct": 0.38,
+      "book_impact_pct": null,
+      "chg24": 0.38,
+      "wpi5": 12.59,
+      "rs_pct": 0.26,
+      "val24_krw": 18894164845.876984,
+      "vol_ratio": 12.8,
       "passed": false,
       "rejects": [
         "SPREAD_WIDE"
@@ -187,62 +241,14 @@
     {
       "market": "KRW-WLD",
       "coin": "WLD",
-      "score": 57.3,
+      "score": 57.0,
       "spread_pct": 0.321,
       "book_impact_pct": null,
       "chg24": 1.96,
       "wpi5": 34.48,
-      "rs_pct": 2.18,
-      "val24_krw": 13272688283.979185,
-      "vol_ratio": 2.07,
-      "passed": false,
-      "rejects": [
-        "SCORE_LOW"
-      ]
-    },
-    {
-      "market": "KRW-ZAMA",
-      "coin": "ZAMA",
-      "score": 52.9,
-      "spread_pct": 0.192,
-      "book_impact_pct": null,
-      "chg24": -0.57,
-      "wpi5": 12.59,
-      "rs_pct": -0.35,
-      "val24_krw": 18957835683.317444,
-      "vol_ratio": 12.84,
-      "passed": false,
-      "rejects": [
-        "SCORE_LOW"
-      ]
-    },
-    {
-      "market": "KRW-BORA",
-      "coin": "BORA",
-      "score": 51.5,
-      "spread_pct": 0.432,
-      "book_impact_pct": null,
-      "chg24": -1.7,
-      "wpi5": 19.58,
-      "rs_pct": -1.48,
-      "val24_krw": 3881129912.364057,
-      "vol_ratio": 49.49,
-      "passed": false,
-      "rejects": [
-        "SPREAD_WIDE"
-      ]
-    },
-    {
-      "market": "KRW-TRUMP",
-      "coin": "TRUMP",
-      "score": 49.9,
-      "spread_pct": 0.1,
-      "book_impact_pct": null,
-      "chg24": 0.7,
-      "wpi5": 33.6,
-      "rs_pct": 0.92,
-      "val24_krw": 3504774867.149205,
-      "vol_ratio": 1.85,
+      "rs_pct": 1.84,
+      "val24_krw": 13188028514.5425,
+      "vol_ratio": 2.06,
       "passed": false,
       "rejects": [
         "SCORE_LOW"
@@ -251,30 +257,62 @@
     {
       "market": "KRW-PROVE",
       "coin": "PROVE",
-      "score": 49.6,
+      "score": 51.6,
       "spread_pct": null,
       "book_impact_pct": null,
-      "chg24": 0.69,
+      "chg24": 2.78,
       "wpi5": -36.64,
-      "rs_pct": 0.91,
-      "val24_krw": 29017308806.354897,
-      "vol_ratio": 68.06,
+      "rs_pct": 2.66,
+      "val24_krw": 27971499314.658386,
+      "vol_ratio": 65.61,
       "passed": false,
       "rejects": [
         "WPI5_LOW"
       ]
     },
     {
+      "market": "KRW-BORA",
+      "coin": "BORA",
+      "score": 51.3,
+      "spread_pct": 0.858,
+      "book_impact_pct": null,
+      "chg24": -1.7,
+      "wpi5": 19.58,
+      "rs_pct": -1.82,
+      "val24_krw": 3884549802.2800956,
+      "vol_ratio": 49.53,
+      "passed": false,
+      "rejects": [
+        "SPREAD_WIDE"
+      ]
+    },
+    {
+      "market": "KRW-TRUMP",
+      "coin": "TRUMP",
+      "score": 50.0,
+      "spread_pct": 0.2,
+      "book_impact_pct": null,
+      "chg24": 0.91,
+      "wpi5": 33.6,
+      "rs_pct": 0.79,
+      "val24_krw": 3520616314.4538765,
+      "vol_ratio": 1.86,
+      "passed": false,
+      "rejects": [
+        "SCORE_LOW"
+      ]
+    },
+    {
       "market": "KRW-ZK",
       "coin": "ZK",
-      "score": 49.0,
+      "score": 49.2,
       "spread_pct": null,
       "book_impact_pct": null,
-      "chg24": 2.15,
+      "chg24": 2.49,
       "wpi5": 5.03,
       "rs_pct": 2.37,
-      "val24_krw": 4852709885.898004,
-      "vol_ratio": 8.53,
+      "val24_krw": 4880221840.394237,
+      "vol_ratio": 8.58,
       "passed": false,
       "rejects": [
         "WPI5_LOW"
@@ -283,46 +321,14 @@
     {
       "market": "KRW-ZKP",
       "coin": "ZKP",
-      "score": 47.2,
+      "score": 48.7,
       "spread_pct": null,
       "book_impact_pct": null,
-      "chg24": 0.0,
+      "chg24": 1.56,
       "wpi5": -32.63,
-      "rs_pct": 0.22,
-      "val24_krw": 16163464730.949968,
-      "vol_ratio": 16.52,
-      "passed": false,
-      "rejects": [
-        "WPI5_LOW"
-      ]
-    },
-    {
-      "market": "KRW-ATOM",
-      "coin": "ATOM",
-      "score": 45.1,
-      "spread_pct": null,
-      "book_impact_pct": null,
-      "chg24": 0.47,
-      "wpi5": 0.82,
-      "rs_pct": 0.69,
-      "val24_krw": 5407495332.320517,
-      "vol_ratio": 9.63,
-      "passed": false,
-      "rejects": [
-        "WPI5_LOW"
-      ]
-    },
-    {
-      "market": "KRW-SEI",
-      "coin": "SEI",
-      "score": 44.8,
-      "spread_pct": null,
-      "book_impact_pct": null,
-      "chg24": 1.75,
-      "wpi5": -1.57,
-      "rs_pct": 1.97,
-      "val24_krw": 3639558690.5233707,
-      "vol_ratio": 6.01,
+      "rs_pct": 1.44,
+      "val24_krw": 16202720551.060865,
+      "vol_ratio": 16.56,
       "passed": false,
       "rejects": [
         "WPI5_LOW"
@@ -331,37 +337,69 @@
     {
       "market": "KRW-NEAR",
       "coin": "NEAR",
-      "score": 43.8,
-      "spread_pct": 0.089,
+      "score": 47.5,
+      "spread_pct": 0.029,
       "book_impact_pct": null,
-      "chg24": -0.86,
+      "chg24": 0.21,
       "wpi5": 24.45,
-      "rs_pct": -0.64,
-      "val24_krw": 20303378586.60307,
-      "vol_ratio": 1.76,
+      "rs_pct": 0.09,
+      "val24_krw": 19538898156.058598,
+      "vol_ratio": 1.69,
       "passed": false,
       "rejects": [
         "SCORE_LOW"
       ]
     },
     {
-      "market": "KRW-FLUID",
-      "coin": "FLUID",
-      "score": 43.4,
+      "market": "KRW-CKB",
+      "coin": "CKB",
+      "score": 46.3,
       "spread_pct": null,
       "book_impact_pct": null,
-      "chg24": -4.4,
-      "wpi5": 2.71,
-      "rs_pct": -4.18,
-      "val24_krw": 39119742456.03294,
-      "vol_ratio": 358.63,
+      "chg24": 0.6,
+      "wpi5": -33.96,
+      "rs_pct": 0.48,
+      "val24_krw": 10362813322.440731,
+      "vol_ratio": 15.19,
+      "passed": false,
+      "rejects": [
+        "WPI5_LOW"
+      ]
+    },
+    {
+      "market": "KRW-ATOM",
+      "coin": "ATOM",
+      "score": 45.3,
+      "spread_pct": null,
+      "book_impact_pct": null,
+      "chg24": 0.93,
+      "wpi5": 0.82,
+      "rs_pct": 0.81,
+      "val24_krw": 5404439325.983628,
+      "vol_ratio": 9.62,
+      "passed": false,
+      "rejects": [
+        "WPI5_LOW"
+      ]
+    },
+    {
+      "market": "KRW-SEI",
+      "coin": "SEI",
+      "score": 44.3,
+      "spread_pct": null,
+      "book_impact_pct": null,
+      "chg24": 1.5,
+      "wpi5": -1.57,
+      "rs_pct": 1.38,
+      "val24_krw": 3642578042.3876133,
+      "vol_ratio": 6.02,
       "passed": false,
       "rejects": [
         "WPI5_LOW"
       ]
     }
   ],
-  "decision_note": "BTC BULL · 통과 후보 0/60 | 체결 없음",
+  "decision_note": "BTC BULL · 통과 후보 1/60 | spot_buy KRW-RITUAL ENTRY_SIGNAL",
   "stats": {
     "realized_krw": -83077.4379,
     "closed": 1,
@@ -372,32 +410,32 @@
     "fx_krw": 1352.0,
     "source": "upbit_krw_usdt_1m_close",
     "fx_source": "upbit_krw_usdt_1m_close",
-    "candle_kst": "2027-01-01T11:37:00+09:00",
-    "candle_ts_ms": 1798771075186,
-    "candle_end_kst": "2027-01-01T11:38:00+09:00",
-    "fx_ref_ms": 1798771135707,
-    "fx_recv_ms": 1798771135877,
-    "fx_candle_start_ms": 1798771020000,
-    "fx_candle_end_ms": 1798771080000,
-    "fx_primary_candle_start_ms": 1798771020000,
-    "fx_primary_candle_end_ms": 1798771080000,
+    "candle_kst": "2027-01-01T12:07:00+09:00",
+    "candle_ts_ms": 1798772879333,
+    "candle_end_kst": "2027-01-01T12:08:00+09:00",
+    "fx_ref_ms": 1798772899450,
+    "fx_recv_ms": 1798772899620,
+    "fx_candle_start_ms": 1798772820000,
+    "fx_candle_end_ms": 1798772880000,
+    "fx_primary_candle_start_ms": 1798772820000,
+    "fx_primary_candle_end_ms": 1798772880000,
     "fx_candle_slot": "primary",
     "fx_candle_offset_min": 0,
     "fx_eval_exception_used": false,
     "fx_prior_fallback_used": false,
-    "fx_hold_deadline_ms": 1798771440000,
+    "fx_hold_deadline_ms": 1798773240000,
     "fx_grace_ok": true,
     "fx_status": "FINAL",
     "fallback": false,
     "fx_evidence": {
       "api": "upbit /v1/candles/minutes/1?market=KRW-USDT",
-      "candle_date_time_kst": "2027-01-01T11:37:00",
+      "candle_date_time_kst": "2027-01-01T12:07:00",
       "trade_price": 1352.0,
-      "timestamp": 1798771075186,
+      "timestamp": 1798772879333,
       "fx_candle_slot": "primary",
       "fx_candle_offset_min": 0,
-      "fx_primary_candle_start_ms": 1798771020000,
-      "fx_primary_candle_end_ms": 1798771080000,
+      "fx_primary_candle_start_ms": 1798772820000,
+      "fx_primary_candle_end_ms": 1798772880000,
       "fx_eval_rule": "5min_eval_fallback_v1"
     }
   },
@@ -405,32 +443,32 @@
     "fx_krw": 1352.0,
     "source": "upbit_krw_usdt_1m_close",
     "fx_source": "upbit_krw_usdt_1m_close",
-    "candle_kst": "2027-01-01T11:37:00+09:00",
-    "candle_ts_ms": 1798771075186,
-    "candle_end_kst": "2027-01-01T11:38:00+09:00",
+    "candle_kst": "2027-01-01T12:07:00+09:00",
+    "candle_ts_ms": 1798772879333,
+    "candle_end_kst": "2027-01-01T12:08:00+09:00",
     "fallback": false,
-    "fx_ref_ms": 1798771135707,
-    "fx_recv_ms": 1798771135877,
-    "fx_candle_start_ms": 1798771020000,
-    "fx_candle_end_ms": 1798771080000,
-    "fx_primary_candle_start_ms": 1798771020000,
-    "fx_primary_candle_end_ms": 1798771080000,
+    "fx_ref_ms": 1798772899450,
+    "fx_recv_ms": 1798772899620,
+    "fx_candle_start_ms": 1798772820000,
+    "fx_candle_end_ms": 1798772880000,
+    "fx_primary_candle_start_ms": 1798772820000,
+    "fx_primary_candle_end_ms": 1798772880000,
     "fx_candle_slot": "primary",
     "fx_candle_offset_min": 0,
     "fx_eval_exception_used": false,
     "fx_prior_fallback_used": false,
-    "fx_hold_deadline_ms": 1798771440000,
+    "fx_hold_deadline_ms": 1798773240000,
     "fx_grace_ok": true,
     "fx_status": "FINAL",
     "fx_evidence": {
       "api": "upbit /v1/candles/minutes/1?market=KRW-USDT",
-      "candle_date_time_kst": "2027-01-01T11:37:00",
+      "candle_date_time_kst": "2027-01-01T12:07:00",
       "trade_price": 1352.0,
-      "timestamp": 1798771075186,
+      "timestamp": 1798772879333,
       "fx_candle_slot": "primary",
       "fx_candle_offset_min": 0,
-      "fx_primary_candle_start_ms": 1798771020000,
-      "fx_primary_candle_end_ms": 1798771080000,
+      "fx_primary_candle_start_ms": 1798772820000,
+      "fx_primary_candle_end_ms": 1798772880000,
       "fx_eval_rule": "5min_eval_fallback_v1"
     }
   },
@@ -442,45 +480,45 @@
     "fx_krw": 1352.0,
     "source": "upbit_krw_usdt_1m_close",
     "fx_source": "upbit_krw_usdt_1m_close",
-    "candle_kst": "2027-01-01T11:37:00+09:00",
-    "candle_ts_ms": 1798771075186,
-    "candle_end_kst": "2027-01-01T11:38:00+09:00",
+    "candle_kst": "2027-01-01T12:07:00+09:00",
+    "candle_ts_ms": 1798772879333,
+    "candle_end_kst": "2027-01-01T12:08:00+09:00",
     "fallback": false,
-    "fx_ref_ms": 1798771135707,
-    "fx_recv_ms": 1798771135877,
-    "fx_candle_start_ms": 1798771020000,
-    "fx_candle_end_ms": 1798771080000,
-    "fx_primary_candle_start_ms": 1798771020000,
-    "fx_primary_candle_end_ms": 1798771080000,
+    "fx_ref_ms": 1798772899450,
+    "fx_recv_ms": 1798772899620,
+    "fx_candle_start_ms": 1798772820000,
+    "fx_candle_end_ms": 1798772880000,
+    "fx_primary_candle_start_ms": 1798772820000,
+    "fx_primary_candle_end_ms": 1798772880000,
     "fx_candle_slot": "primary",
     "fx_candle_offset_min": 0,
     "fx_eval_exception_used": false,
     "fx_prior_fallback_used": false,
-    "fx_hold_deadline_ms": 1798771440000,
+    "fx_hold_deadline_ms": 1798773240000,
     "fx_grace_ok": true,
     "fx_status": "FINAL",
     "fx_evidence": {
       "api": "upbit /v1/candles/minutes/1?market=KRW-USDT",
-      "candle_date_time_kst": "2027-01-01T11:37:00",
+      "candle_date_time_kst": "2027-01-01T12:07:00",
       "trade_price": 1352.0,
-      "timestamp": 1798771075186,
+      "timestamp": 1798772879333,
       "fx_candle_slot": "primary",
       "fx_candle_offset_min": 0,
-      "fx_primary_candle_start_ms": 1798771020000,
-      "fx_primary_candle_end_ms": 1798771080000,
+      "fx_primary_candle_start_ms": 1798772820000,
+      "fx_primary_candle_end_ms": 1798772880000,
       "fx_eval_rule": "5min_eval_fallback_v1"
     }
   },
   "provisional_snapshots": [],
   "last_valuation": {
-    "ts_kst": "2027-01-01T11:38:55+09:00",
-    "equity_krw": 4916922.56,
-    "cum_return_pct": -1.662,
-    "drawdown_pct": -1.6615,
-    "mdd_pct": -1.6615,
+    "ts_kst": "2027-01-01T12:08:19+09:00",
+    "equity_krw": 4913396.75,
+    "cum_return_pct": -1.732,
+    "drawdown_pct": -1.7321,
+    "mdd_pct": -1.7321,
     "fx_krw": 1352.0,
     "fx_status": "FINAL",
-    "fx_ref_ms": 1798771135707,
-    "fx_recv_ms": 1798771135877
+    "fx_ref_ms": 1798772899450,
+    "fx_recv_ms": 1798772899620
   }
 }
