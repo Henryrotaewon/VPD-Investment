@@ -81,7 +81,10 @@ class Idle(Base):
     def test_quick_stop_closes_early(self):
         b = self.fast(path=lambda m: 100 if m < 143 else 90); self.run_min(b, 25); r = self.swaps(); self.assertFalse(b.b.s["pos"]); self.assertIn("손절", r[-1]["reason"]); self.assertLess(r[-1]["ms"], T0 + 144 * M); self.clean()
 
-    def test_quick_is_off_by_default_and_waits_for_the_idle_hours(self):
+    def test_live_settings_keep_the_fallback_small(self):
+        p = S.params(json.loads((Path(__file__).parents[1] / "settings.json").read_text(encoding="utf-8"))); self.assertLessEqual(p["quick_size"], 1); self.assertGreaterEqual(p["quick_after_h"], p["ease_after_h"]); self.assertGreater(p["ease_after_h"], 0); self.assertLessEqual(p["quick_hold_min"], 30)
+
+    def test_quick_is_off_without_its_setting(self):
         b = self.fast(quick=False); self.run_min(b, 40); self.assertEqual(self.swaps(), [])
     def test_quick_waits_for_the_idle_hours(self):
         b = self.fast(quick_after_h=3); self.run_min(b, 40); self.assertEqual(self.swaps(), [])
