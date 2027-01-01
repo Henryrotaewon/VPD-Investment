@@ -297,47 +297,63 @@ def web_quote(venue, asset):
 
 def equity(st, fx=None):
     fx = fx or usdt_krw()
+    deadline = time.time() + 30
     total = sum(st["cash"].values())
-    provisional, reasons, web_quotes = [], {}, []
-    for v in VENUES:
-        for asset, qty in st["coins"][v].items():
-            if qty <= 0:
-                continue
-            valued, reason = False, "connection_failed"
-            for attempt in range(6):
+    pending = [(v, a, q) for v in VENUES for a, q in st["coins"][v].items() if q > 0]
+    reasons, alt_quotes = {}, []
+    from concurrent.futures import ThreadPoolExecutor, wait
+    for attempt in range(6):
+        if not pending or time.time() >= deadline:
+            break
+        def fetch(item):
+            v, asset, qty = item
+            book = fetch_book(v, asset)
+            px, sold = book_vwap(book, "sell", qty=qty)
+            if px is None or sold < qty * 0.99:
+                raise ValueError("insufficient_depth")
+            return sold * px * (fx if book["currency"] == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
+        remaining = []
+        ex = ThreadPoolExecutor(max_workers=min(24, len(pending)))
+        try:
+            futures = {ex.submit(fetch, item): item for item in pending}
+            done, not_done = wait(futures, timeout=max(0, deadline - time.time()))
+            for fut in done:
+                item = futures[fut]
                 try:
-                    book = fetch_book(v, asset)
-                    px, sold = book_vwap(book, "sell", qty=qty)
-                    if px is None or sold < qty * 0.99:
-                        reason = "insufficient_depth"
-                        raise ValueError(reason)
-                    total += sold * px * (fx if book["currency"] == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
-                    valued = True
-                    break
+                    total += fut.result()
                 except Exception as e:
-                    if str(e) != "insufficient_depth":
-                        reason = "connection_failed"
-                    if attempt < 5:
-                        time.sleep(2)
-            if not valued:
-                try:
-                    px, bid_qty, currency = web_quote(v, asset)
-                    if bid_qty * BOOK_CAP < qty * 0.99:
-                        reason = "insufficient_depth"
-                        raise ValueError(reason)
-                    total += qty * px * (fx if currency == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
-                    web_quotes.append({"venue": v, "asset": asset, "bid": px,
-                                       "bid_qty": bid_qty, "source": "웹 화면 시세"})
-                    valued = True
-                except Exception as e:
-                    if str(e) != "insufficient_depth":
-                        reason = "connection_failed"
-            if not valued:
-                key = f"{v}:{asset}"
-                provisional.append(key); reasons[key] = reason
+                    reasons[f"{item[0]}:{item[1]}"] = "insufficient_depth" if str(e) == "insufficient_depth" else "connection_failed"
+                    remaining.append(item)
+            for fut in not_done:
+                item = futures[fut]
+                reasons[f"{item[0]}:{item[1]}"] = "connection_failed"
+                remaining.append(item)
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+        pending = remaining
+        if pending and attempt < 5:
+            time.sleep(min(2, max(0, deadline - time.time())))
+    still = []
+    for v, asset, qty in pending:
+        if time.time() >= deadline:
+            still.append((v, asset, qty)); continue
+        try:
+            px, bid_qty, currency = web_quote(v, asset)
+            if bid_qty * BOOK_CAP < qty * 0.99:
+                reasons[f"{v}:{asset}"] = "insufficient_depth"
+                raise ValueError("insufficient_depth")
+            total += qty * px * (fx if currency == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
+            alt_quotes.append({"venue": v, "asset": asset, "bid": px,
+                               "bid_qty": bid_qty, "source": "대체 API 시세"})
+            reasons.pop(f"{v}:{asset}", None)
+        except Exception as e:
+            if str(e) != "insufficient_depth":
+                reasons[f"{v}:{asset}"] = "connection_failed"
+            still.append((v, asset, qty))
+    provisional = [f"{v}:{a}" for v, a, q in still]
     st["valuation_provisional"] = provisional
     st["valuation_reasons"] = reasons
-    st["valuation_web_quotes"] = web_quotes
+    st["valuation_web_quotes"] = alt_quotes
     if provisional:
         return None
     for tr in st["transfers"]:
@@ -359,9 +375,15 @@ def record_equity(st, fx=None, kind=None):
             provisional_fx = src != "original"
         except Exception:
             fx = st.get("last_fx"); provisional_fx = True
+    if st.get("lev") and not st.get("_in_manage_lev"):
+        st["_in_manage_lev"] = True
+        try:
+            manage_lev(st, fx)
+        finally:
+            st["_in_manage_lev"] = False
     eq = equity(st, fx)
     if st.get("valuation_web_quotes"):
-        log_event({"type": "web_quote_valuation", "source": "웹 화면 시세",
+        log_event({"type": "alt_api_quote_valuation", "source": "대체 API 시세",
                    "quotes": st["valuation_web_quotes"]})
     if eq is None or st.get("valuation_provisional"):
         log_event({"type": "end_eval_missing" if kind in ("end", "end_late") else "eval_missing",
@@ -1015,9 +1037,9 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v11":
-        st["strategy_version"] = "aggressive-v11"
-        log_event({"type": "strategy_change", "version": "aggressive-v11",
+    if st.get("strategy_version") != "aggressive-v12":
+        st["strategy_version"] = "aggressive-v12"
+        log_event({"type": "strategy_change", "version": "aggressive-v12",
                    "reason": "alt arbitrage with inventory replenishment",
                    "changes": {"arb_assets": ARB_ASSETS,
                                "alt_inventory": ALT_INVENTORY,
@@ -1266,7 +1288,7 @@ if __name__ == "__main__":
         _j = os.path.join(HERE, f"journal_{ROUND}.json")
         if os.path.exists(_j):
             os.remove(_j)
-        print(json.dumps({"status": "running", "equity": eq,
-                          "cum_return_pct": (eq / START_KRW - 1) * 100},
+        print(json.dumps({"status": "평가 보류" if eq is None else "running", "equity": eq,
+                          "cum_return_pct": (eq / START_KRW - 1) * 100 if eq is not None else None},
                          ensure_ascii=False))
 
