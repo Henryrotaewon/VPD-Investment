@@ -16,10 +16,10 @@
  },
  "last_hash": "f82cc4cbcf40d497d74902ca4c3119f28d2a56f1c29ff3bfaf0ccff3f5b75f66",
  "max_drawdown_pct": 8.5359,
- "marks": 39,
+ "marks": 41,
  "fx_used": {
-  "원래 분봉": 25
+  "원래 분봉": 26
  },
  "candle_checked": 6,
- "fx_checked": 32
+ "fx_checked": 34
 }
