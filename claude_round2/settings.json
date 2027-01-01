@@ -54,7 +54,7 @@
   "note": "수수료 0은 업비트 앱 화면으로 확인(2026-12-29 22:49 KST). 입출금 가능은 주최자 결정(22:52 KST), 15분은 모든 거래소의 전송에 똑같이 쓰는 주최자 결정(22:58 KST)이며 실측이 아님. 자세한 것은 EVIDENCE.md. allowed를 false로 하면 전송하지 않고 원화로 라운드를 마친다"
  },
  "strategy": {
-  "name": "r2-v4",
+  "name": "r2-v5",
   "min_score": 1.0,
   "ease_after_h": 12,
   "ease_score": 0.0,
@@ -62,7 +62,7 @@
   "quick": true,
   "quick_after_h": 12,
   "quick_size": 0.5,
-  "risk": 0.65,
+  "risk": 0.9,
   "leverage": 0.0,
   "stop_days": 1.5,
   "take_at": 0.0,
