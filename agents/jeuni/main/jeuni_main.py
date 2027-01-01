@@ -461,7 +461,7 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=600_000.0):
     ask_krw = book_buy["asks"][0][0] * conv_b
     bid_krw = book_sell["bids"][0][0] * conv_s
     required = FEES[buy_v] + FEES[sell_v] + 2 * EXTRA_COST + 0.0005
-    if ask_krw <= 0 or bid_krw / ask_krw - 1 < required:
+    if ask_krw <= 0 or not required <= bid_krw / ask_krw - 1 <= 0.03:
         return False
     size = min(max_krw, st["cash"][buy_v] * 0.95, held * bid_krw * 0.98)
     if size < 100_000:
@@ -855,8 +855,15 @@ def maybe_open_lev(st, eq, fx):
 ARB_PAIRS = [("bithumb", "upbit"), ("upbit", "bithumb"),
              ("bithumb", "okx"), ("upbit", "okx"),
              ("okx", "upbit"), ("okx", "bithumb"),
+             ("bithumb", "gate"), ("gate", "bithumb"),
+             ("bithumb", "binance_spot"), ("binance_spot", "bithumb"),
              ("okx", "gate"), ("gate", "okx"),
              ("okx", "binance_spot"), ("binance_spot", "okx")]
+ARB_ASSETS = INV_ASSETS + ["ZRX", "MANA", "TIA", "IMX", "CFX", "ATOM",
+                           "ONT", "FIL", "HIVE", "CHZ", "ENJ"]
+ALT_INVENTORY = {"upbit": ["MANA", "ATOM", "HIVE", "CHZ", "ENJ"],
+                 "okx": ["IMX"], "gate": ["CFX", "ONT", "FIL"],
+                 "binance_spot": ["ZRX", "TIA"]}
 
 
 def step(st):
@@ -887,15 +894,23 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v2":
-        st["strategy_version"] = "aggressive-v2"
-        log_event({"type": "strategy_change", "version": "aggressive-v2",
-                   "reason": "user approved aggressive plan; arb fills 0 on day 1",
-                   "changes": {"arb_threshold": "pair fees + 2*extra + 0.05%",
-                               "arb_max_krw": 600000, "arb_max_fills_per_step": 5,
-                               "lev_margin_budget": 0.30, "lev_cash_cap": 0.80,
-                               "lev_entry_24h": 0.025, "lev_stop": -0.30,
-                               "lev_trailing": "peak>=40% and drop 20%p"}})
+    if st.get("strategy_version") != "aggressive-v3":
+        st["strategy_version"] = "aggressive-v3"
+        log_event({"type": "strategy_change", "version": "aggressive-v3",
+                   "reason": "major-asset spreads below costs; alt spreads about 1%",
+                   "changes": {"arb_assets": ARB_ASSETS,
+                               "alt_inventory": ALT_INVENTORY,
+                               "spread_sanity_cap": 0.03}})
+        for venue, assets in ALT_INVENTORY.items():
+            for asset in assets:
+                if st["coins"][venue].get(asset, 0.0) <= 0:
+                    try:
+                        spot_buy(st, venue, asset, 110_000.0,
+                                 "alt_inventory_v3", fx, fill_eval=False)
+                    except Exception as e:
+                        log_event({"type": "inventory_buy_failed", "venue": venue,
+                                   "asset": asset, "error": str(e)[:200]})
+        record_equity(st, fx, kind="fill")
     if not st.get("start_snapshot_done"):
         st["start_snapshot_done"] = True
         log_event({"type": "equity_snapshot", "kind": "start", "equity": START_KRW,
@@ -925,7 +940,7 @@ def step(st):
         buy_initial_inventory(st, fx)
     manage_lev(st, fx)
     fills = 0
-    for asset in INV_ASSETS + ["ADA", "LINK", "AVAX"]:
+    for asset in ARB_ASSETS:
         for buy_v, sell_v in ARB_PAIRS:
             if fills >= 5:
                 break
