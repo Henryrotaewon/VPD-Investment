@@ -101,6 +101,8 @@ def summ(title, r):
     p = [x for x in r if x[0] > 2 * x[1]]; q = [x for x in p if x[2] > 0]; s_ = [x for x in p if x[2] > 2 * x[3]]; e1 = [x for x in r if x[0] > x[1] and x[2] > x[3]]
     print(f"{title}: 가짓수 {len(r)} | 앞에서 오차 2배 넘게 오른 것 {len(p)}, 그중 뒤에서도 오른 것 {len(q)}, 뒤에서도 2배 넘게 {len(s_)} | 두 기간 모두 오차 1배 넘게 {len(e1)} | 앞 차이와 뒤 차이의 상관 {np.corrcoef([x[0] for x in r], [x[2] for x in r])[0, 1]:+.2f}", flush=True); return s_, e1
 import json, os
+if not glob.glob(sys.argv[1] + "/**/wsweep_*.json", recursive=True) and not os.environ.get("SH"):                 # 민감도: 게이트 값을 한 시간 늦추지 않고 봉이 끝나자마자 안다고 볼 때
+    gate(3600); g = sweep(Gd, Gn); summ("[게이트 180일, 늦춤 없음]", g); [print(f"  {x[5]:58s} 앞 {x[0]:+5.1f}±{x[1]:.1f} 뒤 {x[2]:+5.1f}±{x[3]:.1f} 탈락 {x[4]:+5.1f}") for x in sorted(g, key=lambda x: -x[0])[:15]]; sys.exit()
 if os.environ.get("SH"):                                                             # 조각: 신호를 나눠 계산만 하고 저장
     i, n = int(os.environ["SH"]), int(os.environ["NS"]); cut = lambda d, o: {k: d[k] for q, k in enumerate(d) if (q + o) % n == i}
     r = {"y": sweep(cut(DIR, 0), cut(ND, len(DIR))), "g": sweep(cut(Gd, 3), cut(Gn, 7)), "y0": sweep(cut(DIR, 0), cut(ND, len(DIR)), 60 * 24), "g0": sweep(cut(Gd, 3), cut(Gn, 7), 30 * 24)}
