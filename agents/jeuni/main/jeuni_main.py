@@ -795,7 +795,7 @@ def maybe_open_lev(st, eq, fx):
         return
     # 추세 신호: OKX 스왑 24시간 변동률. 수량은 ctVal·lotSz에 맞춰 내림 (원칙 2-6)
     best = None
-    for asset in ["BTC", "ETH", "SOL", "XRP", "DOGE"]:
+    for asset in ["BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "LINK", "AVAX", "SUI", "PEPE", "WLD", "NEAR", "ARB", "OP", "INJ", "SEI", "TIA"]:
         try:
             d = get(f"https://www.okx.com/api/v5/market/ticker?instId={asset}-USDT-SWAP")["data"][0]
             chg = float(d["last"]) / float(d["open24h"]) - 1
@@ -806,6 +806,15 @@ def maybe_open_lev(st, eq, fx):
     if not best or abs(best[1]) < 0.015:
         return
     asset, chg = best
+    if st["cash"]["okx"] < 200_000:
+        for spot_asset in INV_ASSETS:
+            qty = st["coins"]["okx"].get(spot_asset, 0.0)
+            if qty > 0:
+                try:
+                    spot_sell(st, "okx", spot_asset, qty,
+                              "free_cash_for_futures", fx, fill_eval=False)
+                except Exception:
+                    pass
     margin = min(eq * LEV_MARGIN_BUDGET, st["cash"]["okx"] * 0.80)
     if margin < 100_000:
         return
@@ -818,6 +827,13 @@ def maybe_open_lev(st, eq, fx):
         return  # 한도/호가 확인 못하면 거래하지 않음 (3-3)
     leverage = min(LEV_MAX, max_lev)
     side = "long" if chg > 0 else "short"
+    bid_depth = sum(float(px) * float(sz) for px, sz, *_ in book["bids"])
+    ask_depth = sum(float(px) * float(sz) for px, sz, *_ in book["asks"])
+    imbalance = (bid_depth - ask_depth) / (bid_depth + ask_depth) if bid_depth + ask_depth else 0.0
+    try:
+        funding_rate = float(get(f"https://www.okx.com/api/v5/public/funding-rate?instId={asset}-USDT-SWAP")["data"][0]["fundingRate"])
+    except Exception:
+        funding_rate = None
     levels = book["asks"] if side == "long" else book["bids"]
     notional_usdt = margin * leverage / fx
     remaining, spent, got = notional_usdt, 0.0, 0.0
@@ -844,7 +860,7 @@ def maybe_open_lev(st, eq, fx):
     st["cash"]["okx"] -= margin + fee
     st["fees_paid"] += fee; st["trades"] += 1
     st["lev"] = {"asset": asset, "side": side, "margin": margin, "entry": entry,
-                 "leverage": leverage, "contracts": contracts, "ctVal": ct_val,
+                 "leverage": leverage, "contracts": contracts, "ctVal": ct_val, "book_imbalance": imbalance, "funding_rate": funding_rate,
                  "fx_entry": fx, "peak_pnl_pct": 0.0,
                  "opened_at": now().isoformat(), "last_funding": now().isoformat()}
     log_event({"type": "lev_open", "asset": asset, "side": side, "margin": margin,
@@ -897,8 +913,8 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v6":
-        st["strategy_version"] = "aggressive-v3"
+    if st.get("strategy_version") != "aggressive-v7":
+        st["strategy_version"] = "aggressive-v7"
         log_event({"type": "strategy_change", "version": "aggressive-v3",
                    "reason": "alt arbitrage with inventory replenishment",
                    "changes": {"arb_assets": ARB_ASSETS,
@@ -949,7 +965,7 @@ def step(st):
     for venue, assets in ALT_INVENTORY.items():
         for asset in assets:
             if (st["coin_cost"][venue].get(asset, 0.0) < 50_000
-                    and st["cash"][venue] >= 115_000):
+                    and st["cash"][venue] >= 250_000):
                 try:
                     spot_buy(st, venue, asset, 110_000.0,
                              "alt_inventory_replenish", fx, fill_eval=False)
