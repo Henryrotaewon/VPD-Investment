@@ -275,47 +275,78 @@ def balances_snapshot(st):
                       for v in VENUES}}
 
 
+def web_quote(venue, asset):
+    """공식 웹 화면 시세: 매수호가와 잔량 반환."""
+    if venue == "upbit":
+        d = get(f"https://api.upbit.com/v1/orderbook?markets=KRW-{asset}")[0]
+        unit = d["orderbook_units"][0]
+        return float(unit["bid_price"]), float(unit["bid_size"]), "KRW"
+    if venue == "bithumb":
+        d = get(f"https://api.bithumb.com/public/orderbook/{asset}_KRW")["data"]
+        bid = d["bids"][0]
+        return float(bid["price"]), float(bid["quantity"]), "KRW"
+    if venue == "okx":
+        d = get(f"https://www.okx.com/api/v5/market/books?instId={asset}-USDT&sz=5")["data"][0]
+        return float(d["bids"][0][0]), float(d["bids"][0][1]), "USDT"
+    if venue == "gate":
+        d = get(f"https://api.gateio.ws/api/v4/spot/order_book?currency_pair={asset}_USDT&limit=5")
+        return float(d["bids"][0][0]), float(d["bids"][0][1]), "USDT"
+    d = get(f"https://api.binance.com/api/v3/depth?symbol={asset}USDT&limit=5")
+    return float(d["bids"][0][0]), float(d["bids"][0][1]), "USDT"
+
+
 def equity(st, fx=None):
     fx = fx or usdt_krw()
     total = sum(st["cash"].values())
-    provisional = []
+    provisional, reasons, web_quotes = [], {}, []
     for v in VENUES:
         for asset, qty in st["coins"][v].items():
             if qty <= 0:
                 continue
-            valued = False
-            for attempt in range(3):
+            valued, reason = False, "connection_failed"
+            for attempt in range(6):
                 try:
                     book = fetch_book(v, asset)
                     px, sold = book_vwap(book, "sell", qty=qty)
                     if px is None or sold < qty * 0.99:
-                        px, sold = book["bids"][0][0], qty
+                        reason = "insufficient_depth"
+                        raise ValueError(reason)
                     total += sold * px * (fx if book["currency"] == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
                     valued = True
                     break
-                except Exception:
-                    time.sleep(1 + attempt)
+                except Exception as e:
+                    if str(e) != "insufficient_depth":
+                        reason = "connection_failed"
+                    if attempt < 5:
+                        time.sleep(2)
             if not valued:
                 try:
-                    if v == "upbit":
-                        px = float(get(f"https://api.upbit.com/v1/ticker?markets=KRW-{asset}")[0]["trade_price"]); conv = 1.0
-                    elif v == "bithumb":
-                        px = float(get(f"https://api.bithumb.com/public/ticker/{asset}_KRW")["data"]["closing_price"]); conv = 1.0
-                    elif v == "okx":
-                        px = float(get(f"https://www.okx.com/api/v5/market/ticker?instId={asset}-USDT")["data"][0]["bidPx"]); conv = fx
-                    elif v == "gate":
-                        px = float(get(f"https://api.gateio.ws/api/v4/spot/tickers?currency_pair={asset}_USDT")[0]["highest_bid"]); conv = fx
-                    else:
-                        px = float(get(f"https://data-api.binance.vision/api/v3/ticker/bookTicker?symbol={asset}USDT")["bidPrice"]); conv = fx
-                    total += qty * px * conv * (1 - FEES[v] - EXTRA_COST)
+                    px, bid_qty, currency = web_quote(v, asset)
+                    if bid_qty * BOOK_CAP < qty * 0.99:
+                        reason = "insufficient_depth"
+                        raise ValueError(reason)
+                    total += qty * px * (fx if currency == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
+                    web_quotes.append({"venue": v, "asset": asset, "bid": px,
+                                       "bid_qty": bid_qty, "source": "웹 화면 시세"})
                     valued = True
-                except Exception:
-                    provisional.append(f"{v}:{asset}")
+                except Exception as e:
+                    if str(e) != "insufficient_depth":
+                        reason = "connection_failed"
+            if not valued:
+                key = f"{v}:{asset}"
+                provisional.append(key); reasons[key] = reason
     st["valuation_provisional"] = provisional
-    for tr in st["transfers"]:  # 잠긴 전송은 한 번만 계상
+    st["valuation_reasons"] = reasons
+    st["valuation_web_quotes"] = web_quotes
+    if provisional:
+        return None
+    for tr in st["transfers"]:
         total += tr["value_krw"]
     if st["lev"]:
         total += lev_margin_value(st)
+        if "okx_swap" in st.get("valuation_provisional", []):
+            st["valuation_reasons"]["okx_swap"] = "connection_failed"
+            return None
     return total
 
 
@@ -329,12 +360,14 @@ def record_equity(st, fx=None, kind=None):
         except Exception:
             fx = st.get("last_fx"); provisional_fx = True
     eq = equity(st, fx)
-    if st.get("valuation_provisional"):
-        if kind in ("end", "end_late"):
-            log_event({"type": "end_eval_missing", "missing": st["valuation_provisional"]})
-        else:
-            log_event({"type": "eval_missing", "missing": st["valuation_provisional"]})
-        return eq
+    if st.get("valuation_web_quotes"):
+        log_event({"type": "web_quote_valuation", "source": "웹 화면 시세",
+                   "quotes": st["valuation_web_quotes"]})
+    if eq is None or st.get("valuation_provisional"):
+        log_event({"type": "end_eval_missing" if kind in ("end", "end_late") else "eval_missing",
+                   "status": "평가 보류", "missing": st["valuation_provisional"],
+                   "reasons": st.get("valuation_reasons", {})})
+        return None
     _will_log = bool(kind) or (now().hour == 7 and now().minute >= 30
         and st.get("last_0730_snapshot") != now().date().isoformat()) or (
         kind not in ("end", "end_late")
@@ -815,7 +848,7 @@ def manage_lev(st, fx):
 def maybe_open_lev(st, eq, fx):
     if now() >= datetime.fromisoformat(st["ends_at"]):
         return
-    if st["lev"] or eq <= 0:
+    if st["lev"] or not eq or eq <= 0:
         return
     # 추세 신호: OKX 스왑 24시간 변동률. 수량은 ctVal·lotSz에 맞춰 내림 (원칙 2-6)
     best = None
@@ -982,9 +1015,9 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v10":
-        st["strategy_version"] = "aggressive-v10"
-        log_event({"type": "strategy_change", "version": "aggressive-v10",
+    if st.get("strategy_version") != "aggressive-v11":
+        st["strategy_version"] = "aggressive-v11"
+        log_event({"type": "strategy_change", "version": "aggressive-v11",
                    "reason": "alt arbitrage with inventory replenishment",
                    "changes": {"arb_assets": ARB_ASSETS,
                                "alt_inventory": ALT_INVENTORY,
@@ -1073,12 +1106,12 @@ def report(st):
     except Exception:
         pass
     return {"round": ROUND, "status": st["status"], "ts": now().isoformat(),
-            "equity": eq, "cum_return_pct": (eq / START_KRW - 1) * 100,
+            "equity": eq, "cum_return_pct": (eq / START_KRW - 1) * 100 if eq is not None else None, "valuation_status": "평가 보류" if eq is None else "정상",
             "cash": st["cash"], "coins": st["coins"], "lev": st["lev"],
             "transfers_pending": len(st["transfers"]),
             "realized_pnl": st["realized_pnl"], "fees_paid": st["fees_paid"],
             "trades": st["trades"], "mdd_pct": st["mdd_pct"],
-            "valuation_provisional": st.get("valuation_provisional", []), "last_clean_snapshot": last_clean}
+            "valuation_provisional": st.get("valuation_provisional", []), "valuation_reasons": st.get("valuation_reasons", {}), "last_clean_snapshot": last_clean}
 
 
 def selftest():
