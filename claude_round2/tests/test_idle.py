@@ -62,6 +62,16 @@ class Idle(Base):
             return q
         self.mk.book = thin; self.run_min(b, 30); self.jump(b, 12); self.run_min(b, .5); self.assertEqual(b.m["scan"]["too_thin"], [X]); self.assertEqual(b.m["scan"]["pick"], BTC); self.assertEqual(b.m["trade"]["sym"], BTC); self.clean()      # 가짜 거래소의 분봉은 X 가격뿐이라 여기서 그친다
 
+    # ---- 이익이 나면 전량 확정하고 바로 다음 자리 (설정으로 켤 때만)
+    def quick_win(self, **k): b = self.make(lambda m: 100 if m < 62 else 112, strategy=dict(CFG["strategy"], min_score=1.0, take_at=.75, take_frac=1.0, **k)); self.run_min(b, 70); return b
+
+    def test_full_take_closes_everything_and_looks_again_at_once(self):
+        b = self.quick_win(take_again=True); r = self.swaps(); i = next(i for i, x in enumerate(r) if x["reduce_only"]); self.assertEqual(r[i]["reason"], "이익 확정"); self.assertAlmostEqual(r[i]["positions"].get(KX, {}).get("qty", 0) if isinstance(r[i].get("positions"), dict) else 0, 0)
+        n = [x for x in r if not x["reduce_only"] and x["ms"] > r[i]["ms"]]; self.assertTrue(n); self.assertLess(n[0]["ms"] - r[i]["ms"], 2 * M); self.assertLess(n[0]["ms"], T0 + 2 * H); self.clean()
+
+    def test_full_take_without_the_setting_waits_for_the_next_hour(self):
+        b = self.quick_win(); r = self.swaps(); i = next(i for i, x in enumerate(r) if x["reduce_only"]); self.assertEqual(r[i]["reason"], "이익 확정"); self.assertEqual([x for x in r[i:] if not x["reduce_only"]], []); self.assertFalse(b.b.s["pos"]); self.clean()
+
     # ---- 초단타
     def fast(self, start=2, minute=20, side=1, path=lambda m: 100.0, **k):
         b = self.make(path, Burst, strategy=dict(QUICK, **k)); self.mk.side = side; self.run_min(b, 30); self.jump(b, start); self.mk.burst = {start * 12 + minute // 5 - 1}; return b

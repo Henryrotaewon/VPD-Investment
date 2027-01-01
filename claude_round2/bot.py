@@ -488,6 +488,8 @@ class Bot:
         self.work(sym, "sell" if t["side"] > 0 else "buy", qty, reason, True, self.p["exit_band"], 60)
         if K(sym) not in self.b.s["pos"]:
             self.m["trade"] = None
+            if t.get("hit") == "이익 확정" and self.p["take_again"]:
+                self.m["hour"] = None                                # 전부 확정했으면 정각을 기다리지 않고 바로 다음 자리를 본다
         self.flush(); self.publish(reason)
 
     def manage(self, now):
@@ -512,7 +514,7 @@ class Bot:
             t["best"] = px
         tl = S.take_line(t, self.p)
         if tl and s * (px - tl) >= 0:
-            t["took"] = True; self.exit("이익 일부 확정", self.p["take_frac"])
+            full = self.p["take_frac"] >= 1; t["took"] = True; self.exit("이익 확정" if full else "이익 일부 확정", 1.0 if full else self.p["take_frac"])
             if self.m["trade"]:
                 t["line0"] = S.stop_line(t, self.p)
             return

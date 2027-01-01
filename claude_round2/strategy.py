@@ -3,7 +3,7 @@ import math, statistics as st
 
 STABLE = set("USDC FDUSD TUSD USDP DAI BUSD USDE USD1 PYUSD RLUSD USDS USDG XUSD BFUSD USDD EUR GBP TRY PAXG XAUT WBTC WETH STETH".split())
 DEFAULT = dict(name="r2-v1", fast=24, slow=72, min_score=1.5, btc_filter=True, universe=20, min_volume=20_000_000,
-               leverage=0.0, risk=0.65, stop_days=1.5, min_stop=0.01, max_stop=0.18, take_at=0.0, take_frac=0.5, trail_after=0.5, breakeven=0.003,
+               leverage=0.0, risk=0.65, stop_days=1.5, min_stop=0.01, max_stop=0.18, take_at=0.0, take_frac=0.5, take_again=False, trail_after=0.5, breakeven=0.003,
                reinvest_below=0.75, entry_band=0.001, exit_band=0.002, entry_seconds=90, max_impact=0.005,
                ease_after_h=0, ease_score=0.0, free_after_h=0,                                                                        # 오래 현금이면 문턱 낮추기. 0이면 끔
                quick=False, quick_after_h=24, quick_size=0.5, quick_hold_min=15, quick_stop=3.0, quick_volume=3.0)                    # 예비용 초단타. quick 하나로 켜고 끔
