@@ -10,9 +10,9 @@ s17 = s17.replace('("nt + mi * 1e-5,', '("i = j; nt += 1;", "i = j; nt += 1; nb 
 s17 = s17.replace("risk=.65, k=1.5", "risk=.9, k=1.5, ex=0., thr=1.").replace("up, ur, buf])", "up, ur, buf, ex])").replace("DV, TI, 1., X", "DV, TI, thr, X"); exec(compile(s17, "c17", "exec"))
 import numpy as np
 D0 = 1766793600; NHr = NH; names = [n.split("-")[0] for n in G["names"]]; ix = {n: j for j, n in enumerate(names)}; HT = D0 + np.arange(NH) * 3600      # HT[h]: h번째 정각
-W8, TR = {}, {}
-for f in glob.glob(sys.argv[1] + "/**/wstats_*.npz", recursive=True):
-    d = np.load(f, allow_pickle=True); W8.update({k: d[k] for k in d.files if k != "keys"}); GK = __import__("json").loads(str(d["keys"]))
+W8, TR, GK = {}, {}, []
+for f in sorted(glob.glob(sys.argv[1] + "/**/wstats_*.npz", recursive=True)):
+    d = np.load(f, allow_pickle=True); W8.update({k: d[k] for k in d.files if k != "keys"}); GK = __import__("json").loads(str(d["keys"])) or GK
 for f in glob.glob(sys.argv[1] + "/**/wtrades_*/**/*.npz", recursive=True) + glob.glob(sys.argv[1] + "/**/wtrades_*/*.npz", recursive=True): d = np.load(f); TR[Path(f).stem] = (int(d["t0"]), d["x"])
 print("통계 자료 코인", len({k.split("|")[0] for k in W8 if "|oi" in k}), "게이트", len([k for k in W8 if k.endswith("|g")]), "체결", len(TR), "빠진 코인", [n for n in names if BASE[:, ix[n]].sum() >= 100 and n not in TR])
 def asof(t, v, lag):                                                                 # 시각 t에 시작한 값 v를 t+lag부터 쓸 수 있을 때, 매 정각에 아는 마지막 값 (3칸 넘게 오래되면 없음)
@@ -23,7 +23,7 @@ def wide(key, col, lag, f=lambda v: v):
     out = np.full((NH, J), np.nan)
     for n, j in ix.items():
         a = W8.get(f"{n}|{key}")
-        if a is not None and len(a) > 50: out[:, j] = asof(a[:, 0] / (1000 if a[0, 0] > 1e11 else 1), f(a[:, 1:])[:, None].reshape(len(a), -1)[:, 0] if col is None else f(a[:, col]), lag)
+        if a is not None and len(a) > 50: out[:, j] = asof(np.asarray(a[:, 0], float) / (1000 if a[0, 0] > 1e11 else 1), f(a[:, 1:])[:, None].reshape(len(a), -1)[:, 0] if col is None else f(a[:, col]), lag)
     return out
 chg = lambda x, n: np.vstack([np.full((n, x.shape[1]), np.nan), x[n:] - x[:-n]])
 msum = lambda x, n: np.vstack([np.full((n - 1, x.shape[1]), np.nan), (lambda c: c[n:] - c[:-n])(np.vstack([np.zeros((1, x.shape[1])), np.cumsum(np.nan_to_num(x), 0)]))])
@@ -69,6 +69,7 @@ def gate(lag):
     for n_ in (1, 4, 24): Gn[f"미결제약정 변화 {n_}시간 (게이트)"] = zs(chg(o, n_), 720); a, b = msum(ll_, n_), msum(sl_, n_); m = np.isfinite(ll_); Gd[f"청산 쏠림(숏 청산 - 롱 청산) {n_}시간"] = np.where(m, zs((b - a) / (q + 1e6), 720), np.nan); Gn[f"청산 총액 {n_}시간"] = np.where(m, zs((b + a) / (q + 1e6), 720), np.nan)
     for nm, k in (("체결 주도 비율", "lsr_taker"), ("전체 계정 롱숏", "lsr_account"), ("상위 포지션 롱숏", "top_lsr_size")): x = g(k, lg); Gd[nm + " 수준 (게이트)"] = zs(x, 720); Gd[nm + " 변화 24시간 (게이트)"] = zs(chg(x, 24), 720)
 gate(L1)
+for X_ in (DIR, ND, Gd, Gn): [(print("자료 없음", k), X_.pop(k)) for k in list(X_) if not np.isfinite(X_[k]).any()]
 print("신호: 1년", len(DIR), "+", len(ND), "| 180일", len(Gd), "+", len(Gn)); HI = np.arange(N) // 12                       # 5분봉 b가 쓰는 정각
 cov = lambda F: np.isfinite(F)[1:][BASE[:-1]].mean(); print("자료가 있는 비율(들 수 있는 코인과 시각 중)", {k: f"{cov(v):.0%}" for k, v in list(DIR.items())[::6] + list(Gd.items())[:3]})
 SG = np.sign(T)
