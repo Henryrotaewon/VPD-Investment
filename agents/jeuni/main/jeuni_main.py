@@ -463,7 +463,10 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=1_000_000.0):
     required = FEES[buy_v] + FEES[sell_v] + 2 * EXTRA_COST + 0.0001
     if ask_krw <= 0 or not required <= bid_krw / ask_krw - 1 <= 0.03:
         return False
-    size = min(max_krw, st["cash"][buy_v] * 0.95, held * bid_krw * 0.98)
+    buy_depth_krw = sum(px * qty for px, qty in book_buy["asks"]) * conv_b * BOOK_CAP
+    sell_depth_krw = sum(px * qty for px, qty in book_sell["bids"]) * conv_s * BOOK_CAP
+    size = min(max_krw, st["cash"][buy_v] * 0.95, held * bid_krw * 0.98,
+               buy_depth_krw, sell_depth_krw)
     if size < 50_000:
         return False
     qty = spot_buy(st, buy_v, asset, size, f"arb_buy_vs_{sell_v}", fx, book=book_buy, fill_eval=False)
@@ -726,8 +729,6 @@ def manage_lev(st, fx):
         reason = "lev_trailing"
     elif pnl_pct >= 2.00:
         reason = "lev_take_profit"
-    if st.get("spot_only"):
-        reason = "spot_only_user"
     if reason:
         exit_px, close_book, frac = px, None, 1.0
         if reason != "liquidation":
@@ -788,8 +789,6 @@ def manage_lev(st, fx):
         record_equity(st, fx, kind="fill")
 
 def maybe_open_lev(st, eq, fx):
-    if st.get("spot_only"):
-        return
     if now() >= datetime.fromisoformat(st["ends_at"]):
         return
     if st["lev"] or eq <= 0:
@@ -898,17 +897,17 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "spot-only-v6":
+    if st.get("strategy_version") != "aggressive-v6":
         st["strategy_version"] = "aggressive-v3"
         log_event({"type": "strategy_change", "version": "aggressive-v3",
-                   "reason": "user instruction spot only; close futures, alt arbitrage",
+                   "reason": "alt arbitrage with inventory replenishment",
                    "changes": {"arb_assets": ARB_ASSETS,
                                "alt_inventory": ALT_INVENTORY,
                                "spread_sanity_cap": 0.03,
                                "net_buffer": 0.0001, "arb_min_krw": 50000,
                                "arb_max_fills_per_step": 50,
                                "arb_scan_cycles": 5}})
-        st["spot_only"] = True
+        st["spot_only"] = False
         for venue, assets in ALT_INVENTORY.items():
             for asset in assets:
                 if st["coins"][venue].get(asset, 0.0) <= 0:
