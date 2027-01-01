@@ -121,6 +121,7 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
     fx_trade_settled: list[int] = []          # 60초 유예 잠정 매매 체결 환산을 FINAL 정산한 매매 줄 seq
     fx_trade_prior_settled: list[int] = []    # 그 가운데 60초 초과 뒤 앞선 분봉으로 정산한 seq
     trade_holds: dict[int, dict] = {}         # 잠정(PROVISIONAL) 매매 체결·펀딩·강제청산 줄 (seq → row)
+    missing_mark_snaps: list[dict] = []       # 2027-01-02: 호가 누락으로 확정 보류(PROVISIONAL_MARK_HOLD)된 스냅샷
     seen_funding_keys: set[str] = set()       # 펀딩 중복 정산 방지 키(FUNDING_BACKFILL 포함)
     held: dict[int, dict] = {}       # 잠정·보류 스냅샷 (순위용 MDD 포함 — 명시 공개용)
     mdd_chain: list[dict] = []       # 순위용 MDD 사슬: {"seq", "eq", "fx_status"}
@@ -267,15 +268,32 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
             eq = _snapshot_equity(b, r.get("marks") or {}, fx, **vk)
             if abs(eq - float(r.get("equity_krw", 0.0))) > tol_krw:
                 errors.append(f"seq {r.get('seq')}: 스냅샷 평가 재계산 {eq:.4f} ≠ 기록 {r.get('equity_krw')}")
+            # 2027-01-02: 호가 누락 현물이 있으면 평가금액은 확정이 아니라 잠정 보류다(0원 확정 금지).
+            if r.get("missing_marks"):
+                if r.get("valuation_provisional") is not True or r.get("valuation_official") is not False:
+                    errors.append(f"seq {r.get('seq')}: 호가 누락(missing_marks) 스냅샷인데 확정 보류 표시가 없다")
+                for mm in r.get("missing_marks") or []:
+                    lack = [k for k in ("venue", "coin", "qty", "ts_kst", "reason") if mm.get(k) is None]
+                    if "last_mark" not in mm or "last_mark_ts_kst" not in mm:
+                        lack.append("last_mark/last_mark_ts_kst")
+                    elif (mm.get("last_mark") is None) != (mm.get("last_mark_ts_kst") is None):
+                        lack.append("last_mark_ts_kst" if mm.get("last_mark") is not None else "last_mark")
+                    if lack:
+                        errors.append(f"seq {r.get('seq')}: missing_marks 보고 6항목 누락 {lack}")
+                missing_mark_snaps.append({"seq": int(r.get("seq")), "snapshot_kind": r.get("snapshot_kind"),
+                                           "valuation_status": r.get("valuation_status"),
+                                           "missing_marks": r.get("missing_marks")})
             # 원칙 6-2: 청산비용 추정은 원화(현물 KRW · 선물 USDT×환율)이고, 순청산 스냅샷은 equity = 총평가 − 청산비용이다.
             if r.get("exit_cost_est_krw") is not None:
                 exp_exit = snapshot_exit_cost(b, r.get("marks") or {}, fx,
-                                              fee_rates=vk.get("fee_rates"), extra_rate=vk.get("extra_rate"))
+                                              fee_rates=vk.get("fee_rates"), extra_rate=vk.get("extra_rate"),
+                                              reference_marks=vk.get("reference_marks"))
                 if abs(exp_exit - float(r.get("exit_cost_est_krw") or 0.0)) > tol_krw:
                     errors.append(f"seq {r.get('seq')}: 청산비용 추정 재계산 {exp_exit:.4f} ≠ 기록 {r.get('exit_cost_est_krw')}")
                 if vk.get("basis") == "net_liquidation":
                     gross = _snapshot_equity(b, r.get("marks") or {}, fx, basis="mark_to_market",
-                                             fee_rates=vk.get("fee_rates"), extra_rate=vk.get("extra_rate"))
+                                             fee_rates=vk.get("fee_rates"), extra_rate=vk.get("extra_rate"),
+                                             reference_marks=vk.get("reference_marks"))
                     if abs((gross - exp_exit) - eq) > tol_krw:
                         errors.append(f"seq {r.get('seq')}: 순청산 평가 {eq:.4f} ≠ 총평가 {gross:.4f} − 청산비용 {exp_exit:.4f}")
                     if r.get("gross_equity_krw") is not None and abs(gross - float(r.get("gross_equity_krw"))) > tol_krw:
@@ -590,6 +608,8 @@ def audit_rows(rows: list[dict], tol_krw: float = 1.0) -> dict:
             "fx_trade_prior_settled": sorted(fx_trade_prior_settled),
             "provisional_trades_unsettled": sorted(trade_holds.keys()),
             "provisional_trades_unsettled_count": len(trade_holds),
+            "missing_mark_snapshots": missing_mark_snaps,
+            "missing_mark_snapshot_count": len(missing_mark_snaps),
             "final_venues": venues, "final_positions": list(positions.keys()),
             "final_equity": round(_snapshot_equity({"venues": venues, "positions": positions, "transit": transit},
                                                    {}, 0.0), 4)}

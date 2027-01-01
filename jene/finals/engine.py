@@ -54,6 +54,7 @@ from core import (  # noqa: E402
     FX_PRIOR_POLICY, FX_PRIOR_SLOTS, FX_PLACEHOLDER_SLOT, FX_TRADE_SETTLEMENT, trade_fx_krw_exposure,
     is_prior_fx, resolve_withdrawal_fee, set_clock as set_core_clock, clock_ms as core_clock_ms,
     get_clock as get_core_clock, clock_injected as core_clock_injected, _trade_fx_fields,
+    VALUATION_STATUS_PROVISIONAL_MARK_HOLD,
 )
 import strategy as st  # noqa: E402
 from market import FinalsMarket  # noqa: E402
@@ -178,6 +179,164 @@ def _coinone_ticker_safe(md, market: str):
     except Exception:  # noqa: BLE001
         return None
     return t if isinstance(t, dict) else None
+
+
+# --------------------------------------------------------------------------
+# 2027-01-02 07:45 KST 주최자 확정 규칙 — 호가 누락 0원 평가 방지 안전장치
+#   1) 보유 현물 호가 조회 실패 시 짧은 재시도(2~3회) → 웹 시세(티커) 대체로 최대한 산출
+#   2) 그래도 못 읽은 코인은 0원으로 확정하지 않고 그 시각 평가금액을 확정 보류(PROVISIONAL_MARK_HOLD)
+#   3) 주최자 보고 6항목(거래소·코인·수량·시각·실패 이유·마지막 호가와 그 시각)을 남긴다
+#   4) 주최자 회신은 원장에 '주최자 회신' 항목으로 적는다(수동 기록: type=organizer_reply)
+# --------------------------------------------------------------------------
+MARK_RETRY_ATTEMPTS = 3
+MARK_RETRY_BACKOFF_S = 0.2
+MARK_TICKER_FALLBACK_ATTEMPTS = 2
+
+
+def _mark_guard_ctx(book: Book | None) -> dict:
+    """이번 회차의 참고 호가(직전 확인 호가)·실패 사유·중복 알림 방지 상태."""
+    if book is None:
+        return {"reference_marks": {}, "mark_failures": {}, "alerted": set()}
+    ctx = getattr(book, "valuation_context", None)
+    if not isinstance(ctx, dict):
+        ctx = {}
+        book.valuation_context = ctx
+    ctx.setdefault("reference_marks", {})
+    ctx.setdefault("mark_failures", {})
+    ctx.setdefault("alerted", set())
+    return ctx
+
+
+def _mark_guard_init(book: Book, state: dict, now: datetime) -> dict:
+    """회차 시작: 지난 회차까지 마지막으로 읽은 호가(state.last_marks)를 참고 호가로 올린다."""
+    lm = state.get("last_marks")
+    if not isinstance(lm, dict):
+        lm = {}
+        state["last_marks"] = lm
+    ctx = {"reference_marks": copy.deepcopy(lm), "mark_failures": {}, "alerted": set(), "now": now}
+    book.valuation_context = ctx
+    return ctx
+
+
+def _record_mark_ok(book: Book | None, state: dict | None, venue: str, coin: str, price: float,
+                    source: str, now: datetime) -> None:
+    """실제로 읽은 호가·시세를 참고 호가(마지막 확인 호가)로 기록하고 실패 사유를 지운다."""
+    px = float(price)
+    if not (px > 0):
+        return
+    entry = {"price": px, "source": source, "ts_ms": ts_ms(now), "ts_kst": iso_kst(now)}
+    ctx = _mark_guard_ctx(book)
+    ctx["reference_marks"][f"{venue}:{coin}"] = entry
+    ctx["mark_failures"].pop(f"{venue}:{coin}", None)
+    if state is not None:
+        state.setdefault("last_marks", {})[f"{venue}:{coin}"] = entry
+
+
+def _record_mark_fail(book: Book | None, state: dict | None, venue: str, coin: str, reason: str | None,
+                      attempts: int | None = None) -> None:
+    """호가를 끝내 못 읽은 종목 — 실패 이유를 남기고 직전 확인 호가를 참고값 전용으로 보존한다."""
+    key = f"{venue}:{coin}"
+    ctx = _mark_guard_ctx(book)
+    ref = ctx["reference_marks"].get(key)
+    if ref is None and state is not None:
+        ref = (state.get("last_marks") or {}).get(key)
+    prev = ctx["mark_failures"].get(key) or {}
+    if prev.get("reason") and (not reason or reason == "SPOT_QUOTE_AND_TICKER_UNAVAILABLE"):
+        # 이미 상세 실패 사유(재시도·티커 대체 실패)가 있으면 일반 사유로 덮어쓰지 않는다.
+        reason = prev.get("reason")
+        if attempts is None:
+            attempts = prev.get("attempts")
+    ctx["mark_failures"][key] = {"reason": reason or "MARK_NOT_AVAILABLE", "attempts": attempts,
+                                 "last_mark": copy.deepcopy(ref) if ref else None}
+    if ref is not None:
+        ctx["reference_marks"].setdefault(key, ref)
+
+
+def _spot_mark_with_retry(md, venue: str, market: str, book: Book | None = None,
+                          now: datetime | None = None, attempts: int = MARK_RETRY_ATTEMPTS,
+                          backoff_s: float = MARK_RETRY_BACKOFF_S, ticker_hint: float | None = None,
+                          sleep=None) -> dict:
+    """보유 현물 평가용 시세 — 호가 조회를 짧게 재시도(기본 3회, 지수 백오프)하고
+    그래도 못 읽으면 웹 시세(티커 마지막 체결가)로 대체한다. 끝까지 못 읽으면 price=None + 실패 이유.
+
+    반환: {"price": float|None, "source": str|None, "quote": quote|None, "reason": str|None, "attempts": int}
+    """
+    _sleep = time.sleep if sleep is None else sleep
+    last_reason: str | None = None
+    used = 0
+    n_try = max(1, int(attempts or 1))
+    for i in range(n_try):
+        used += 1
+        try:
+            if venue == "coinone":
+                fn = getattr(md, "coinone_orderbook", None)
+                q = fn(market) if fn is not None else None
+            else:
+                q = (md.upbit_quotes([market]) or {}).get(market)
+            if isinstance(q, dict) and q.get("bids"):
+                return {"price": float(q["bids"][0][0]), "source": f"{venue}_orderbook", "quote": q,
+                        "reason": None, "attempts": used}
+            last_reason = "EMPTY_ORDERBOOK"
+        except Exception as e:  # noqa: BLE001
+            last_reason = f"{type(e).__name__}: {e}"
+        if i < n_try - 1:
+            try:
+                _sleep(float(backoff_s) * (2 ** i))
+            except Exception:  # noqa: BLE001
+                pass
+    # 웹 시세 대체 — 이미 읽어 둔 티커가 있으면 그것을, 없으면 티커를 다시 조회한다(짧은 재시도)
+    for i in range(MARK_TICKER_FALLBACK_ATTEMPTS):
+        used += 1
+        try:
+            if ticker_hint is not None and float(ticker_hint) > 0:
+                px = float(ticker_hint)
+            elif venue == "coinone":
+                fn = getattr(md, "coinone_ticker", None)
+                t = fn(market) if fn is not None else None
+                px = float(t.get("last") or 0.0) if isinstance(t, dict) else 0.0
+            else:
+                t = (md.tickers([market]) or {}).get(market)
+                px = float(t.get("trade_price") or 0.0) if isinstance(t, dict) else 0.0
+            if px > 0:
+                return {"price": px, "source": f"{venue}_ticker_fallback", "quote": None,
+                        "reason": None, "attempts": used}
+            last_reason = ((last_reason + " | ") if last_reason else "") + "TICKER_FALLBACK_EMPTY"
+        except Exception as e:  # noqa: BLE001
+            last_reason = ((last_reason + " | ") if last_reason else "") + f"TICKER_FALLBACK_FAILED: {type(e).__name__}: {e}"
+        if i < MARK_TICKER_FALLBACK_ATTEMPTS - 1:
+            try:
+                _sleep(float(backoff_s))
+            except Exception:  # noqa: BLE001
+                pass
+    return {"price": None, "source": None, "quote": None,
+            "reason": last_reason or "MARK_NOT_AVAILABLE", "attempts": used}
+
+
+def _emit_missing_mark_alerts(book: Book, state: dict, now: datetime, marks: dict, fx_info) -> list[dict]:
+    """호가 누락으로 확정 보류된 보유 현물이 있으면 주최자 보고 6항목을 원장 event·stderr·상태에 남긴다."""
+    val = book.valuation(marks, fx_info, now=now)
+    missing = val.get("missing_marks") or []
+    state["mark_holds"] = [dict(mm) for mm in missing]
+    if not missing:
+        return []
+    ctx = _mark_guard_ctx(book)
+    alerted = ctx.setdefault("alerted", set())
+    for mm in missing:
+        key = f"{mm.get('venue')}:{mm.get('coin')}"
+        if key in alerted:
+            continue
+        alerted.add(key)
+        _event(book, now, "MARK_MISSING_HOLD",
+               f"보유 현물 {mm.get('venue')} {mm.get('coin')} {mm.get('qty')}개 시세 누락({mm.get('reason')}) — "
+               f"0원으로 확정하지 않고 평가 보류({VALUATION_STATUS_PROVISIONAL_MARK_HOLD}). 주최자 보고 6항목: "
+               f"거래소 {mm.get('venue')} · 코인 {mm.get('coin')} · 수량 {mm.get('qty')} · 시각 {mm.get('ts_kst')} · "
+               f"실패 이유 {mm.get('reason')} · 마지막 호가 {mm.get('last_mark')} ({mm.get('last_mark_ts_kst')})",
+               **{k: mm.get(k) for k in ("venue", "coin", "qty", "ts_kst", "ts_ms", "reason", "last_mark",
+                                         "last_mark_ts_kst", "last_mark_ts_ms", "last_mark_source", "attempts")})
+        print(f"[WARN][MARK_MISSING_HOLD] 거래소={mm.get('venue')} 코인={mm.get('coin')} 수량={mm.get('qty')} "
+              f"시각={mm.get('ts_kst')} 실패이유={mm.get('reason')} "
+              f"마지막호가={mm.get('last_mark')} ({mm.get('last_mark_ts_kst')}) — 확정 보류", file=sys.stderr)
+    return missing
 
 
 def _entry_guard_ok(cfg: dict, kind: str) -> tuple[bool, str]:
@@ -2123,13 +2282,22 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
         t = tickers.get(market) if venue == "upbit" else _coinone_ticker_safe(md, market)
         if t:
             px = float(t["trade_price"] if venue == "upbit" else t.get("last", bid or 0.0))
+            mark_ok, mark_source = True, ("upbit_ticker" if venue == "upbit" else "coinone_ticker")
         elif bid is not None:
             # Fix B: v1/ticker 조회 실패 시 종목별 호가 최우선 매수호가로 대체(가격을 지어내지 않음)
             px = float(bid)
+            mark_ok, mark_source = True, f"{venue}_orderbook"
         else:
             px = float(pos.get("last_price", pos["entry_price"]))
+            mark_ok, mark_source = False, "last_price_only"
         pos["last_price"] = px
-        marks[f"{venue}:{coin}"] = float(bid) if bid else px
+        # 2027-01-02: 호가·티커를 읽었으면 그 값을 mark 로, 끝내 못 읽었으면 직전 last_price 를 mark 로 넣지 않고
+        # 참고 호가(직전 확인 시세)로만 남겨 확정 보류하게 한다(0원 평가 금지).
+        if mark_ok:
+            marks[f"{venue}:{coin}"] = float(bid) if bid else px
+            _record_mark_ok(book, state, venue, coin, marks[f"{venue}:{coin}"], mark_source, now)
+        else:
+            _record_mark_fail(book, state, venue, coin, "SPOT_QUOTE_AND_TICKER_UNAVAILABLE")
 
         if regime.get("regime") == "CRASH" and rk.get("crash_liquidate", True):
             _sell(pos, pos["qty"], "BTC_CRASH_GUARD", note="BTC 급락 국면 방어 청산")
@@ -2570,6 +2738,8 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         state["spot_positions"].append(pos)
         held.add(m)
         marks[f"{venue}:{cand['coin']}"] = float(q["bids"][0][0]) if q.get("bids") else ask1
+        _record_mark_ok(book, state, venue, cand["coin"], marks[f"{venue}:{cand['coin']}"],
+                        f"{venue}_orderbook", now)
         _snap(book, "FILL", now, marks, sfx, note=f"현물 진입 {m} score {cand['score']}" + (" [coinone]" if venue == "coinone" else ""))
     return done
 
@@ -3139,6 +3309,8 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
     state, book, ledger = open_round(cfg, round_no, paths, now, fx_primary)
     if dry:
         ledger.path = None
+    # 2027-01-02: 호가 누락 0원 평가 방지 — 지난 회차 마지막 호가를 참고값 전용으로 올리고 호가 실패 사유를 추적한다.
+    _mark_guard_init(book, state, now)
 
     # ---- 감사 2a·3e: 원장과 상태 정합성 복구(원장 줄 추가 뒤 상태 저장 전에 강제 종료된 경우) ----
     if not dry:
@@ -3302,33 +3474,50 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
     # 보유 현물·선물의 호가·시세 먼저
     for pos in state["spot_positions"]:
         m = pos["market"]
-        if pos.get("venue", "upbit") == "coinone":
+        venue_p = pos.get("venue", "upbit")
+        if venue_p == "coinone":
             # v1.5: 코인원 보유 마크 — 코인원 티커 마지막 체결가(없으면 아래 호가 bid 로 대체)
             tco = _coinone_ticker_safe(md, m)
             if tco and tco.get("last"):
                 marks[f"coinone:{pos['coin']}"] = float(tco["last"])
+                _record_mark_ok(book, state, "coinone", pos["coin"], float(tco["last"]), "coinone_ticker", now)
             continue
         t = tickers.get(m)
         if t:
             marks[f"upbit:{pos['coin']}"] = float(t["trade_price"])
+            _record_mark_ok(book, state, "upbit", pos["coin"], float(t["trade_price"]), "upbit_ticker", now)
     up_spot = [p for p in state["spot_positions"] if p.get("venue", "upbit") == "upbit"]
     co_spot = [p for p in state["spot_positions"] if p.get("venue", "upbit") == "coinone"]
-    if up_spot:
-        # 감사 2b: 한 종목 호가 조회 실패가 회차 전체를 멈추지 않게 종목별로 격리한다.
-        # 원칙 6-2: 현물 평가는 최우선 매수호가(bid) 기준 — 호가가 있으면 marks 를 bid 로 바꾼다.
-        up_q0 = _upbit_quotes_safe(md, [p["market"] for p in up_spot], book, now)
-        coin_by_market = {p["market"]: p["coin"] for p in up_spot}
-        for m, q in up_q0.items():
-            qs.put(q)
-            if q.get("bids"):
-                marks[f"upbit:{coin_by_market.get(m, m.split('-')[-1])}"] = float(q["bids"][0][0])
+    # 감사 2b: 한 종목 호가 조회 실패가 회차 전체를 멈추지 않게 종목별로 격리한다.
+    # 원칙 6-2: 현물 평가는 최우선 매수호가(bid) 기준 — 호가가 있으면 marks 를 bid 로 바꾼다.
+    # 2027-01-02: 호가 실패 시 짧게 재시도(3회) → 웹 시세(티커) 대체. 끝까지 못 읽은 코인만 missing_marks 로 남긴다.
+    for p in up_spot:
+        m, coin = p["market"], p["coin"]
+        res = _spot_mark_with_retry(md, "upbit", m, book=book, now=now,
+                                    ticker_hint=marks.get(f"upbit:{coin}"))
+        if res.get("quote"):
+            qs.put(res["quote"])
+        if res.get("price") is not None:
+            marks[f"upbit:{coin}"] = float(res["price"])
+            _record_mark_ok(book, state, "upbit", coin, float(res["price"]),
+                            res.get("source") or "upbit_orderbook", now)
+        else:
+            _record_mark_fail(book, state, "upbit", coin, res.get("reason"), res.get("attempts"))
     for p in co_spot:
         # v1.5: 코인원 보유 현물 평가 마크 = 코인원 최우선 매수호가(bid1)
-        q = _coinone_quote_safe(md, p["market"], book, now)
-        if q:
-            qs.put(q)
-            if q.get("bids"):
-                marks[f"coinone:{p['coin']}"] = float(q["bids"][0][0])
+        m, coin = p["market"], p["coin"]
+        res = _spot_mark_with_retry(md, "coinone", m, book=book, now=now,
+                                    ticker_hint=marks.get(f"coinone:{coin}"))
+        if res.get("quote"):
+            qs.put(res["quote"])
+        if res.get("price") is not None:
+            marks[f"coinone:{coin}"] = float(res["price"])
+            _record_mark_ok(book, state, "coinone", coin, float(res["price"]),
+                            res.get("source") or "coinone_orderbook", now)
+        else:
+            _record_mark_fail(book, state, "coinone", coin, res.get("reason"), res.get("attempts"))
+    # 호가 누락으로 확정 보류된 보유 현물이 있으면 주최자 보고 6항목을 남긴다(0원 평가 금지).
+    _emit_missing_mark_alerts(book, state, now, marks, val_fx)
 
     # 평가할 때만 5분 예외: 원래 분봉 미확보 → 현재 시세(marks)로 잠정 스냅샷을 append하고 보류 등록(비차단)
     if prov_for_eval is not None:
@@ -3341,18 +3530,31 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
         # 원칙 6-2: END 스냅샷도 현물은 최우선 매수호가(bid) 기준 — 호가를 받아 marks 를 bid 로 맞춘다(감사 2b 격리)
         if state["spot_positions"]:
             up_e = [p for p in state["spot_positions"] if p.get("venue", "upbit") == "upbit"]
-            up_qe = _upbit_quotes_safe(md, [p["market"] for p in up_e], book, now) if up_e else {}
-            coin_by_market_e = {p["market"]: p["coin"] for p in up_e}
-            for m, q in up_qe.items():
-                qs.put(q)
-                if q.get("bids"):
-                    marks[f"upbit:{coin_by_market_e.get(m, m.split('-')[-1])}"] = float(q["bids"][0][0])
+            for p in up_e:
+                m, coin = p["market"], p["coin"]
+                res = _spot_mark_with_retry(md, "upbit", m, book=book, now=now,
+                                            ticker_hint=marks.get(f"upbit:{coin}"))
+                if res.get("quote"):
+                    qs.put(res["quote"])
+                if res.get("price") is not None:
+                    marks[f"upbit:{coin}"] = float(res["price"])
+                    _record_mark_ok(book, state, "upbit", coin, float(res["price"]),
+                                    res.get("source") or "upbit_orderbook", now)
+                else:
+                    _record_mark_fail(book, state, "upbit", coin, res.get("reason"), res.get("attempts"))
             for p in [x for x in state["spot_positions"] if x.get("venue", "upbit") == "coinone"]:
-                q = _coinone_quote_safe(md, p["market"], book, now)
-                if q:
-                    qs.put(q)
-                    if q.get("bids"):
-                        marks[f"coinone:{p['coin']}"] = float(q["bids"][0][0])
+                m, coin = p["market"], p["coin"]
+                res = _spot_mark_with_retry(md, "coinone", m, book=book, now=now,
+                                            ticker_hint=marks.get(f"coinone:{coin}"))
+                if res.get("quote"):
+                    qs.put(res["quote"])
+                if res.get("price") is not None:
+                    marks[f"coinone:{coin}"] = float(res["price"])
+                    _record_mark_ok(book, state, "coinone", coin, float(res["price"]),
+                                    res.get("source") or "coinone_orderbook", now)
+                else:
+                    _record_mark_fail(book, state, "coinone", coin, res.get("reason"), res.get("attempts"))
+            _emit_missing_mark_alerts(book, state, now, marks, val_fx)
         for key, pos in book.state["positions"].items():
             try:
                 mk = md.okx_mark_price(pos["inst_id"])
@@ -3400,6 +3602,8 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
     done: list[dict] = []
     done += _manage_perps(cfg, md, book, state, now, trade_fx, marks, qs, eval_fx=val_fx, clock=clock)
     done += _manage_spots(cfg, md, book, state, now, trade_fx, marks, qs, tickers, regime, eval_fx=val_fx, clock=clock)
+    # 보유 현물 시세를 끝내 못 읽었으면 0원 평가 대신 확정 보류로 남기고 주최자 보고 6항목을 기록한다.
+    _emit_missing_mark_alerts(book, state, now, marks, val_fx)
 
     # ---- 3. 후보 스캔 (VPD 스캔 신선도 가중치 — VPD 가중치 0%라 프로파일 무관 동일) ----
     vpd = prelim.load_vpd(cfg)
@@ -3526,7 +3730,10 @@ def _write_outputs(cfg: dict, paths: dict, state: dict, book: Book, ledger: Ledg
     state["last_valuation"] = {"ts_kst": iso_kst(now), "equity_krw": round(eq, 2), "cum_return_pct": round(cum, 3),
                                "drawdown_pct": round(dd, 4), "mdd_pct": round(float(book.state.get("mdd_pct", 0.0)), 4),
                                "fx_krw": float(fx_info["fx_krw"]), "fx_status": fx_info.get("fx_status"),
-                               "fx_ref_ms": fx_info.get("fx_ref_ms"), "fx_recv_ms": fx_info.get("fx_recv_ms")}
+                               "fx_ref_ms": fx_info.get("fx_ref_ms"), "fx_recv_ms": fx_info.get("fx_recv_ms"),
+                               "valuation_status": val.get("valuation_status"),
+                               "valuation_official": bool(val.get("valuation_official", True)),
+                               "missing_marks": val.get("missing_marks") or []}
     equity_row = {
         "ts_kst": iso_kst(now), "equity_krw": round(eq, 2),
         "cash_krw": round(sum(book.asset_balance(v, "KRW") for v in VENUES), 2),
@@ -3612,6 +3819,11 @@ def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: di
         f"- USDT/KRW {fx_info.get('fx_krw')} ({fx_info.get('fx_source') or fx_info.get('source')}, 봉 {fx_info.get('candle_kst')}, 상태 {fx_info.get('fx_status')}, 수신 {fx_info.get('fx_recv_ms')})",
         f"- 원장 {len(ledger.rows)}줄 · 누적 수수료 {book.state['totals']['fees_krw'] + book.state['totals']['fees_usdt'] * float(fx_info['fx_krw']):,.0f}원 · 추가 비용 {book.state['totals']['extra_krw'] + book.state['totals']['extra_usdt'] * float(fx_info['fx_krw']):,.0f}원",
         f"- 상태 {meta['status']} · 실행 {meta.get('runs', 0)}회 · 이익락 {meta.get('round_lock')}",
+        *([] if not (val.get("missing_marks") or []) else
+          [f"- ⚠️ 호가 누락으로 평가 확정 보류({val.get('valuation_status')}) {len(val.get('missing_marks') or [])}건 — "
+           + " ; ".join(f"거래소 {m.get('venue')} · 코인 {m.get('coin')} · 수량 {m.get('qty')} · 시각 {m.get('ts_kst')} · "
+                        f"실패 이유 {m.get('reason')} · 마지막 호가 {m.get('last_mark')} ({m.get('last_mark_ts_kst')})"
+                        for m in (val.get("missing_marks") or []))]),
         _whale_flow_brief_line(state),
         "",
         "## 거래소별 잔고",

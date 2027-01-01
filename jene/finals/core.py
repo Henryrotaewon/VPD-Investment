@@ -570,22 +570,85 @@ def valuation_fee_map(fee_rates: dict | None = None) -> dict:
     return m
 
 
+# --------------------------------------------------------------------------
+# 2027-01-02 07:45 KST 주최자 확정 규칙 — 호가 누락 시 현물을 0원으로 평가하지 않는다
+#   1) 호가를 못 읽어 0원이 되는 것은 진짜 0원이 아니므로 원장·성적표 기록 전에 여러 번 재시도·웹 시세 대체로 최대한 산출
+#   2) 재시도와 웹 화면으로도 못 읽은 코인이 있으면 그 시각의 평가금액을 확정하지 않는다(PROVISIONAL_MARK_HOLD)
+#   3) 주최자에게 알릴 6항목: 거래소·코인·수량·시각·실패 이유·마지막으로 읽은 호가와 그 시각
+#   4) 주최자 회신은 원장에 '주최자 회신' 항목으로 적어 반영한다(수동 기록)
+# --------------------------------------------------------------------------
+VALUATION_STATUS_OFFICIAL = "OFFICIAL"
+VALUATION_STATUS_PROVISIONAL_MARK_HOLD = "PROVISIONAL_MARK_HOLD"
+
+
+def _ref_mark_price(ref) -> float | None:
+    """참고 호가(직전 확인 호가)에서 가격만 꺼낸다 — 숫자 또는 {"price": ...} 딕셔너리."""
+    if ref is None:
+        return None
+    if isinstance(ref, dict):
+        for k in ("price", "mark", "last_mark"):
+            if ref.get(k) is not None:
+                try:
+                    px = float(ref[k])
+                except (TypeError, ValueError):
+                    return None
+                return px if px > 0 else None
+        return None
+    try:
+        px = float(ref)
+    except (TypeError, ValueError):
+        return None
+    return px if px > 0 else None
+
+
+def _ref_mark_meta(key: str, ref) -> dict | None:
+    """참고 호가를 '참고값 전용' 메타로 정리한다(확정 호가가 아니다)."""
+    px = _ref_mark_price(ref)
+    if px is None:
+        return None
+    d = ref if isinstance(ref, dict) else {}
+    return {"key": key, "price": px, "ts_ms": d.get("ts_ms"), "ts_kst": d.get("ts_kst"),
+            "source": d.get("source") or "last_mark", "reference_only": True}
+
+
+def missing_mark_alert(venue: str, coin: str, qty: float, now, reason: str | None,
+                       last_mark=None, attempts: int | None = None) -> dict:
+    """주최자에게 알릴 6항목(거래소·코인·수량·시각·실패 이유·마지막으로 읽은 호가와 그 시각)."""
+    now_ms = ts_ms(now) if now is not None else None
+    now_kst = iso_kst(now) if now is not None else None
+    meta = _ref_mark_meta(f"{venue}:{coin}", last_mark)
+    return {
+        "venue": venue, "coin": coin, "qty": float(qty),
+        "ts_kst": now_kst, "ts_ms": now_ms,
+        "reason": reason or "MARK_NOT_AVAILABLE",
+        "last_mark": meta["price"] if meta else None,
+        "last_mark_ts_kst": meta.get("ts_kst") if meta else None,
+        "last_mark_ts_ms": meta.get("ts_ms") if meta else None,
+        "last_mark_source": meta.get("source") if meta else None,
+        "attempts": attempts,
+    }
+
+
 def snapshot_exit_cost(balances: dict, marks: dict, fx: float, fee_rates: dict | None = None,
-                       extra_rate: float | None = EXTRA_RATE) -> float:
+                       extra_rate: float | None = EXTRA_RATE, reference_marks: dict | None = None) -> float:
     """'지금 모두 청산할 때' 비용(수수료 + 추가 비용) 추정을 **원화**로 계산한다 (원칙 6-2).
 
     - 현물: 수량 × 시세(매수호가) × (거래소 편도 수수료율 + 편도 추가비용률)  [KRW]
     - 선물: 코인 수량 × 표시가격(USDT) × (OKX 편도 수수료율 + 편도 추가비용률) × 환율  [KRW]
+    현물 marks 가 없으면 reference_marks(참고 호가 전용)로만 잠정 계산한다 — 0원 고정 금지(2027-01-02).
     """
     fr = valuation_fee_map(fee_rates)
     ex = EXTRA_RATE if extra_rate is None else float(extra_rate)
+    refs = reference_marks or {}
     total = 0.0
     for v, b in (balances.get("venues") or {}).items():
         r = float(fr.get(v, 0.0)) + ex
         for coin, q in (b.get("coins") or {}).items():
             if abs(float(q)) <= 0:
                 continue
-            mk = marks.get(f"{v}:{coin}", marks.get(coin, 0.0))
+            mk = marks.get(f"{v}:{coin}", marks.get(coin))
+            if mk is None:
+                mk = _ref_mark_price(refs.get(f"{v}:{coin}", refs.get(coin))) or 0.0
             total += float(q) * float(mk) * r
     for key, p in (balances.get("positions") or {}).items():
         venue = key.split(":", 1)[0] if ":" in key else "okx"
@@ -599,32 +662,38 @@ def snapshot_exit_cost(balances: dict, marks: dict, fx: float, fee_rates: dict |
 
 
 def snap_valuation_kwargs(row: dict | None) -> dict:
-    """스냅샷 줄에 기록된 평가 기준(valuation_basis·fee_rates·extra_rate)을 snapshot_equity 인자로 돌려준다.
+    """스냅샷 줄에 기록된 평가 기준(valuation_basis·fee_rates·extra_rate·reference_marks)을 snapshot_equity 인자로 돌려준다.
     기준 표시가 없는 구버전 줄·공통시험 줄은 mark_to_market(비용 미차감)으로 본다."""
     row = row or {}
     return {"basis": row.get("valuation_basis") or "mark_to_market",
             "fee_rates": row.get("valuation_fee_rates"),
-            "extra_rate": row.get("valuation_extra_rate")}
+            "extra_rate": row.get("valuation_extra_rate"),
+            "reference_marks": row.get("reference_marks") or None}
 
 
 def snapshot_equity(balances: dict, marks: dict, fx: float, basis: str = "mark_to_market",
-                    fee_rates: dict | None = None, extra_rate: float | None = None) -> float:
+                    fee_rates: dict | None = None, extra_rate: float | None = None,
+                    reference_marks: dict | None = None) -> float:
     """저장된 스냅샷 잔고(balances)·시세(marks)·환율(fx)만으로 평가금액을 다시 계산한다.
     audit.py 의 재계산과 Book.settle_fx_hold(잠정 스냅샷 정산)가 같은 식을 쓴다.
 
     basis='net_liquidation' 이면 원칙 6-2 의 순청산 평가금액(현물: 매수호가 − 수수료 − 추가비용,
     선물: (증거금+미실현+펀딩)×환율 − 청산 수수료·추가비용(원화 환산))을 돌려준다.
     basis='mark_to_market'(기본·구버전·공통시험)은 비용을 차감하지 않는다.
+    현물 marks 가 없으면 reference_marks(참고 호가 전용)로만 잠정 계산한다 — 0원 고정 금지(2027-01-02).
     """
     fr = valuation_fee_map(fee_rates)
     ex = EXTRA_RATE if extra_rate is None else float(extra_rate)
+    refs = reference_marks or {}
     net = (basis == "net_liquidation")
     total = 0.0
     for v, b in (balances.get("venues") or {}).items():
         total += float(b["KRW"]) + float(b["USDT"]) * fx
         rate = float(fr.get(v, 0.0)) + ex
         for coin, q in (b.get("coins") or {}).items():
-            mk = marks.get(f"{v}:{coin}", marks.get(coin, 0.0))
+            mk = marks.get(f"{v}:{coin}", marks.get(coin))
+            if mk is None:
+                mk = _ref_mark_price(refs.get(f"{v}:{coin}", refs.get(coin))) or 0.0
             val = float(q) * float(mk)
             if net:
                 val -= val * rate
@@ -1195,7 +1264,8 @@ class Book:
         return out
 
     # ---------- 7. 평가 ----------
-    def valuation(self, marks: dict, fx_info) -> dict:
+    def valuation(self, marks: dict, fx_info, now=None, reference_marks: dict | None = None,
+                  mark_failures: dict | None = None) -> dict:
         """평가금액 = Σ거래소 현금 + Σ현물 + Σ선물(증거금+미실현+펀딩누계)×환율 + 전송중(한 번만).
 
         net_liquidation=True(본선 엔진) 이면 원칙 6-2 의 **순청산 평가금액**을 equity_krw 로 돌려준다:
@@ -1205,11 +1275,27 @@ class Book:
 
         marks: {"upbit:BTC": KRW가격, "okx:BTC-USDT-SWAP": USDT 표시가격}
                또는 {"BTC": KRW가격, "BTC-USDT-SWAP": USDT가격}. 없으면 취득단가로 대체.
+
+        2027-01-02 07:45 KST 주최자 확정 규칙 — 호가 누락 현물을 0원으로 평가하지 않는다:
+        보유 현물의 mark 가 없으면 0.0 으로 폴백하지 않고, 직전에 확인한 호가(reference_marks·last_mark)를
+        **참고값 전용**으로만 써서 잠정 평가하고, missing_marks 에 주최자 보고 6항목(거래소·코인·수량·시각·
+        실패 이유·마지막으로 읽은 호가와 그 시각)을 남기며 valuation_provisional=True / valuation_official=False
+        (valuation_status=PROVISIONAL_MARK_HOLD)로 확정 보류한다. 참고 호가조차 없으면 그 코인은 금액에 넣지 않고
+        (0원 확정이 아니다) 잠정 보류로 표시한다. 정상 marks 만 있으면 기존 계산과 100% 동일하다.
         """
+        ctx = getattr(self, "valuation_context", None) or {}
+        if reference_marks is None:
+            reference_marks = ctx.get("reference_marks") or {}
+        if mark_failures is None:
+            mark_failures = ctx.get("mark_failures") or {}
+        if now is None:
+            now = ctx.get("now")
         fx = self._fx(fx_info)
         net = self.net_liquidation
         venues_val: dict[str, float] = {}
         coin_detail: list[dict] = []
+        missing_marks: list[dict] = []
+        reference_used: dict[str, dict] = {}
         total = 0.0
         exit_cost = 0.0
         for v in VENUES:
@@ -1222,14 +1308,34 @@ class Book:
                 mk = marks.get(f"{v}:{coin}")
                 if mk is None and v == "upbit":
                     mk = marks.get(coin)
+                mark_source = "mark"
                 if mk is None:
-                    mk = 0.0
-                gross = float(qty) * float(mk)
+                    # 2027-01-02: 호가 누락을 0.0 으로 폴백하지 않는다 — 참고 호가만 잠정 표시 + 확정 보류.
+                    ref = reference_marks.get(f"{v}:{coin}")
+                    if ref is None and v == "upbit":
+                        ref = reference_marks.get(coin)
+                    fail = mark_failures.get(f"{v}:{coin}") or {}
+                    missing_marks.append(missing_mark_alert(
+                        v, coin, float(qty), now, fail.get("reason") or "MARK_NOT_AVAILABLE",
+                        last_mark=ref, attempts=fail.get("attempts")))
+                    ref_px = _ref_mark_price(ref)
+                    if ref_px is not None:
+                        mk = ref_px
+                        mark_source = "reference_only"
+                        meta = _ref_mark_meta(f"{v}:{coin}", ref)
+                        if meta is not None:
+                            reference_used[f"{v}:{coin}"] = meta
+                    else:
+                        mk = None
+                        mark_source = "missing"
+                gross = float(qty) * float(mk) if mk is not None else 0.0
                 ex = gross * rate_v
                 val = gross - ex if net else gross
                 exit_cost += ex
                 v_krw += val
-                coin_detail.append({"venue": v, "coin": coin, "qty": float(qty), "mark": float(mk),
+                coin_detail.append({"venue": v, "coin": coin, "qty": float(qty),
+                                    "mark": float(mk) if mk is not None else None,
+                                    "mark_source": mark_source,
                                     "gross_value_krw": gross, "exit_cost_krw": ex, "value_krw": val})
             venues_val[v] = v_krw
             total += v_krw
@@ -1266,9 +1372,14 @@ class Book:
             else:
                 transit_val += float(t["amount"]) * float(marks.get(t["asset"], 0.0))
         total += pos_val + transit_val
+        provisional = bool(missing_marks)
         return {"equity_krw": total, "gross_equity_krw": total + exit_cost if net else total,
                 "exit_cost_est_krw": exit_cost,
                 "valuation_basis": "net_liquidation" if net else "mark_to_market",
+                "valuation_status": (VALUATION_STATUS_PROVISIONAL_MARK_HOLD if provisional
+                                     else VALUATION_STATUS_OFFICIAL),
+                "valuation_official": not provisional, "valuation_provisional": provisional,
+                "missing_marks": missing_marks, "reference_marks": reference_used,
                 "venues_krw": venues_val, "positions_krw": pos_val,
                 "transit_krw": transit_val, "coins": coin_detail, "positions": pos_detail, "fx_krw": fx}
 
@@ -1321,7 +1432,7 @@ class Book:
         모든 fx_status(FINAL·PROVISIONAL·PENDING_HOLD)의 평가금액이 순위용 MDD 사슬에 들어간다
         (official_mdd_included=True). 잠정 스냅샷의 환율 자리값은 직전 FINAL 환율(없으면 0)이다.
         """
-        val = self.valuation(marks, fx_info)
+        val = self.valuation(marks, fx_info, now=now)
         eq = float(val["equity_krw"])
         exit_cost = float(val.get("exit_cost_est_krw") or 0.0)
         gross_eq = float(val.get("gross_equity_krw", eq))
@@ -1343,6 +1454,14 @@ class Book:
                           "valuation_extra_rate": float(self.extra_rate),
                           "gross_equity_krw": round(gross_eq, 6)}
         liq_equity = eq if self.net_liquidation else (eq - exit_cost)
+        # 2027-01-02: 호가 누락 현물은 참고 호가로만 잠정 평가하고 '확정'으로 기록하지 않는다.
+        # 정상 스냅샷에는 이 필드를 붙이지 않는다(기존 원장 스키마·계산 100% 동일).
+        mark_guard: dict = {}
+        if val.get("missing_marks"):
+            mark_guard = {"valuation_status": val.get("valuation_status"),
+                          "valuation_official": False, "valuation_provisional": True,
+                          "missing_marks": val.get("missing_marks") or [],
+                          "reference_marks": val.get("reference_marks") or {}}
         row = self._row(
             "snapshot", now, snapshot_kind=kind, scheduled_kst=scheduled_kst,
             fx_krw=meta.get("fx_krw"), fx_source=meta.get("fx_source") or meta.get("source"),
@@ -1361,7 +1480,7 @@ class Book:
             exit_cost_est_krw=round(exit_cost, 6), liquidation_equity_krw=round(liq_equity, 6),
             peak_equity_krw=round(peak, 6), drawdown_pct=round(dd, 6), mdd_pct=round(mdd, 6),
             marks=copy.deepcopy(marks), balances=self.balances_view(), note=note,
-            **net_kwargs, **(extra or {}))
+            **net_kwargs, **mark_guard, **(extra or {}))
         return row
 
     def settle_fx_hold(self, target_seq: int, now: datetime | str, fx_info: dict, note: str = "") -> dict:
@@ -1703,6 +1822,7 @@ __all__ = [
     "FX_PRIOR_SLOTS", "FX_PRIOR_POLICY", "is_prior_fx",
     "fx_eval_window_end_ms", "validate_trade_fx", "snapshot_equity", "snapshot_exit_cost",
     "valuation_fee_map", "snap_valuation_kwargs", "arb_pair_check",
+    "VALUATION_STATUS_OFFICIAL", "VALUATION_STATUS_PROVISIONAL_MARK_HOLD", "missing_mark_alert",
     "Reject", "to_kst", "iso_kst", "ts_ms", "floor_step", "fmt_px", "atomic_write_text",
     "set_clock", "get_clock", "clock_ms", "clock_injected", "ENTRY_MAX_AGE_MS",
     "atomic_write_json", "make_quote", "QuoteBook", "Ledger", "canonical", "row_hash",
