@@ -2,7 +2,7 @@
 주문, 계좌, 거래소 열쇠를 쓰는 코드가 없다.  python3 paper.py 장부폴더 [--rehearse]
 A 평균선 넷: 종가가 20·40·80·160일 평균 위에 있는 개수 / 4
 B 신고가 아홉 x 크기 조절: 5~360일 신고가 추세 아홉 개의 평균 x min(1, 25% / 최근 90일 변동성)
-HOLD 비트코인을 정한 비율만큼 늘 들고 있기(비교용).  세 계좌 모두 max_fall에 맞춘 비율(size)을 곱해 산다. 낙폭이 max_fall에 닿으면 모두 팔고 멈춘다."""
+HOLD 비트코인을 늘 들고 있기(비교용).  비중은 신호 x size. 낙폭이 mark_fall을 처음 넘은 날을 적는다. stop_at이 있으면 그 낙폭에서 모두 팔고 멈춘다(지금은 없음)."""
 import csv, json, math, os, sys, time, urllib.request
 API = "https://api.upbit.com/v1/"; HERE = os.path.dirname(os.path.abspath(__file__)); MA = (20, 40, 80, 160); HIGH = (5, 10, 20, 30, 60, 90, 150, 250, 360); NEED = 1100
 def get(path):
@@ -40,14 +40,14 @@ def walk(units, amount, buy):                                 # 호가를 위에
     raise SystemExit("보이는 잔량으로 다 못 채움. 기록하지 않음")
 def step(a, tgt, size, units, S):                             # 계좌 하나를 목표 비중으로. 바뀐 내용을 돌려준다
     bid = float(units[0]["bid_price"]); eq = a["krw"] + a["btc"] * bid; a["peak"] = max(a["peak"], eq); act, px, fee = "그대로", None, 0.
-    if 1 - eq / a["peak"] >= S["max_fall"] and not a["stopped"]: a["stopped"] = True
+    if S["stop_at"] and 1 - eq / a["peak"] >= S["stop_at"]: a["stopped"] = True
     w = 0. if a["stopped"] else tgt * size; cur = a["btc"] * bid / eq; d = (w - cur) * eq
     if (abs(w - cur) > .05 * max(size, .2) or (w == 0 and a["btc"] > 0)) and (abs(d) >= 5000 or w == 0):
         if d > 0: k = min(d, a["krw"] / (1 + S["fee"])); q, krw = walk(units, k, True); fee = krw * S["fee"]; a["btc"] += q; a["krw"] -= krw + fee; act = "삼"
         else: q0 = a["btc"] if w == 0 else min(a["btc"], -d / bid); q, krw = walk(units, q0, False); fee = krw * S["fee"]; a["btc"] = 0. if w == 0 else a["btc"] - q; a["krw"] += krw - fee; act = "팖"
         px = krw / q
     if a["stopped"]: act += "(한도에 닿아 멈춤)"
-    eq = a["krw"] + a["btc"] * bid; return dict(목표=round(w, 4), 한일=act, 체결가=px and round(px), 수수료=round(fee, 1), 원화=round(a["krw"]), 비트코인=round(a["btc"], 8), 평가금액=round(eq), 낙폭=round(1 - eq / a["peak"], 4))
+    eq = a["krw"] + a["btc"] * bid; return dict(목표=round(w, 4), 한일=act, 체결가=px and round(px), 수수료=round(fee, 1), 원화=round(a["krw"]), 비트코인=round(a["btc"], 8), 평가금액=round(eq), 낙폭=round(1 - eq / a["peak"], 4), 한도넘음="예" if 1 - eq / a["peak"] >= S["mark_fall"] else "")
 def main(out, rehearse=False):
     S = json.load(open(f"{HERE}/settings.json"))
     if not (S["started"] or rehearse): print("아직 시작하지 않음(settings.json started=false)"); return
@@ -56,8 +56,10 @@ def main(out, rehearse=False):
     if st["last"] == today: print("오늘은 이미 적음"); return
     c = closes(today); t, vol = targets(c); ob = get("orderbook?markets=KRW-BTC")[0]; u = ob["orderbook_units"]
     if abs(time.time() - ob["timestamp"] / 1000) > 60: raise SystemExit("호가가 오래됨. 기록하지 않음")
-    Z = S["size_for_max_fall"][f"{S['max_fall']:.2f}"]; rows = []
+    Z = S["size"]; rows = []
     for k, a in st["acc"].items(): rows.append(dict(한국시각=kst, 계좌=k, 신호=round(t[k], 4), 크기=Z[k], **step(a, t[k], Z[k], u, S), 어제종가=c[-1], 매수호가=u[0]["bid_price"], 매도호가=u[0]["ask_price"], 변동성=round(vol, 3)))
+    for x in rows:
+        if x["한도넘음"]: st["acc"][x["계좌"]].setdefault("marked", today)
     st["last"] = today; L = f"{out}/ledger.csv"; new = not os.path.exists(L)
     with open(L, "a", newline="") as h:
         w = csv.DictWriter(h, list(rows[0]))

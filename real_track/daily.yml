@@ -1,5 +1,4 @@
-# 시작하기로 정하면 이 파일을 main의 .github/workflows/real-track-daily.yml로 옮기고 settings.json의 started를 true로 바꾼다.
-# 그 전에는 어디서도 돌지 않는다. 시세만 읽고 장부만 적는다.
+# 실전용 모의(대회와 별개). 시세만 읽고 가상 장부만 적는다. 코드와 장부는 claude-real-track 브랜치의 real_track/. 멈추려면 이 작업을 Disable.
 name: Real Track Paper
 on:
   schedule:
@@ -20,4 +19,4 @@ jobs:
       - run: python3 real_track/paper.py real_track/ledger
       - run: |
           git add real_track/ledger 2>/dev/null || exit 0
-          git diff --cached --quiet || { git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "실전용 모의 $(TZ=Asia/Seoul date '+%F %H:%M')" && git push -q origin HEAD:claude-real-track; }
+          git diff --cached --quiet || { git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "실전용 모의 $(TZ=Asia/Seoul date '+%F %H:%M')" && { git push -q origin HEAD:claude-real-track || { git pull -q --rebase origin claude-real-track && git push -q origin HEAD:claude-real-track; }; }; }
