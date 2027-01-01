@@ -1,5 +1,5 @@
 {
- "lines": 10,
+ "lines": 11,
  "ok": true,
  "issues": [],
  "balances": {
@@ -8,18 +8,18 @@
    "USDT": 0.0
   },
   "binance": {
-   "USDT": 3674.82794716
+   "USDT": 3668.0425559972396
   }
  },
  "positions": {
   "binance|WLDUSDT": -95900.0
  },
- "last_hash": "4b94441ab47c1fef4149968a737f191d55a1c99e99959da327adf729fff4edb1",
+ "last_hash": "f82cc4cbcf40d497d74902ca4c3119f28d2a56f1c29ff3bfaf0ccff3f5b75f66",
  "max_drawdown_pct": 8.5359,
- "marks": 36,
+ "marks": 38,
  "fx_used": {
-  "원래 분봉": 23
+  "원래 분봉": 24
  },
  "candle_checked": 6,
- "fx_checked": 29
+ "fx_checked": 31
 }
