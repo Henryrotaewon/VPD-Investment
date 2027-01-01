@@ -17,3 +17,17 @@ for W, k in ((5, .02), (15, .02), (5, .03)):
                 if l != 2 and (n != 3700 or T != 600): continue
                 v = [(x["e"][3], x["g"][f"{l}|{n:g}|{T}"] - .002, x["e"][0]) for x in ok if x["g"].get(f"{l}|{n:g}|{T}") is not None]; q = lambda f: st([(t, r) for t, r, c in v if f(t, c)])
                 print(f"  지연 {l}초 {n:6d}달러 {T:4d}초 | 앞 {q(lambda t, c: t < CUT)} | 뒤 {q(lambda t, c: t >= CUT)} | 첫 15개 {q(lambda t, c: c in OLD)} | 새 코인 {q(lambda t, c: c not in OLD)}")
+import collections, time
+c, m = collections.Counter(), collections.Counter()
+for x in R:
+    e = x["e"]; k = "파일 없음" if "miss" in x else "그 시각 호가 없음" if not x["g"] else "있음"; c[time.strftime("%Y-%m", time.gmtime(e[3])), k] += 1
+    if k != "있음": m[e[0], time.strftime("%Y-%m-%d", time.gmtime(e[3])), k] += 1
+print("\n호가 자료:", {f"{a} {b}": n for (a, b), n in sorted(c.items())}); print("많이 빠진 날:", m.most_common(20))
+for W, k in ((5, .02), (15, .02)):
+    X = [x for x in R if x["e"][1] == W and x["e"][2] == k and x.get("g") and x["g"].get("2|3700|600") is not None]; d = collections.defaultdict(list)
+    for x in X: d[x["e"][0]].append(x["g"]["2|3700|600"] - .002)
+    print(f"\n{W}초 {k:.0%}: 코인별 (횟수, 평균bp)", sorted(((c, len(v), round(np.mean(v) * 1e4)) for c, v in d.items()), key=lambda z: -z[1])[:30])
+    q = collections.defaultdict(list)
+    for x in X: q[time.strftime("%Y-%m", time.gmtime(x["e"][3]))].append(x["g"]["2|3700|600"] - .002)
+    print("달별", {a: (len(v), round(np.mean(v) * 1e4)) for a, v in sorted(q.items())}); L_, S_ = [x["g"]["2|3700|600"] - .002 for x in X if x["e"][4] > 0], [x["g"]["2|3700|600"] - .002 for x in X if x["e"][4] < 0]; print("급락 뒤 롱", len(L_), round(np.mean(L_) * 1e4), "급등 뒤 숏", len(S_), round(np.mean(S_) * 1e4))
+    a = np.sort([x["g"]["2|3700|600"] - .002 for x in X]); print("상위 5%를 빼면", round(a[:int(len(a) * .95)].mean() * 1e4), "하위 5%를 빼면", round(a[int(len(a) * .05):].mean() * 1e4))
