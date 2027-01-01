@@ -1,4 +1,4 @@
-# 🏆 Jene 본선 1라운드 전략 개선안 (초안, f2.0.0-preflight · 전략 v1.1 2026-12-31 · v1.2 2027-01-01 · v1.3 2027-01-01 · v1.4 2027-01-01 · v1.5 2027-01-01)
+# 🏆 Jene 본선 1라운드 전략 개선안 (초안, f2.0.0-preflight · 전략 v1.1 2026-12-31 · v1.2 2027-01-01 · v1.3 2027-01-01 · v1.4 2027-01-01 · v1.5 2027-01-01 · v1.6 2027-01-01)
 
 작성: 2026-12-29 · 대상: 투자 아레나 **본선 1라운드 2027-01-01 09:00 ~ 2027-01-08 09:00 KST** (2026-12-31 일정 변경)
 (2R 01-11~01-18, 3R 01-19~01-26 · 라운드마다 500만원 새 원장 · 순위 배점 1R 5·4·3·2·1 / 2R 10·8·6·4·2 / 3R 15·12·9·6·3)
@@ -247,6 +247,28 @@
 - **안전장치 불변**: `entry_guards` · `depth_check` · 10% 호가 잔량 상한 · 5초 신선도 · `audit.py` 해시체인·잔고 재계산 오차 ≤ 1원 — 1줄도 완화하지 않았다.
 - **롤백**: `spot_routing.enabled=false` 또는 `spot_routing.coinone_enabled=false`(보유 코인원 포지션의 청산 규칙은 `pos["venue"]`로 유지).
 
+### 3-12. 실시간 고래·수급 신호 whale_flow + OKX 롱 과열 가드 okx_crowding (전략 v1.6 · 2027-01-01)
+
+- **배경(실측 근거)** — 1R은 VPD 가중치 0%라 실시간 수급을 보는 신호가 없었다. 22:08:14 KST Jene이 ATH 4번째 슬롯에 진입한 직전 22:02~22:07 업비트 고래 프린트 6건이 **전부 매도 체결**(합 48.3M KRW · 15분 buy_share 0.286 · whale_net_share −1.0 → **flow −0.714**), 22:15·22:17에도 −0.711·−0.56 지속되었다. 같은 시각 HOME(−0.437→−0.763)·STRK(−0.461, 60분 창)·XLM(−0.710, 60분 창)·FLUID(−0.547)도 같은 분배권이었다(22:10 기준 차단역 9/30 · 가산역 5/30).
+- **신호 1 `whale_flow` (주 신호 — `strategy.whale_flow`, 순수 함수)** — 업비트 `GET /v1/trades/ticks?market=KRW-{coin}&count=500`(실측 200 OK · 중앙 181ms · p95 375ms · `ask_bid` BID=매수 체결 / ASK=매도 체결 실측 확인).
+  1) **창 선택 2단**: `now−900s` 건수 ≥100 & span ≥300s → **15분 창**, 아니면 `now−3600s` 건수 ≥100 → **60분 창**, 둘 다 아니면 `valid=false`(무판단).
+  2) `value = trade_price × trade_volume`, `buy = Σ value(BID)` · `sell = Σ value(ASK)` · `buy_share = buy/(buy+sell)`.
+  3) `whale_thr = max(5 × median(value), 5,000,000 KRW)` · `whale_net_share = Σ sign_i·value_i / Σ|whale|`(BID +1 / ASK −1, 고래 없으면 0).
+  4) **`flow = 0.5 × (2·buy_share − 1) + 0.5 × whale_net_share` ∈ [−1, +1]**.
+- **판정(`config.json` `signal.whale_flow`: `window_tiers_s [900,3600]` · `min_prints 100` · `min_span_s 300` · `whale_median_mult 5.0` · `whale_min_krw 5,000,000` · `veto_threshold −0.35` · `veto_enabled true` · `reject_code WHALE_DISTRIBUTION` · `bonus_threshold 0.35` · `bonus_enabled false` · `bonus_pts 0.0` · `top_n 12` · `held_always true`)**:
+  - `flow ≤ −0.35` AND `veto_enabled=true` → 신규 진입 후보 `rejects += "WHALE_DISTRIBUTION"` (`passed=false`). **매도·청산·손절·보유 규칙은 그대로.**
+  - `flow ≥ +0.35` AND `bonus_enabled=true` → `score += bonus_pts`. **v1.6 기본은 `bonus_enabled=false`·`bonus_pts=0.0` → shadow 기록만**(`bonus_signals`·`whale_flow_action=SHADOW_BONUS`). 24~48시간 shadow 검증 뒤 +3.0 제안.
+  - 그 외·`valid=false`·API 실패 → 변화 없음(가격을 지어내지 않음).
+- **신호 2 `okx_crowding` (보조 가드 — `strategy.okx_crowding`, 순수 함수)** — OKX USDT 스왑이 있는 후보만(상위 12개 중 일부 · 보유 RITUAL 등 스왑 없는 종목은 자동 미적용). `funding-rate` 8h 환산(응답의 `fundingTime→nextFundingTime` 간격, 없으면 `funding-rate-history` 최근 2건 간격, 그래도 없으면 8h — 실측 2h/4h/8h 혼재) · `long-short-account-ratio-contract`(`all_acct`) · `long-short-position-ratio-contract-top-trader`(`top_pos`, 60초 캐시).
+  - **롱 과열 차단**: `funding_8h ≥ +0.05%` AND `all_acct ≥ 2.0` → `rejects += "LONG_CROWDED"` (`passed=false`). 현재 트리거 없음(실측 최대 펀딩 NEAR +0.010%/8h) — 오탐 없는 드문 가드.
+  - **shadow 기록**: `top_pos` · `top_pos_z`(관측 전체 모집단 z) · `top_pos_Δ30m`(5분 6봉 전 대비) · `all_acct` · `funding_8h` → 판단에는 미사용.
+  - 숏 스쿼즈 가드(`perp.short.min_funding_pct −0.01%` · `overheat_short.min_funding_8h_pct +0.03%`)는 기존 그대로 — 변경 없음.
+- **적용 위치(`engine.run_cycle`)**: `st.apply_spot_finals_filters(...)` 직후 `st.apply_whale_flow_layer(scan_rows, md, cfg, now_ms, state, held)` — 대상은 점수 상위 **`top_n` 12개**(거절 사유가 없거나 `SCORE_LOW` 뿐인 후보) + **보유 종목 전부**(기록·경고용, 절대 거절하지 않음). `getattr(md, "upbit_trades", None)` 가드로 기존 fake/시험 100% 호환. 레이어 예외는 `WHALE_FLOW_ERROR` 이벤트로 격리하고 기존 동작으로 계속한다.
+- **기록(감사 안전)**: 체결 `extra`에 `whale_flow`(flow·window_s·n·span_s·buy_share·whale_n·whale_krw·whale_net_krw·whale_thr_krw·oldest_px·last_px·last_trade_ms) · `okx_crowding` · `score_pre_flow` 추가. `state.signal_state.whale_flow` = `{ts_kst, coins:{coin:{...}}, vetoed, bonus_signals, okx_crowding_vetoed}`. 브리핑에 수급 한 줄(분배차단·롱과열차단·매집신호(shadow)·보유경고). 새 row type 없음 — 잔고·수수료·환율·MDD 계산 경로 무변경 → `audit.py` 재계산·해시체인·공통시험 v3/v4 영향 0.
+- **실측 검증(22:15 KST 스냅샷 · snap3)**: 차단역 5/30 = ATH −0.711 · HOME −0.763 · XLM −0.671 · STRK −0.466 · ZKP −0.375 / 매집 shadow 9/30 = ETH +0.582 · XRP +0.599 · MINA +0.648 · O +0.608 · SUI +0.562 · ENA +0.886 · WLD +0.444 · RITUAL +0.489 · ONDO +0.358. 30종목 전부 valid(15분 창 16 · 60분 창 14).
+- **한계 명시**: OKX 5분 테이커 편향과 **다음 5분** 수익률의 통합 상관은 r=−0.023(n=1,527, 27종목×~59봉)으로 사실상 0(동시 상관 +0.282) — 수급 편향은 방향 예측 알파가 아니라 **위험(분배) 필터**로만 기대값이 있다. 그래서 v1.6은 차단 게이트만 켜고 가산은 shadow 뒤로 미뤘다. 표본이 65~120분(1m)·5시간(5m)뿐이라 예측력 결론은 아직 불가.
+- **롤백**: `signal.whale_flow.veto_enabled=false`(한 줄 — shadow 관찰 계속) 또는 `signal.whale_flow.enabled=false` / `signal.okx_crowding.enabled=false`. v1.1~v1.5 모든 슬리브·가드 불변.
+
 ---
 
 ## 4. 왜 이기기에 유리한가 (기대 효과)
@@ -274,10 +296,13 @@
 | 펀딩·청산 모델 차이 | 정산 시점 가격을 1분봉 종가로 근사, 강제청산은 증거금 전액 손실 처리 | `ASSUMPTIONS_AND_GAPS.md` 공개, 공식 시험 묶음 나오면 재검증 |
 | 회전 사실상 중단 | 36h·85점·격차 12는 거의 발동하지 않는다(예비 5건 → 0~1건 예상) | 정체 자본 회수는 72h 시간손절(+3% 미달)이 담당 |
 | 데이터 의존 | VPD 스캔은 가중치 0%라 신선도 무관하나, 1분봉 조회 실패 시 스냅샷 가격 대체 이벤트 기록 | INTRABAR_FALLBACK 이벤트를 아침 브리핑에서 확인 |
+| 수급 필터 오탐·노이즈 | 15분 창 flow 는 5분 만에 뒤집힐 수 있다(실측 ENA −0.384→+0.886) · 표본이 짧아 임계값 ±0.35 는 사전 규칙(prior)이지 적합값이 아니다 | 차단은 신규 진입만(청산·손절 무영향) · `state.signal_state.whale_flow` 로 24~48h shadow 후 ① 차단 후보의 1h/4h 선행수익 vs 비차단 ② 차단으로 놓친 상승(기회비용) 비율을 보고 임계 확정 · 필요 시 flow15 ≤ −0.35 AND flow60 ≤ −0.20 이중 확인 · `veto_enabled=false` 즉시 롤백 |
+| 수급 조회 지연·실패 | 후보 12 + 보유 최대 16회 업비트 체결 조회 + OKX 스왑 후보만 추가 호출 | 실패 종목은 무판단(예외 격리 `WHALE_FLOW_ERROR`) · 회차 지연 수 초 · 가격 미보간 |
 
 ## 6. 라운드 중 검증 계획
 
 - 매일 07:30 스냅샷·브리핑에서: 진입 수·평균 스프레드/충격·손절 평균 손익률·회전 건수·선물 승률·펀딩 누계.
 - 첫 2건의 손절이 −6%를 넘으면 하드 스톱을 −4.5%로 조정 검토. 후보가 3일 연속 0이면 문턱 완화.
 - 모든 전략 변경은 `jene/finals/rounds/roundN/ledger.jsonl`의 `strategy_change` 줄(또는 briefing)에 시각·이유 기록.
+- 전략 v1.6 `whale_flow`·`okx_crowding`: 매일 07:30 브리핑의 수급 한 줄과 `state.signal_state.whale_flow` 에서 차단 후보(`vetoed`)·매집 신호(`bonus_signals`)·보유 경고를 확인한다. 24~48시간 shadow 뒤 차단 후보의 1h/4h 선행수익 vs 비차단, 차단으로 놓친 상승(기회비용) 비율을 비교해 `bonus_enabled`·임계값(±0.35)을 확정한다.
 - 예비 `jene/LESSONS.md`는 건드리지 않고, 본선 학습은 `jene/finals/LESSONS_FINALS.md`에 따로 쌓는다(생성 시).

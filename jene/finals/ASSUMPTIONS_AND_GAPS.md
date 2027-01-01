@@ -320,6 +320,19 @@
 
 ---
 
+### 2-20. 전략 v1.6 (2027-01-01) — 실시간 고래·수급 신호 whale_flow · OKX 롱 쏠림 보조 가드 okx_crowding
+
+`config.json`(`signal.whale_flow` · `signal.okx_crowding` 블록 추가 — 기존 키 값 불변) · `market.py`(`FinalsMarket.upbit_trades` · `okx_long_short_ratio` 60초 캐시) · `strategy.py`(`whale_flow` · `whale_flow_reject` · `okx_crowding` · `apply_whale_flow_layer` — 추가만, 기존 함수 무수정) · `engine.py`(`run_cycle` 의 `apply_spot_finals_filters` 직후 레이어 호출 · `_enter_spots` ex_extra `whale_flow`·`okx_crowding`·`score_pre_flow` · `_briefing` 수급 한 줄) 만 추가했다. 잔고·수수료·환율·MDD·기존 매도/청산/손절 규칙·`core.py`·`audit.py` 는 1줄도 바꾸지 않았다.
+
+1. **공개 API만**: 업비트 `/v1/trades/ticks?market=KRW-{coin}&count=500`(최근 체결, `ask_bid` BID=매수·ASK=매도 실측 확인) · OKX `/api/v5/public/funding-rate` · `/api/v5/rubik/stat/contracts/long-short-account-ratio-contract` · `/api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader`. 사설 지갑·고객 주문 데이터 없음.
+2. **창 선택 2단(설계 원문 그대로)**: `now−900s` 건수 ≥100 & span ≥300s → 15분 창, 아니면 `now−3600s` 건수 ≥100 → 60분 창(건수만), 둘 다 아니면 `valid=false` 무판단. 창 밖 체결·잘못된 행은 무시. `flow = 0.5×(2·buy_share−1)+0.5·whale_net_share` ∈ [−1,+1], `whale_thr = max(5×median(value), 5,000,000 KRW)`.
+3. **판정 기본값**: `flow ≤ −0.35` & `veto_enabled=true` → 신규 진입 후보 `WHALE_DISTRIBUTION`(passed=false). `flow ≥ +0.35` 는 `bonus_enabled=false` 라 **shadow 기록만**(`bonus_pts 0.0`). `okx_crowding` 은 펀딩 8h 환산 ≥ +0.05% AND `all_acct` ≥ 2.0 → `LONG_CROWDED`; `top_pos`·z·Δ30m 은 shadow. **보유 종목은 절대 거절하지 않는다**(경고만) · API 실패·표본 부족은 무판단(가격 미보간) · `upbit_trades` 메서드가 없는 기존 fake/시험은 레이어 자체를 건너뛴다.
+4. **가정·한계(숨은 가정 공개)**: (a) 펀딩 8h 환산 간격은 응답의 `fundingTime→nextFundingTime` 차이를 1차로 쓰고(없으면 `funding-rate-history` 최근 2건 간격, 기본 8h) — 실측 2h/4h/8h 혼재를 반영한 근사다. (b) `top_pos_z` 는 조회 시계열(최대 13봉)의 모집단 표준편차 기준이며 판단에 쓰지 않는다. (c) `whale_flow` 차단은 **신규 현물 진입 후보에만** 적용된다 — 선물 신규 진입·회전 매도·기존 보유의 손절/청산 규칙은 v1.5 그대로다. (d) 업비트 체결 500건은 최근 몇 분~1시간만 덮는다(유동성 편중 · `window_s`·`n` 기록으로 재현 가능). (e) 선물 스왑이 없는 종목(보유 RITUAL 등)은 `okx_crowding` 미적용. (f) 5분 테이커 편향과 다음 5분 수익률의 통합 상관 r=−0.023(n=1,527) — 방향 예측 알파가 아니라 위험(분배) 필터로만 기대한다. 표본 65~120분(1m)·5시간(5m)뿐이라 예측력 결론은 불가 → 24~48시간 shadow 뒤 `bonus_enabled`·임계값 재검토.
+5. **롤백**: `signal.whale_flow.veto_enabled=false`(한 줄 — shadow 관찰 계속) 또는 `signal.whale_flow.enabled=false` / `signal.okx_crowding.enabled=false`.
+6. **시험**: 신규 `tests/test_strategy_v16_whale_flow_20270102.py` **33건** — ① config 사양 그대로 + 기존 키·안전장치 불변, ② market 어댑터(upbit_trades 엔드포인트·list 검증·실패 None · okx_long_short_ratio 2종 정규화·60초 캐시·만료·실패 None), ③ whale_flow 창 선택(15분/60분/무판단/15분 span 부족 → 60분)·수식(매수 비중·고래 순매수)·임계 max(5×median, 5M)·BID/ASK 매핑·경계값(±0.35 정확)·bonus_enabled 유무·veto_enabled/enabled 끔·창 밖 무시·잘못된 입력 무예외, ④ whale_flow_reject · okx_crowding(2h/4h/8h 환산·경계 0.05%/2.0·top_pos shadow z·Δ30m·누락/비활성 무판단), ⑤ apply_whale_flow_layer(상위 12 + 보유, SCORE_LOW 포함, 보너스 활성 +3.0, 보유 종목 미거절 경고만, API 예외/None 무판단, okx crowding 은 스왑 후보만·간격 이력 폴백·API 실패 무판단·끄면 미호출), ⑥ run_cycle 통합(분배 차단 → 매수 0·last_scan rejects·브리핑 줄 / 매집 shadow 점수 불변·체결 extra 기록 / 보유 경고만·매도 0 / upbit_trades 없는 CycleFakeMD 호환·audit ok:true) — **단위 247/247 · 자체 공통 11/11 · 공식 v3 13/13(`--no-write`) · 공식 v4 15/15(`--no-write`) · 동결 v3/v4 fixture·결과 SHA256 불변**.
+
+---
+
 ## 3. 외부 협의·확정이 필요한 항목
 
 | # | 항목 | 상태 | 필요 조치 |
@@ -362,6 +375,7 @@
 - [x] 2027-01-01 전략 v1.3(§2-17): OKX BTC·ETH·SOL 메이저 무기한선물 모멘텀 슬리브(1슬롯 15% 공유 풀 · 2배 고정 · 하드스톱 −5.0% · TP1 +10% 40% · 72h/+2%) — `tests/test_strategy_v13_major_20270101.py` 23건 포함 **단위 180/180 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 2027-01-01 전략 v1.4(§2-18): 현물 빠른 포착(top 80·점수 58·WPI5 5, 깊이 체크 유지) + BULL 과열 반전 숏 슬리브(1슬롯 10% 공유 풀·2배 고정·하드스톱 +3.0%·수익보호 +3.5%→+0.5%·TP1 +7% 50%·12h/+1.5%·24h 쿨다운) — `tests/test_strategy_v14_20270101.py` 18건 포함 **단위 198/198 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 2027-01-01 전략 v1.5(§2-19): 코인원 0% KRW 현물 스마트 라우팅(allowlist BTC·ETH·SOL·XRP·DOGE·WLD · 실효 매수 총비용 0.05%p↑ 유리할 때만 · 5초·스프레드 0.50%·거래대금 10억·10% 잔량 깊이 99%/0.35% · 매도는 보유 venue · 공정성: 무비용 즉시 KRW 이동 없이 USDT TRC-20 15분 브릿지, 1R 브릿지 미실행·업비트 폴백) — `tests/test_strategy_v15_coinone_20270101.py` 16건 포함 **단위 214/214 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
+- [x] 2027-01-01 전략 v1.6(§2-20): whale_flow(업비트 500체결 15분/60분 창 수급 편향 — 분배 ≤−0.35 신규 진입 차단 `WHALE_DISTRIBUTION`, 매집 ≥+0.35 는 `bonus_enabled=false` shadow 기록만) + okx_crowding(펀딩 8h ≥+0.05% & all_acct ≥2.0 → `LONG_CROWDED`) — `tests/test_strategy_v16_whale_flow_20270102.py` 33건 포함 **단위 247/247 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 미구현·가정 공개(이 문서)
 - [x] 공식 공통시험 v3(고정 커밋·SHA256) 독립 실행 13/13 통과
 - [x] 1/3 09:00 개막 예약 실행 등록 — `🏆 본선 1라운드 개막`(once, 2027-01-03 09:00 KST, `flexible: false`, 등록 2026-12-29 10:17 KST) + 30분 무거래 예행 증거 `🧪 본선 30분 자동실행 증거`(every 30m, `flexible: false`, 첫 실행 2026-12-30 22:53:27 KST, 저장소 기록 2회 이상 후 자동 정지 — 2회차 ≈23:23 KST). 라운드 중 30분 실거래 점검 예약은 개막 작업이 2027-01-03 09:00 KST 에 생성(§3 5번)

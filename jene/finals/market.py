@@ -595,6 +595,61 @@ class FinalsMarket:
             return None
         return rows if isinstance(rows, list) else None
 
+    # ------------------------------------------------------------------
+    # 전략 v1.6 — 실시간 수급(고래·체결강도) · OKX 롱 쏠림 보조 지표 (공개 API만, 실패 시 None)
+    # ------------------------------------------------------------------
+    def upbit_trades(self, market: str, count: int = 500) -> list | None:
+        """업비트 최근 체결 목록 — GET /v1/trades/ticks?market=KRW-{coin}&count=500.
+
+        항목: timestamp(ms) · trade_price · trade_volume · ask_bid(BID=매수 체결 / ASK=매도 체결).
+        실패(네트워크·비정상 응답)면 None — 호출자는 판단하지 않는다(가격을 지어내지 않음).
+        """
+        try:
+            rows = self._get(f"{self.upbit}/v1/trades/ticks",
+                             {"market": market, "count": int(count)}, timeout=10, retries=2)
+        except Exception:  # noqa: BLE001
+            return None
+        if not isinstance(rows, list):
+            return None
+        return rows
+
+    def okx_long_short_ratio(self, inst_id: str, kind: str, period: str = "5m",
+                             limit: int = 13) -> list | None:
+        """OKX 루비크 롱숏 비율 시계열(공개) — kind: 'all_acct'(개인 계좌 비율) | 'top_pos'(탑트레이더 포지션 비율).
+
+        - all_acct: /api/v5/rubik/stat/contracts/long-short-account-ratio-contract
+        - top_pos : /api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader
+        응답 data = [[ts_ms, ratio_str], ...] (최신순) → [[int(ts_ms), float(ratio)], ...] 로 정규화.
+        60초 캐시. 실패·알 수 없는 kind 면 None — 호출자는 판단하지 않는다.
+        """
+        paths = {
+            "all_acct": "/api/v5/rubik/stat/contracts/long-short-account-ratio-contract",
+            "top_pos": "/api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader",
+        }
+        path = paths.get(kind)
+        if not path:
+            return None
+
+        def _fetch():
+            try:
+                rows = self._okx(path, {"instId": inst_id, "period": period, "limit": str(int(limit))},
+                                 timeout=10, retries=2)
+            except Exception:  # noqa: BLE001
+                return None
+            if not isinstance(rows, list):
+                return None
+            out: list[list] = []
+            for r in rows:
+                if not isinstance(r, (list, tuple)) or len(r) < 2:
+                    continue
+                try:
+                    out.append([int(r[0]), float(r[1])])
+                except (TypeError, ValueError):
+                    continue
+            return out
+
+        return self._cached(f"okx_lsr:{kind}:{inst_id}:{period}:{int(limit)}", 60.0, _fetch)
+
     def okx_mark_price(self, inst_id: str) -> float | None:
         try:
             rows = self._okx("/api/v5/public/mark-price", {"instType": "SWAP", "instId": inst_id}, timeout=10)

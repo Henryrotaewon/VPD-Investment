@@ -20,9 +20,11 @@ from __future__ import annotations
 import copy
 import importlib.util
 import math
+import statistics
+from datetime import datetime
 from pathlib import Path
 
-from core import QuoteBook, make_quote
+from core import QuoteBook, make_quote, KST, iso_kst
 
 PRELIM_PATH = Path(__file__).resolve().parents[1] / "engine.py"
 
@@ -888,3 +890,529 @@ def pick_spot_venue(cfg: dict, coin: str, upbit_quote: dict | None, coinone_quot
     out["coinone_quote_id"] = coinone_quote.get("quote_id")
     out["upbit_quote_id"] = upbit_quote.get("quote_id")
     return out
+
+
+# --------------------------------------------------------------------------
+# 전략 v1.6 (2027-01-01) — 실시간 고래·수급 신호 whale_flow + OKX 롱 쏠림 보조 가드 okx_crowding
+#   · 기존 함수는 수정하지 않고 추가만 한다. 신규 진입 후보에만 작용(매도·청산·손절 규칙 무변경).
+#   · 기본값: 분배(flow ≤ −0.35) 신규 진입 차단만 활성, 매집(≥ +0.35) 가산은 shadow 기록만.
+# --------------------------------------------------------------------------
+_WHALE_FLOW_EPS = 1e-9
+
+
+def _signal_subcfg(cfg: dict | None, name: str) -> dict:
+    """전체 config · signal 블록 · 하위 블록 자체 어느 쪽을 받아도 해당 하위 블록을 돌려준다."""
+    if not isinstance(cfg, dict):
+        return {}
+    if name in cfg and isinstance(cfg.get(name), dict):
+        return cfg[name]
+    sig = cfg.get("signal")
+    if isinstance(sig, dict) and isinstance(sig.get(name), dict):
+        return sig[name]
+    return {}
+
+
+def _whale_flow_cfg(cfg: dict | None) -> dict:
+    if isinstance(cfg, dict) and any(k in cfg for k in ("window_tiers_s", "veto_threshold", "whale_median_mult")):
+        return cfg
+    return _signal_subcfg(cfg, "whale_flow")
+
+
+def _okx_crowding_cfg(cfg: dict | None) -> dict:
+    if isinstance(cfg, dict) and any(k in cfg for k in ("funding_overheat_8h_pct", "retail_long_ratio_min")):
+        return cfg
+    return _signal_subcfg(cfg, "okx_crowding")
+
+
+def _whale_flow_invalid(reason: str, **kw) -> dict:
+    out = {"valid": False, "reason": reason, "window_s": None, "n": 0, "span_s": None,
+           "buy_share": None, "whale_n": 0, "whale_krw": None, "whale_net_krw": None,
+           "whale_thr_krw": None, "flow": None, "oldest_px": None, "last_px": None,
+           "last_trade_ms": None}
+    out.update(kw)
+    return out
+
+
+def whale_flow(trades, now_ms: int, cfg: dict) -> dict:
+    """업비트 체결 500건의 고래·체결강도 편향 (순수 함수, v1.6).
+
+    창 선택(유동성 적응 2단, window_tiers_s=[900, 3600]):
+      - 15분 창: now_ms − 900s 이후 건수 ≥ min_prints(100) AND span ≥ min_span_s(300s) → 15분 창
+      - 아니면 60분 창: now_ms − 3600s 이후 건수 ≥ min_prints(100) → 60분 창
+      - 둘 다 아니면 valid=false (아무 판단도 하지 않음)
+    value_i = trade_price × trade_volume
+    buy = Σ value(ask_bid=="BID") · sell = Σ value(ask_bid=="ASK")  (BID=매수 체결, ASK=매도 체결)
+    buy_share = buy / (buy + sell)
+    whale_thr = max(whale_median_mult × median(value), whale_min_krw)
+    whale_net_share = Σ sign_i·value_i / Σ|whale|  (BID +1 / ASK −1, 없으면 0)
+    flow = 0.5 × (2·buy_share − 1) + 0.5 × whale_net_share ∈ [−1, +1]
+    """
+    wcfg = _whale_flow_cfg(cfg)
+    raw_tiers = wcfg.get("window_tiers_s") or [900, 3600]
+    try:
+        tiers = [int(x) for x in raw_tiers if int(x) > 0] or [900, 3600]
+    except (TypeError, ValueError):
+        tiers = [900, 3600]
+    tier1 = tiers[0]
+    tier2 = tiers[1] if len(tiers) > 1 else tiers[-1]
+    min_prints = int(wcfg.get("min_prints", 100))
+    min_span_s = float(wcfg.get("min_span_s", 300))
+    try:
+        now_ms = int(now_ms)
+    except (TypeError, ValueError):
+        return _whale_flow_invalid("BAD_NOW_MS")
+
+    norm: list[tuple[int, float, float, str]] = []
+    if isinstance(trades, (list, tuple)):
+        for t in trades:
+            if not isinstance(t, dict):
+                continue
+            ab = t.get("ask_bid")
+            if ab not in ("BID", "ASK"):
+                continue
+            try:
+                ts = int(t.get("timestamp"))
+                px = float(t.get("trade_price"))
+                vol = float(t.get("trade_volume"))
+            except (TypeError, ValueError):
+                continue
+            if px <= 0 or vol <= 0:
+                continue
+            norm.append((ts, px, vol, ab))
+    if not norm:
+        return _whale_flow_invalid("NO_TRADES")
+
+    def _window(win_s: int):
+        cut = now_ms - int(win_s) * 1000
+        sel = [x for x in norm if x[0] >= cut]
+        if not sel:
+            return sel, 0.0
+        lo = min(x[0] for x in sel)
+        hi = max(x[0] for x in sel)
+        return sel, (hi - lo) / 1000.0
+
+    chosen = None
+    chosen_span = 0.0
+    sel1, span1 = _window(tier1)
+    if len(sel1) >= min_prints and span1 >= min_span_s:
+        chosen, chosen_span = sel1, span1
+        win_s = tier1
+    else:
+        sel2, span2 = _window(tier2)
+        if len(sel2) >= min_prints:
+            chosen, chosen_span = sel2, span2
+            win_s = tier2
+    if chosen is None:
+        return _whale_flow_invalid("N_LOW", n=len(sel1), span_s=round(float(span1), 1),
+                                   window_s=int(tier1))
+
+    sel = chosen
+    vals = [px * vol for (_, px, vol, _) in sel]
+    buy = sum(v for (_, _, _, ab), v in zip(sel, vals) if ab == "BID")
+    sell = sum(v for (_, _, _, ab), v in zip(sel, vals) if ab == "ASK")
+    total = buy + sell
+    buy_share = (buy / total) if total > 0 else 0.5
+    med = statistics.median(vals)
+    thr = max(float(wcfg.get("whale_median_mult", 5.0)) * med,
+              float(wcfg.get("whale_min_krw", 5_000_000)))
+    whale_n = 0
+    whale_krw = 0.0
+    whale_net = 0.0
+    for (_, _, _, ab), v in zip(sel, vals):
+        if v >= thr:
+            whale_n += 1
+            whale_krw += v
+            whale_net += v if ab == "BID" else -v
+    whale_net_share = (whale_net / whale_krw) if whale_krw > 0 else 0.0
+    flow = 0.5 * (2.0 * buy_share - 1.0) + 0.5 * whale_net_share
+    newest = max(sel, key=lambda x: x[0])
+    oldest = min(sel, key=lambda x: x[0])
+    return {
+        "valid": True, "reason": None, "window_s": int(win_s), "n": int(len(sel)),
+        "span_s": round(float(chosen_span), 1),
+        "buy_share": round(float(buy_share), 6),
+        "whale_n": int(whale_n),
+        "whale_krw": round(float(whale_krw), 2),
+        "whale_net_krw": round(float(whale_net), 2),
+        "whale_thr_krw": round(float(thr), 2),
+        "flow": round(float(flow), 6),
+        "oldest_px": float(oldest[1]),
+        "last_px": float(newest[1]),
+        "last_trade_ms": int(newest[0]),
+    }
+
+
+def whale_flow_reject(r: dict, wf: dict, cfg: dict) -> dict:
+    """whale_flow 판정 (순수 함수) — veto/bonus/shadow 중 무엇을 적용할지 돌려준다.
+
+    반환: {"action": "VETO"|"BONUS"|"SHADOW_BONUS"|"NONE", "reject_code": str|None,
+           "bonus_pts": float, "veto_signal": bool, "bonus_signal": bool, "flow": float|None, "reason": str}
+    """
+    wcfg = _whale_flow_cfg(cfg)
+    out = {"action": "NONE", "reject_code": None, "bonus_pts": 0.0,
+           "veto_signal": False, "bonus_signal": False, "flow": None, "reason": "NO_SIGNAL"}
+    if not isinstance(wf, dict) or not wf.get("valid") or wf.get("flow") is None:
+        out["reason"] = (wf or {}).get("reason") or "INVALID"
+        return out
+    flow = float(wf["flow"])
+    out["flow"] = flow
+    if not wcfg.get("enabled", True):
+        out["reason"] = "DISABLED"
+        return out
+    veto_thr = float(wcfg.get("veto_threshold", -0.35))
+    bonus_thr = float(wcfg.get("bonus_threshold", 0.35))
+    veto_signal = flow <= veto_thr + _WHALE_FLOW_EPS
+    bonus_signal = flow >= bonus_thr - _WHALE_FLOW_EPS
+    out["veto_signal"] = bool(veto_signal)
+    out["bonus_signal"] = bool(bonus_signal)
+    if veto_signal and bool(wcfg.get("veto_enabled", True)):
+        out["action"] = "VETO"
+        out["reject_code"] = str(wcfg.get("reject_code") or "WHALE_DISTRIBUTION")
+        out["reason"] = "FLOW_AT_OR_BELOW_VETO_THRESHOLD"
+        return out
+    bonus_enabled = bool(wcfg.get("bonus_enabled", False))
+    bonus_pts = float(wcfg.get("bonus_pts", 0.0) or 0.0)
+    if bonus_signal:
+        if bonus_enabled and bonus_pts > 0.0:
+            out["action"] = "BONUS"
+            out["bonus_pts"] = bonus_pts
+            out["reason"] = "FLOW_AT_OR_ABOVE_BONUS_THRESHOLD"
+        else:
+            out["action"] = "SHADOW_BONUS"
+            out["reason"] = "BONUS_DISABLED_SHADOW_ONLY"
+        return out
+    out["reason"] = "NONE"
+    return out
+
+
+def _ratio_series_pairs(series) -> list[tuple[int, float]]:
+    """OKX 롱숏 비율 시계열을 [(ts_ms, ratio), ...] 최신순으로 정규화한다."""
+    out: list[tuple[int, float]] = []
+    if not isinstance(series, (list, tuple)):
+        return out
+    for x in series:
+        ts = ratio = None
+        if isinstance(x, dict):
+            ts = x.get("ts_ms", x.get("ts"))
+            ratio = x.get("ratio")
+        elif isinstance(x, (list, tuple)) and len(x) >= 2:
+            ts, ratio = x[0], x[1]
+        if ts is None or ratio is None:
+            continue
+        try:
+            out.append((int(ts), float(ratio)))
+        except (TypeError, ValueError):
+            continue
+    out.sort(key=lambda p: -p[0])
+    return out
+
+
+def okx_crowding(funding, all_acct, top_pos, cfg: dict) -> dict:
+    """OKX 펀딩 과열 + 개인 계좌 롱 쏠림 보조 가드 (순수 함수, v1.6).
+
+    - funding: {"funding_rate_pct": 기간 요율(%), "interval_h": 정산 간격(시간)} 또는
+               {"funding_8h_pct": 이미 8h 환산된 값}
+    - all_acct / top_pos: OKX 루비크 시계열 [[ts_ms, ratio], ...] (순서 무관, 최신값 사용)
+    - 판정: funding_8h ≥ funding_overheat_8h_pct(0.05%) AND all_acct ≥ retail_long_ratio_min(2.0)
+            → action="VETO", reject_code="LONG_CROWDED"
+    - top_pos · top_pos_z(관측 전체 모집단 z) · top_pos_Δ30m(6봉 전 대비)은 shadow 기록만(판단 미사용).
+    """
+    ocfg = _okx_crowding_cfg(cfg)
+    out = {"valid": False, "reason": None, "enabled": bool(ocfg.get("enabled", True)),
+           "action": "NONE", "reject_code": None, "overheated": False, "crowded": False,
+           "funding_8h_pct": None, "funding_rate_pct": None, "interval_h": None,
+           "all_acct": None, "top_pos": None, "top_pos_z": None, "top_pos_delta_30m": None,
+           "all_acct_n": 0, "top_pos_n": 0}
+    if not ocfg.get("enabled", True):
+        out["reason"] = "DISABLED"
+        return out
+    f8 = frate = iv = None
+    if isinstance(funding, dict):
+        if funding.get("funding_8h_pct") is not None:
+            try:
+                f8 = float(funding["funding_8h_pct"])
+            except (TypeError, ValueError):
+                f8 = None
+        try:
+            if funding.get("funding_rate_pct") is not None:
+                frate = float(funding["funding_rate_pct"])
+        except (TypeError, ValueError):
+            frate = None
+        try:
+            if funding.get("interval_h") is not None:
+                iv = float(funding["interval_h"])
+        except (TypeError, ValueError):
+            iv = None
+        if f8 is None and frate is not None:
+            if iv is None or iv <= 0:
+                iv = 8.0
+            f8 = frate * 8.0 / iv
+    if frate is not None:
+        out["funding_rate_pct"] = round(frate, 6)
+    if iv is not None and iv > 0:
+        out["interval_h"] = round(iv, 4)
+    if f8 is not None:
+        out["funding_8h_pct"] = round(f8, 6)
+
+    aa = _ratio_series_pairs(all_acct)
+    tp = _ratio_series_pairs(top_pos)
+    out["all_acct_n"] = len(aa)
+    out["top_pos_n"] = len(tp)
+    if aa:
+        out["all_acct"] = round(aa[0][1], 6)
+    if tp:
+        out["top_pos"] = round(tp[0][1], 6)
+        vals = [v for _, v in tp]
+        if len(vals) >= 3:
+            mean = sum(vals) / len(vals)
+            var = sum((v - mean) ** 2 for v in vals) / len(vals)
+            sd = math.sqrt(var)
+            if sd > 0:
+                out["top_pos_z"] = round((tp[0][1] - mean) / sd, 4)
+        if len(tp) > 6:
+            out["top_pos_delta_30m"] = round(tp[0][1] - tp[6][1], 6)
+
+    if f8 is None:
+        out["reason"] = "NO_FUNDING"
+        return out
+    if not aa:
+        out["reason"] = "NO_ALL_ACCT"
+        return out
+    overheat_thr = float(ocfg.get("funding_overheat_8h_pct", 0.05))
+    ratio_min = float(ocfg.get("retail_long_ratio_min", 2.0))
+    overheated = f8 >= overheat_thr - _WHALE_FLOW_EPS
+    crowded = aa[0][1] >= ratio_min - _WHALE_FLOW_EPS
+    out["overheated"] = bool(overheated)
+    out["crowded"] = bool(crowded)
+    out["valid"] = True
+    if overheated and crowded:
+        out["action"] = "VETO"
+        out["reject_code"] = str(ocfg.get("reject_code") or "LONG_CROWDED")
+        out["reason"] = "FUNDING_OVERHEAT_AND_RETAIL_LONG_CROWDED"
+    else:
+        out["reason"] = "NONE"
+    return out
+
+
+def _okx_interval_hours(md, inst: str, fr: dict | None) -> float:
+    """펀딩 정산 간격(시간) — 응답의 fundingTime→nextFundingTime 차이, 없으면 최근 이력 2건 간격, 기본 8h."""
+    if isinstance(fr, dict):
+        try:
+            ft, nft = int(fr.get("funding_time_ms") or 0), int(fr.get("next_funding_time_ms") or 0)
+            if ft > 0 and nft > ft:
+                h = (nft - ft) / 3_600_000.0
+                if 0.25 <= h <= 24.0:
+                    return h
+        except (TypeError, ValueError):
+            pass
+    fh_fn = getattr(md, "okx_funding_history", None)
+    if callable(fh_fn):
+        try:
+            hist = fh_fn(inst, 2)
+        except Exception:  # noqa: BLE001
+            hist = None
+        if isinstance(hist, list) and len(hist) >= 2:
+            ts = []
+            for x in hist[:2]:
+                try:
+                    ts.append(int(x.get("fundingTime")))
+                except (AttributeError, TypeError, ValueError):
+                    pass
+            if len(ts) == 2 and ts[0] != ts[1]:
+                h = abs(ts[0] - ts[1]) / 3_600_000.0
+                if 0.25 <= h <= 24.0:
+                    return h
+    return 8.0
+
+
+def apply_whale_flow_layer(rows: list[dict], md, cfg: dict, now_ms: int, state: dict,
+                           held=None) -> dict:
+    """전략 v1.6 수급 레이어 — apply_spot_finals_filters 직후 호출한다.
+
+    대상: 점수 상위 top_n(12)개(거절 사유가 없거나 SCORE_LOW 뿐인 후보) + 보유 종목 전부(기록·경고용).
+    - whale_flow(업비트 500체결): flow ≤ −0.35 → 신규 진입 후보 rejects += WHALE_DISTRIBUTION(passed=False).
+      매집(≥ +0.35)은 bonus_enabled=false 인 동안 shadow 기록만(bonus_enabled=true 면 score += bonus_pts).
+    - okx_crowding(OKX 스왑 존재 후보만): 펀딩 8h ≥ +0.05% AND 개인 롱 비율 ≥ 2.0 → rejects += LONG_CROWDED.
+    - 보유 종목은 절대 거절하지 않는다(경고만 기록). API 실패·표본 부족은 무판단(기존 동작 유지).
+    - 결과는 state["signal_state"]["whale_flow"] 에 기록하고 같은 요약을 돌려준다.
+    """
+    wcfg = _whale_flow_cfg(cfg)
+    ocfg = _okx_crowding_cfg(cfg)
+    now_ms = int(now_ms)
+    summary = {
+        "ts_kst": iso_kst(datetime.fromtimestamp(now_ms / 1000.0, KST)),
+        "version": str(wcfg.get("version") or "v1.6"),
+        "enabled": bool(wcfg.get("enabled", True)),
+        "veto_enabled": bool(wcfg.get("veto_enabled", True)),
+        "bonus_enabled": bool(wcfg.get("bonus_enabled", False)),
+        "bonus_pts": float(wcfg.get("bonus_pts", 0.0) or 0.0),
+        "okx_crowding_enabled": bool(ocfg.get("enabled", True)),
+        "coins": {}, "candidates": [], "held": [], "vetoed": [],
+        "bonus_signals": [], "bonus_applied": [], "okx_crowding_vetoed": [], "errors": [],
+    }
+    if isinstance(state, dict):
+        state.setdefault("signal_state", {})["whale_flow"] = summary
+    if not summary["enabled"]:
+        summary["note"] = "disabled"
+        return summary
+    fetch_trades = getattr(md, "upbit_trades", None)
+    if not callable(fetch_trades):
+        summary["note"] = "NO_UPBIT_TRADES_METHOD"
+        return summary
+
+    rows_list = [r for r in (rows or []) if isinstance(r, dict)]
+    held_keys = {str(h).upper() for h in (held or []) if isinstance(h, str) and h}
+
+    def _is_held(market: str, coin: str) -> bool:
+        mu, cu = str(market).upper(), str(coin).upper()
+        return mu in held_keys or cu in held_keys or f"KRW-{cu}" in held_keys
+
+    top_n = max(0, int(wcfg.get("top_n", 12)))
+    pool = [r for r in rows_list if set(r.get("rejects") or []) <= {"SCORE_LOW"}]
+    pool.sort(key=lambda r: -float(r.get("score") or 0.0))
+    top_targets = pool[:top_n]
+
+    targets: list[tuple[dict | None, str, str, bool, bool]] = []   # (row, coin, market, is_held, is_cand)
+    seen: set[str] = set()
+    for r in top_targets:
+        m = str(r.get("market") or "")
+        c = str(r.get("coin") or m.split("-")[-1]).upper()
+        targets.append((r, c, m, _is_held(m, c), True))
+        seen.add(m)
+    held_always = bool(wcfg.get("held_always", True))
+    if held_always and held_keys:
+        for h in sorted(held_keys):
+            cand_markets = {h} if "-" in h else {f"KRW-{h}"}
+            row = next((r for r in rows_list if str(r.get("market") or "").upper() in cand_markets), None)
+            m = str(row.get("market")) if row is not None else sorted(cand_markets)[0]
+            if m in seen:
+                continue
+            c = str((row or {}).get("coin") or m.split("-")[-1]).upper()
+            targets.append((row, c, m, True, False))   # 보유 전용(후보 아님)
+            seen.add(m)
+
+    swaps = None
+    if summary["okx_crowding_enabled"] and any(is_c and not is_h for (_, _, _, is_h, is_c) in targets):
+        sw = getattr(md, "okx_swaps", None)
+        if callable(sw):
+            try:
+                swaps = sw()
+            except Exception as e:  # noqa: BLE001
+                summary["errors"].append(f"okx_swaps: {type(e).__name__}: {e}")
+                swaps = None
+    if not isinstance(swaps, dict):
+        swaps = {}
+
+    for (row, coin, market, is_held, is_cand) in targets:
+        rec: dict = {"coin": coin, "market": market,
+                     "role": "held" if is_held else "candidate", "in_candidates": bool(is_cand)}
+        if row is not None:
+            rec["score"] = row.get("score")
+        if is_cand and row is not None:
+            score_pre = float(row.get("score") or 0.0)
+            row["score_pre_flow"] = score_pre
+            rec["score_pre_flow"] = score_pre
+        trades = None
+        try:
+            trades = fetch_trades(market, 500)
+        except Exception as e:  # noqa: BLE001
+            summary["errors"].append(f"{coin}: upbit_trades {type(e).__name__}: {e}")
+        if trades is None:
+            wf = _whale_flow_invalid("API_FAILED")
+        else:
+            try:
+                wf = whale_flow(trades, now_ms, wcfg)
+            except Exception as e:  # noqa: BLE001
+                wf = _whale_flow_invalid("ERROR")
+                summary["errors"].append(f"{coin}: whale_flow {type(e).__name__}: {e}")
+        rec["whale_flow"] = wf
+        rec["flow"] = wf.get("flow")
+        if row is not None:
+            row["whale_flow"] = wf
+        dec = whale_flow_reject(row if row is not None else {"market": market, "coin": coin}, wf, wcfg)
+        rec["veto_signal"] = bool(dec["veto_signal"])
+        rec["bonus_signal"] = bool(dec["bonus_signal"])
+        rec["action"] = dec["action"]
+        if dec["bonus_signal"]:
+            summary["bonus_signals"].append(coin)
+        if is_held:
+            # 보유 종목은 기록·경고만 — 신규 진입 차단(거절)을 적용하지 않는다.
+            rec["action"] = "HELD_WARNING" if dec["veto_signal"] else "HELD"
+            rec["distribution_warning"] = bool(dec["veto_signal"])
+            if row is not None:
+                row["whale_flow_action"] = rec["action"]
+        elif dec["action"] == "VETO":
+            code = str(dec["reject_code"] or wcfg.get("reject_code") or "WHALE_DISTRIBUTION")
+            if row is not None:
+                rj = row.setdefault("rejects", [])
+                if code not in rj:
+                    rj.append(code)
+                row["passed"] = False
+                row["whale_flow_action"] = "VETO"
+                row["whale_flow_reject_code"] = code
+            summary["vetoed"].append(coin)
+        elif dec["action"] == "BONUS":
+            pts = float(dec["bonus_pts"] or 0.0)
+            if row is not None:
+                row["score"] = float(row.get("score") or 0.0) + pts
+                row["whale_flow_action"] = "BONUS"
+                row["whale_flow_bonus_pts"] = pts
+            summary["bonus_applied"].append(coin)
+        elif dec["action"] == "SHADOW_BONUS":
+            if row is not None:
+                row["whale_flow_action"] = "SHADOW_BONUS"
+
+        if is_cand and not is_held and summary["okx_crowding_enabled"] and coin in swaps:
+            inst = str((swaps.get(coin) or {}).get("inst_id") or f"{coin}-USDT-SWAP")
+            fr = a_ser = t_ser = None
+            fr_fn = getattr(md, "okx_funding_rate", None)
+            ls_fn = getattr(md, "okx_long_short_ratio", None)
+            if callable(fr_fn):
+                try:
+                    fr = fr_fn(inst)
+                except Exception as e:  # noqa: BLE001
+                    summary["errors"].append(f"{coin}: okx_funding_rate {type(e).__name__}: {e}")
+            if callable(ls_fn):
+                try:
+                    a_ser = ls_fn(inst, "all_acct")
+                except Exception as e:  # noqa: BLE001
+                    summary["errors"].append(f"{coin}: okx_long_short_ratio(all_acct) {type(e).__name__}: {e}")
+                try:
+                    t_ser = ls_fn(inst, "top_pos")
+                except Exception as e:  # noqa: BLE001
+                    summary["errors"].append(f"{coin}: okx_long_short_ratio(top_pos) {type(e).__name__}: {e}")
+            funding = None
+            if isinstance(fr, dict) and fr.get("funding_rate_pct") is not None:
+                interval_h = _okx_interval_hours(md, inst, fr)
+                funding = {"funding_rate_pct": fr.get("funding_rate_pct"), "interval_h": interval_h,
+                           "funding_time_ms": fr.get("funding_time_ms"),
+                           "next_funding_time_ms": fr.get("next_funding_time_ms")}
+            try:
+                oc = okx_crowding(funding, a_ser, t_ser, ocfg)
+            except Exception as e:  # noqa: BLE001
+                oc = {"valid": False, "reason": "ERROR", "action": "NONE", "reject_code": None,
+                      "funding_8h_pct": None, "all_acct": None, "top_pos": None, "top_pos_z": None,
+                      "top_pos_delta_30m": None}
+                summary["errors"].append(f"{coin}: okx_crowding {type(e).__name__}: {e}")
+            rec["okx_crowding"] = oc
+            if row is not None:
+                row["okx_crowding"] = oc
+            if oc.get("action") == "VETO":
+                code = str(oc.get("reject_code") or ocfg.get("reject_code") or "LONG_CROWDED")
+                if row is not None:
+                    rj = row.setdefault("rejects", [])
+                    if code not in rj:
+                        rj.append(code)
+                    row["passed"] = False
+                    row["okx_crowding_action"] = "VETO"
+                    row["okx_crowding_reject_code"] = code
+                summary["okx_crowding_vetoed"].append(coin)
+
+        summary["coins"][coin] = rec
+        if is_cand:
+            summary["candidates"].append(coin)
+        if is_held:
+            summary["held"].append(coin)
+
+    summary["n_coins"] = len(summary["coins"])
+    return summary

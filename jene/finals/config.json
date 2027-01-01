@@ -119,6 +119,34 @@
     "max_pre5m_chg_pct": 3.0,
     "pre5m_check_top_n": 10,
     "reentry_cooldown_hours": 24,
+    "whale_flow": {
+      "enabled": true,
+      "version": "v1.6",
+      "window_tiers_s": [900, 3600],
+      "min_prints": 100,
+      "min_span_s": 300,
+      "whale_median_mult": 5.0,
+      "whale_min_krw": 5000000,
+      "veto_threshold": -0.35,
+      "veto_enabled": true,
+      "reject_code": "WHALE_DISTRIBUTION",
+      "bonus_threshold": 0.35,
+      "bonus_enabled": false,
+      "bonus_pts": 0.0,
+      "top_n": 12,
+      "held_always": true,
+      "note": "v1.6 (2027-01-01): 업비트 500체결 15분/60분 창 수급 편향. flow=0.5*(2*buy_share-1)+0.5*whale_net_share. 분배(≤-0.35) 신규 진입 차단만 기본 활성(veto_enabled=true), 매집(≥+0.35) 가산은 shadow 기록만(bonus_enabled=false, bonus_pts=0.0). 롤백: veto_enabled=false 또는 enabled=false."
+    },
+    "okx_crowding": {
+      "enabled": true,
+      "version": "v1.6",
+      "period": "5m",
+      "limit": 13,
+      "funding_overheat_8h_pct": 0.05,
+      "retail_long_ratio_min": 2.0,
+      "reject_code": "LONG_CROWDED",
+      "note": "v1.6 (2027-01-01): OKX 펀딩 과열(8h 환산 ≥ +0.05%) + 개인 계좌 롱 비율(≥ 2.0) 동시 충족 시 신규 진입 차단. 탑트레이더 포지션비율(top_pos·z·Δ30m)은 shadow 기록만(판단 미사용)."
+    },
     "note": "예비 대비: 진입점수 60→65, 5분 급등 추격 필터 4%→3%, 24h 상한 35→30%·하한 −12→−10%, 3일 상한 80→60%. 신호 가중치는 예비 검증값 그대로(VPD 0%, WPI5 29.3%, 거래대금 22.7%, 모멘텀 14.7%, 유동성 13.3%, RS 20%). 전략 v1.4 (2027-01-01): 진입점수 65→58, min_wpi5 8→5 (현물 빠른 포착 — 깊이 점검·스프레드 0.50%·손절 −5.0%·쿨다운 유지)."
   },
   "btc_regime": {

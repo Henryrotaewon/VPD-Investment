@@ -2532,8 +2532,10 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         if qty <= 0:
             continue
         order_ms = int(clock())
-        ex_extra = {"score": cand["score"], "score_parts": cand.get("score_parts"),
-                    "spread_pct": cand.get("spread_pct"), "book_impact_pct": cand.get("book_impact_pct")}
+        ex_extra = {"score": cand["score"], "score_pre_flow": cand.get("score_pre_flow", cand["score"]),
+                    "score_parts": cand.get("score_parts"),
+                    "spread_pct": cand.get("spread_pct"), "book_impact_pct": cand.get("book_impact_pct"),
+                    "whale_flow": cand.get("whale_flow"), "okx_crowding": cand.get("okx_crowding")}
         if venue == "coinone" and route is not None:
             # 코인원 0% 현물 라우팅 기록 — 수수료 0.0% + 추가비용 0.05% 는 core.Book 이 원장에 남긴다.
             ex_extra.update({"spread_pct": route.get("coinone_spread_pct"),
@@ -3447,6 +3449,16 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
         val0 = book.valuation(marks, trade_fx)
         st.apply_spot_finals_filters(scan_rows, up_q, cfg, int(clock()), float(val0["equity_krw"]),
                                      state.get("cooldowns"), now)
+        # 전략 v1.6: whale_flow 분배 차단 + okx_crowding 롱 과열 가드 (매집 가산은 shadow)
+        # — upbit_trades 메서드가 없는 기존 fake/시험(MD)은 그대로 건너뛴다(100% 호환).
+        if callable(getattr(md, "upbit_trades", None)):
+            try:
+                _wf_held = {p["market"] for p in state["spot_positions"]}
+                st.apply_whale_flow_layer(scan_rows, md, cfg, int(clock()), state, _wf_held)
+            except Exception as e:  # noqa: BLE001
+                _event(book, now, "WHALE_FLOW_ERROR",
+                       f"수급 레이어 실패 — 이번 회차는 수급 판단 없이 기존대로 진행(가격을 지어내지 않음): "
+                       f"{type(e).__name__}: {e}")
         passed = [r for r in scan_rows if r.get("passed")]
         passed.sort(key=lambda r: -r.get("score", 0))
         state["last_scan"] = [{k: r.get(k) for k in ("market", "coin", "score", "spread_pct", "book_impact_pct",
@@ -3548,6 +3560,29 @@ def _write_outputs(cfg: dict, paths: dict, state: dict, book: Book, ledger: Ledg
     atomic_write_text(paths["briefing"], _briefing(state, book, ledger, now, regime, marks, fx_info, val, eq, cum, dd))
 
 
+def _whale_flow_brief_line(state: dict) -> str:
+    """전략 v1.6 수급 레이어 한 줄 요약 (브리핑용)."""
+    wf = (state.get("signal_state") or {}).get("whale_flow") or {}
+    if not wf:
+        return "- 수급(v1.6): 기록 없음"
+    if wf.get("note") == "disabled":
+        return "- 수급(v1.6): 비활성(enabled=false)"
+    coins = wf.get("coins") or {}
+    vetoed = wf.get("vetoed") or []
+    ocv = wf.get("okx_crowding_vetoed") or []
+    bonus = wf.get("bonus_signals") or []
+    held_warn = [c for c, v in coins.items() if v.get("role") == "held" and v.get("veto_signal")]
+    parts = [f"- 수급(v1.6 whale_flow): 기록 {len(coins)}종목",
+             f"분배차단 {len(vetoed)}" + (f" [{', '.join(vetoed)}]" if vetoed else ""),
+             f"롱과열차단 {len(ocv)}" + (f" [{', '.join(ocv)}]" if ocv else ""),
+             f"매집신호(shadow) {len(bonus)}" + (f" [{', '.join(bonus[:6])}]" if bonus else "")]
+    if held_warn:
+        parts.append(f"보유경고 [{', '.join(held_warn)}]")
+    if wf.get("errors"):
+        parts.append(f"조회오류 {len(wf['errors'])}건")
+    return " · ".join(parts)
+
+
 def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: dict, marks: dict,
               fx_info: dict, val: dict, eq: float, cum: float, dd: float) -> str:
     meta = state["meta"]
@@ -3577,6 +3612,7 @@ def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: di
         f"- USDT/KRW {fx_info.get('fx_krw')} ({fx_info.get('fx_source') or fx_info.get('source')}, 봉 {fx_info.get('candle_kst')}, 상태 {fx_info.get('fx_status')}, 수신 {fx_info.get('fx_recv_ms')})",
         f"- 원장 {len(ledger.rows)}줄 · 누적 수수료 {book.state['totals']['fees_krw'] + book.state['totals']['fees_usdt'] * float(fx_info['fx_krw']):,.0f}원 · 추가 비용 {book.state['totals']['extra_krw'] + book.state['totals']['extra_usdt'] * float(fx_info['fx_krw']):,.0f}원",
         f"- 상태 {meta['status']} · 실행 {meta.get('runs', 0)}회 · 이익락 {meta.get('round_lock')}",
+        _whale_flow_brief_line(state),
         "",
         "## 거래소별 잔고",
     ]
