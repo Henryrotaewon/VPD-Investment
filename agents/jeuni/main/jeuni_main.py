@@ -45,7 +45,7 @@ INV_BUY_FRACTION = {"upbit": 0.60, "okx": 0.60, "binance_spot": 0.50,
                     "gate": 0.30, "bithumb": 0.20}
 INV_ASSETS = ["BTC", "ETH", "XRP", "SOL", "DOGE"]  # 시작 시 호가 확인 후 조정
 LEV_MAX = 20.0               # 자체 위험한도 (거래소 허용 최대 이내)
-LEV_MARGIN_BUDGET = 0.175    # 평가금액 대비 증거금 상한
+LEV_MARGIN_BUDGET = 0.30     # 평가금액 대비 증거금 상한 (공격안 v2)
 
 
 def now():
@@ -439,7 +439,7 @@ def buy_initial_inventory(st, fx):
 
 
 # ---------- 차익거래 (종목별 재고 제약) ----------
-def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=400_000.0):
+def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=600_000.0):
     if now() >= datetime.fromisoformat(st["ends_at"]):
         return False
     """양쪽 실제 호가, 수신 차이 2초 이내, 재고·현금·잔량 10% 상한 안에서만."""
@@ -460,7 +460,8 @@ def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=400_000.0):
     conv_s = fx if book_sell["currency"] == "USDT" else 1.0
     ask_krw = book_buy["asks"][0][0] * conv_b
     bid_krw = book_sell["bids"][0][0] * conv_s
-    if ask_krw <= 0 or bid_krw / ask_krw - 1 < 0.004:  # 비용 감안 최소 스프레드
+    required = FEES[buy_v] + FEES[sell_v] + 2 * EXTRA_COST + 0.0005
+    if ask_krw <= 0 or bid_krw / ask_krw - 1 < required:
         return False
     size = min(max_krw, st["cash"][buy_v] * 0.95, held * bid_krw * 0.98)
     if size < 100_000:
@@ -719,9 +720,9 @@ def manage_lev(st, fx):
     reason = None
     if equity_margin <= maintenance + liquidation_fee:
         reason = "liquidation"
-    elif pnl_pct <= -0.40:
+    elif pnl_pct <= -0.30:
         reason = "lev_stop"
-    elif lev["peak_pnl_pct"] >= 0.60 and pnl_pct <= lev["peak_pnl_pct"] - 0.30:
+    elif lev["peak_pnl_pct"] >= 0.40 and pnl_pct <= lev["peak_pnl_pct"] - 0.20:
         reason = "lev_trailing"
     elif pnl_pct >= 2.00:
         reason = "lev_take_profit"
@@ -799,10 +800,10 @@ def maybe_open_lev(st, eq, fx):
             continue
         if best is None or abs(chg) > abs(best[1]):
             best = (asset, chg)
-    if not best or abs(best[1]) < 0.04:
+    if not best or abs(best[1]) < 0.025:
         return
     asset, chg = best
-    margin = min(eq * LEV_MARGIN_BUDGET, st["cash"]["okx"] * 0.50)
+    margin = min(eq * LEV_MARGIN_BUDGET, st["cash"]["okx"] * 0.80)
     if margin < 100_000:
         return
     try:
@@ -886,6 +887,15 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
+    if st.get("strategy_version") != "aggressive-v2":
+        st["strategy_version"] = "aggressive-v2"
+        log_event({"type": "strategy_change", "version": "aggressive-v2",
+                   "reason": "user approved aggressive plan; arb fills 0 on day 1",
+                   "changes": {"arb_threshold": "pair fees + 2*extra + 0.05%",
+                               "arb_max_krw": 600000, "arb_max_fills_per_step": 5,
+                               "lev_margin_budget": 0.30, "lev_cash_cap": 0.80,
+                               "lev_entry_24h": 0.025, "lev_stop": -0.30,
+                               "lev_trailing": "peak>=40% and drop 20%p"}})
     if not st.get("start_snapshot_done"):
         st["start_snapshot_done"] = True
         log_event({"type": "equity_snapshot", "kind": "start", "equity": START_KRW,
@@ -917,7 +927,7 @@ def step(st):
     fills = 0
     for asset in INV_ASSETS + ["ADA", "LINK", "AVAX"]:
         for buy_v, sell_v in ARB_PAIRS:
-            if fills >= 3:
+            if fills >= 5:
                 break
             try:
                 if try_arb_pair(st, asset, buy_v, sell_v, fx):
