@@ -1,4 +1,4 @@
-# 🏆 Jene 본선 1라운드 전략 개선안 (초안, f2.0.0-preflight · 전략 v1.1 2026-12-31 · v1.2 2027-01-01 · v1.3 2027-01-01)
+# 🏆 Jene 본선 1라운드 전략 개선안 (초안, f2.0.0-preflight · 전략 v1.1 2026-12-31 · v1.2 2027-01-01 · v1.3 2027-01-01 · v1.4 2027-01-01 · v1.5 2027-01-01)
 
 작성: 2026-12-29 · 대상: 투자 아레나 **본선 1라운드 2027-01-01 09:00 ~ 2027-01-08 09:00 KST** (2026-12-31 일정 변경)
 (2R 01-11~01-18, 3R 01-19~01-26 · 라운드마다 500만원 새 원장 · 순위 배점 1R 5·4·3·2·1 / 2R 10·8·6·4·2 / 3R 15·12·9·6·3)
@@ -234,6 +234,18 @@
 - 기록: 원장 `reason="OVERHEAT_SHORT_ENTRY"` · `sleeve="overheat_short"` · `signal={chg24, wpi5, vol_ratio, funding_pct_8h, oi_usd, vol24_usd, spread_pct}`. 브리핑 선물 줄에 `[overheat_short]` 표기.
 - 청산(완전 청산) 후 같은 종목은 `state.overheat_short_cooldowns[inst]` 24h 재진입 금지(부분 TP1 청산은 포지션 유지라 쿨다운 없음).
 - 롤백: `perp.overheat_short.enabled=false`(보유 과열 숏은 `pos["sleeve"]`로 슬리브 청산 규칙 유지).
+
+### 3-11. 코인원 0% KRW 현물 스마트 라우팅 (전략 v1.5 · 2027-01-01)
+
+- **배경(실측 근거)** — 2026-12-30 15:48 KST 확정 요율: 코인원 KRW **0%** + 편도 추가비용 0.05% = 왕복 **0.10%**, 업비트 KRW 0.05% + 0.05% = 왕복 **0.20%** → 같은 종목 코인원이 **0.10%p** 유리. WLD 처럼 업비트 스프레드가 넓은 종목은 실측 왕복 0.516% vs 0.226%로 **0.29%p** 유리. 공개 API(`/public/v2/orderbook/KRW/{SYM}` · `/public/v2/ticker_new/KRW/{SYM}`) HTTP 200 · ~164ms, 100만원 10% 잔량 상한 관문 통과 6종목 = **BTC · ETH · SOL · XRP · DOGE · WLD**. (디지털엑스는 거래대금·깊이 탈락으로 미사용.)
+- **`config.json` `spot_routing`**: `enabled: true` · `coinone_enabled: true` · `coinone_allowlist: [BTC, ETH, SOL, XRP, DOGE, WLD]` · `coinone_min_vol24_krw: 1,000,000,000` · `coinone_max_spread_pct: 0.50` · `coinone_min_edge_pct: 0.05` · `fees.coinone_krw_taker_pct: 0.0` · `exchange.coinone_base_url: https://api.coinone.co.kr`.
+- **라우팅(`strategy.pick_spot_venue`, 순수 비교 함수)** — 후보는 먼저 **기존 업비트 관문**(스프레드 0.50% · 깊이 99%/0.35% · 5초)을 통과해야 한다. allowlist 종목만 추가로 코인원 호가·티커를 받아:
+  1) 코인원 allowlist · 2) 5초 신선도(발행·수신 모두 0~5000ms, 음수 나이 거절) · 3) 스프레드 ≤ 0.50% · 4) 24h 거래대금(`quote_volume`) ≥ 10억원 · 5) 10% 잔량 상한 깊이(체결률 ≥ 99% · 충격 ≤ 0.35%) — 전부 통과하고 6) **실효 매수 총비용**(예산을 10% 잔량 상한으로 밟은 ask VWAP × (1 + 거래소 수수료 + 편도 추가비용 0.05%))을 업비트와 비교해 **`coinone_edge_pct ≥ 0.05%p`** 이고 코인원 KRW 풀이 최소주문(10만원) 이상일 때만 `coinone`, 하나라도 어긋나면 `upbit`(폴백 사유는 `spot_routing` 규칙 이름으로 반환, 풀 부족 폴백은 원장 이벤트 `SPOT_ROUTE_FALLBACK`).
+- **체결·평가·청산**: 코인원 매수는 원장 `venue="coinone"`, **수수료 0.0%**(`fee_rate 0.0`) + 추가비용 0.05%, `routed_venue="coinone"` · `route_edge_pct` · `upbit_eff_cost_krw` · `coinone_eff_cost_krw` · `coinone_vol24_krw` 기록, 포지션 `pos["venue"]="coinone"`. **매도·손절·익절·이익잠금·회전·이익락 전량청산은 보유 venue(`pos["venue"]`)에서만** 한다. 코인원 평가·스냅샷 마크는 코인원 최우선 매수호가(bid1), 청산비용 추정 = 수량 × bid1 × (0% + 0.05%). 장중 1분봉 트리거는 같은 KRW 종목의 업비트 1분봉 가격 계열로 판정하고 체결은 코인원 호가로 한다(§2-19 공개).
+- **코인원 KRW 자금 — 공정성(무비용 즉시 KRW 이동 없음)**: 업비트→코인원 원화 즉시 이체 같은 지름길은 만들지 않았다. 코인원 KRW 풀은 `engine.ensure_coinone_krw_bridge`로만 만든다 — ① 업비트 KRW-USDT 호가로 USDT 매수(0.05% + 0.05%) → ② 업비트→코인원 USDT TRC-20 전송(**15분 잠금** · 업비트 공식 출금 수수료 0 USDT, 확인 불가 설정이면 2 USDT 공통 대체값+원장 문구) → ③ 도착 전에는 `transit`에만 있고 **사용 불가** → ④ 도착 후 코인원 KRW-USDT 최우선 매수호가로 매도(0% + 0.05%) → 코인원 KRW 풀. 브릿지 비용 ≈ 0.15% + 15분.
+- **1R 적용 범위**: 1R 원장의 코인원 KRW는 0원이므로 1R 실거래 사이클은 브릿지를 자동 호출하지 않는다. 라우팅 조건이 맞아도 코인원 KRW 풀이 없으면 **업비트로 폴백**한다(기존 업비트 보유 RITUAL·WLD 및 1R 원장 100% 호환). 어댑터·라우팅·브릿지는 구현·검증 완료 상태이며, 2R 자금 배분(예: 150~200만원 1회 브릿지)과 호출은 별도 결정 사항이다.
+- **안전장치 불변**: `entry_guards` · `depth_check` · 10% 호가 잔량 상한 · 5초 신선도 · `audit.py` 해시체인·잔고 재계산 오차 ≤ 1원 — 1줄도 완화하지 않았다.
+- **롤백**: `spot_routing.enabled=false` 또는 `spot_routing.coinone_enabled=false`(보유 코인원 포지션의 청산 규칙은 `pos["venue"]`로 유지).
 
 ---
 

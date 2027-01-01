@@ -46,7 +46,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from core import (  # noqa: E402
-    KST, Reject, QuoteBook, Ledger, Book, new_book_state, iso_kst, to_kst, ts_ms, floor_step,
+    KST, Reject, QuoteBook, Ledger, Book, new_book_state, VENUES, iso_kst, to_kst, ts_ms, floor_step,
     atomic_write_json, atomic_write_text, ENTRY_MAX_AGE_MS, snapshot_equity, snapshot_exit_cost,
     snap_valuation_kwargs,
     FX_GRACE_MS, FX_FINAL, FX_PROVISIONAL, FX_PENDING_HOLD, FX_CARRY_LAST_FINAL,
@@ -147,6 +147,39 @@ def _upbit_quotes_safe(md, markets: list[str], book: Book | None = None, now: da
     return out
 
 
+def _coinone_quote_safe(md, market: str, book: Book | None = None, now: datetime | None = None):
+    """코인원 KRW 현물 호가 조회(전략 v1.5) — 실패한 종목만 건너뛴다(가격을 지어내지 않음).
+
+    quote 는 venue="coinone" · symbol="KRW-{SYM}" · asks/bids/ts_ms/recv_ms/quote_id 를 가진 표준 스키마.
+    어댑터에 coinone_orderbook 이 없는 가짜 시세(기존 단위시험)에서는 None — 라우팅은 업비트로 폴백한다.
+    """
+    fn = getattr(md, "coinone_orderbook", None)
+    if fn is None:
+        return None
+    try:
+        q = fn(market)
+    except Exception as e:  # noqa: BLE001
+        if book is not None and now is not None:
+            _event(book, now, "QUOTE_FETCH_FAILED",
+                   f"{market} 코인원 호가 조회 실패 — 이 종목만 건너뜀(가격을 지어내지 않음): {type(e).__name__}: {e}")
+        return None
+    if isinstance(q, dict) and q.get("asks") and q.get("bids"):
+        return q
+    return None
+
+
+def _coinone_ticker_safe(md, market: str):
+    """코인원 KRW 현물 티커(24h 거래대금 quote_volume) — 실패 시 None."""
+    fn = getattr(md, "coinone_ticker", None)
+    if fn is None:
+        return None
+    try:
+        t = fn(market)
+    except Exception:  # noqa: BLE001
+        return None
+    return t if isinstance(t, dict) else None
+
+
 def _entry_guard_ok(cfg: dict, kind: str) -> tuple[bool, str]:
     """신규 진입 안전 가드. config.entry_guards 가 없거나 false 면 해당 신규 진입을 끈다(보수적 기본값).
 
@@ -183,7 +216,9 @@ def fee_rates(cfg: dict) -> dict:
     f = cfg["fees"]
     return {"upbit": float(f["upbit_krw_taker_pct"]) / 100.0,
             "bithumb": float(f["bithumb_krw_taker_pct"]) / 100.0,
-            "okx": float(f["okx_usdt_swap_taker_pct"]) / 100.0}
+            "okx": float(f["okx_usdt_swap_taker_pct"]) / 100.0,
+            # 전략 v1.5: 코인원 KRW 현물 0% — config.fees.coinone_krw_taker_pct (없으면 0.0)
+            "coinone": float(f.get("coinone_krw_taker_pct", 0.0)) / 100.0}
 
 
 def extra_rate(cfg: dict) -> float:
@@ -386,23 +421,31 @@ class _RoundLock:
 # 원장·상태 정합성 복구 (감사 2a·3e) — 강제 종료 뒤 재개
 # --------------------------------------------------------------------------
 def _reconcile_spot_positions(cfg: dict, state: dict, rows: list[dict]) -> None:
-    """원장의 현물 체결(spot_buy/spot_sell, KRW-USDT 제외)로 보유 현물 포지션을 재구성한다."""
+    """원장의 현물 체결(spot_buy/spot_sell, KRW-USDT 제외)로 보유 현물 포지션을 재구성한다.
+
+    v1.5: venue="upbit"(기존) 뿐 아니라 venue="coinone" 현물도 (venue, market) 키로 재구성한다.
+    기존 state 의 venue 키가 없는 포지션은 업비트(pos.get("venue", "upbit"))로 본다 — 1R 원장 100% 호환.
+    """
     rk = cfg["risk"]
     hard = float(rk.get("hard_stop_pct", 5.0)) / 100.0
-    replayed: dict[str, dict] = {}
+    replayed: dict[tuple, dict] = {}
     for r in rows:
-        if r.get("type") != "trade" or r.get("venue") != "upbit":
+        if r.get("type") != "trade":
+            continue
+        venue = r.get("venue")
+        if venue not in ("upbit", "coinone"):
             continue
         sym = r.get("symbol") or ""
         if sym == "KRW-USDT" or r.get("coin") == "USDT":
             continue
         k = r.get("trade_kind")
+        key = (venue, sym)
         if k == "spot_buy":
             coin = r.get("coin") or sym.split("-")[-1]
             fee_r = float(r.get("fee_rate") or 0.0) + float(r.get("extra_rate") or 0.0)
             px = float(r.get("price") or 0.0)
-            replayed[sym] = {
-                "market": sym, "coin": coin, "qty": float(r.get("qty") or 0.0),
+            replayed[key] = {
+                "venue": venue, "market": sym, "coin": coin, "qty": float(r.get("qty") or 0.0),
                 "entry_price": px, "entry_price_eff": px * (1.0 + fee_r),
                 "cost_krw": float(r.get("total_cost") or 0.0), "opened_at_kst": r.get("ts_kst"),
                 "peak_price": px, "stop_price": round(px * (1.0 - hard), 8),
@@ -414,7 +457,7 @@ def _reconcile_spot_positions(cfg: dict, state: dict, rows: list[dict]) -> None:
                 "entry_quote_id": r.get("quote_id"),
             }
         elif k == "spot_sell":
-            pos = replayed.get(sym)
+            pos = replayed.get(key)
             if pos is None:
                 continue
             qty_before = float(pos["qty"])
@@ -424,16 +467,17 @@ def _reconcile_spot_positions(cfg: dict, state: dict, rows: list[dict]) -> None:
             pos["qty"] = qty_before - sold
             pos["last_price"] = float(r.get("price") or pos.get("last_price") or pos["entry_price"])
             if pos["qty"] <= max(qty_before * 1e-9, 1e-12):
-                replayed.pop(sym, None)
-    old_by = {p.get("market"): p for p in (state.get("spot_positions") or [])}
+                replayed.pop(key, None)
+    old_by = {(p.get("venue", "upbit"), p.get("market")): p for p in (state.get("spot_positions") or [])}
     out: list[dict] = []
-    for sym, rp in replayed.items():
-        op = old_by.get(sym)
+    for key, rp in replayed.items():
+        op = old_by.get(key)
         if op is not None and abs(float(op.get("qty", 0.0)) - float(rp["qty"])) <= max(1e-12, abs(rp["qty"]) * 1e-9):
             out.append(op)   # 정상 상태 — 기존 포지션 객체(고점·손절선·tp1_done 등) 그대로 유지
         elif op is not None:
             merged = dict(op)
             merged.update({"qty": rp["qty"], "cost_krw": rp["cost_krw"], "last_price": rp["last_price"]})
+            merged.setdefault("venue", rp.get("venue", "upbit"))
             out.append(merged)
         else:
             out.append(rp)
@@ -498,6 +542,9 @@ def _reconcile_book_balances(cfg: dict, book: Book, rows: list[dict]) -> None:
         bs["positions"] = {}
         return
     bs["venues"] = copy.deepcopy(last_bal.get("venues") or bs.get("venues"))
+    # v1.5: 구버전 원장 줄(last_bal)에는 coinone 키가 없을 수 있다 — 모든 VENUES 키를 채워 둔다(0 잔고, 동작 불변)
+    for v in VENUES:
+        bs["venues"].setdefault(v, {"KRW": 0.0, "USDT": 0.0, "coins": {}})
     bs["transit"] = copy.deepcopy(last_bal.get("transit") or [])
     old_pos = bs.get("positions") or {}
     opens: dict[str, dict[int, dict]] = {}
@@ -2044,18 +2091,20 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
     prev_dt = to_kst(prev) if prev else (now - timedelta(minutes=int((rk.get("intrabar") or {}).get("minute_count", 60))))
     ib = rk.get("intrabar") or {}
 
-    def _fresh_quote(market: str):
-        q = _upbit_quotes_safe(md, [market], book, now).get(market)
+    def _fresh_quote(venue: str, market: str):
+        q = (_coinone_quote_safe(md, market, book, now) if venue == "coinone"
+             else _upbit_quotes_safe(md, [market], book, now).get(market))
         if q:
             qs.put(q)
-        return qs.get("upbit", market)
+        return qs.get(venue, market)
 
     def _sell(pos: dict, qty: float, reason: str, note: str = "", extra: dict | None = None):
         market = pos["market"]
-        _fresh_quote(market)
+        venue = pos.get("venue", "upbit")          # v1.5: 매도는 보유 venue 에서만 (업비트/코인원)
+        _fresh_quote(venue, market)
         order_ms = int(clock())          # 주문하는 순간의 실제 시각(회차 시작 시각 아님)
         try:
-            row = book.spot_sell("upbit", market, qty, qs, now, fx_info, reason=reason, is_entry=False,
+            row = book.spot_sell(venue, market, qty, qs, now, fx_info, reason=reason, is_entry=False,
                                  now_ms=order_ms, note=note, extra=extra)
         except Reject as e:
             _event(book, now, "EXIT_REJECTED", f"{market} {reason} 거절: {e.code} {e.detail}")
@@ -2068,18 +2117,19 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
 
     for pos in list(state["spot_positions"]):
         market, coin = pos["market"], pos["coin"]
-        q = qs.get("upbit", market)
+        venue = pos.get("venue", "upbit")      # v1.5: 기존 포지션은 venue 키가 없으면 업비트
+        q = qs.get(venue, market)
         bid = q["bids"][0][0] if (q and q.get("bids")) else None
-        t = tickers.get(market)
+        t = tickers.get(market) if venue == "upbit" else _coinone_ticker_safe(md, market)
         if t:
-            px = float(t["trade_price"])
+            px = float(t["trade_price"] if venue == "upbit" else t.get("last", bid or 0.0))
         elif bid is not None:
             # Fix B: v1/ticker 조회 실패 시 종목별 호가 최우선 매수호가로 대체(가격을 지어내지 않음)
             px = float(bid)
         else:
             px = float(pos.get("last_price", pos["entry_price"]))
         pos["last_price"] = px
-        marks[f"upbit:{coin}"] = float(bid) if bid else px
+        marks[f"{venue}:{coin}"] = float(bid) if bid else px
 
         if regime.get("regime") == "CRASH" and rk.get("crash_liquidate", True):
             _sell(pos, pos["qty"], "BTC_CRASH_GUARD", note="BTC 급락 국면 방어 청산")
@@ -2094,6 +2144,8 @@ def _manage_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
             gap_min = max(0, int((now - since).total_seconds() // 60) + 1)
             count = min(200, max(int(ib.get("minute_count", 60) or 60), gap_min + 2))
             try:
+                # v1.5: 코인원 보유 포지션의 장중 1분봉 트리거도 같은 KRW 종목의 업비트 1분봉을 가격 계열로 쓴다
+                #      (체결은 항상 보유 venue=coinone 최우선 매수호가·실주문 호가로만 함 — ASSUMPTIONS §2-19 공개)
                 mins = md.minute_candles(market, count=count, to=now)
                 triggers = prelim.evaluate_intrabar_sequence(pos, mins, since, now, cfg)
             except Exception as e:  # noqa: BLE001
@@ -2224,6 +2276,153 @@ def _ensure_okx_usdt(cfg: dict, md, book: Book, state: dict, now: datetime, fx_i
     return True
 
 
+# --------------------------------------------------------------------------
+# 전략 v1.5: 코인원 KRW 풀 브릿지 (공정성 — 무비용 즉시 KRW 이동 없음)
+#   업비트 KRW → (업비트 KRW-USDT 호가로) USDT 매수 0.05%+0.05% →
+#   업비트→코인원 USDT TRC-20 전송: 15분 잠금(주최자 일반 기준), 업비트 출금 수수료 공식 0 USDT
+#   (설정이 None 이면 core.resolve_withdrawal_fee 가 2 USDT 공통 대체값·원장 문구를 돌려준다) →
+#   도착 전에는 coinone USDT 잔고 0 (transit 에만 계상 — 사용 불가) →
+#   도착 후 코인원 KRW-USDT 매수호가로 USDT 매도(코인원 0% + 추가 0.05%) → 코인원 KRW 풀 확보.
+#   * 1R 원장의 코인원 KRW 는 0원이라 이 함수는 1R 실거래 사이클에서 자동 호출하지 않는다(라우팅은
+#     코인원 KRW 잔고가 부족하면 업비트로 폴백 — 무비용 이체 가정 없음). 2R 자금 배분·호출은 별도 결정 사항.
+# --------------------------------------------------------------------------
+def _bridge_coinone_usdt_to_krw(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict,
+                                qs: QuoteBook, marks: dict, eval_fx: dict | None = None, clock=None) -> list[dict]:
+    """도착한 코인원 USDT 를 코인원 KRW-USDT 매수호가로 팔아 KRW 로 바꾼다(수수료 0% + 추가 0.05%)."""
+    sfx = eval_fx if eval_fx is not None else fx_info
+    done: list[dict] = []
+    have = book.asset_balance("coinone", "USDT")
+    if have <= 1e-9:
+        return done
+    clock = clock or _make_order_clock(now)
+    q = _coinone_quote_safe(md, "KRW-USDT", book, now)
+    if q is None or not q.get("bids"):
+        _event(book, now, "BRIDGE_REJECTED", "코인원 KRW-USDT 호가 없음 — USDT→KRW 전환 보류")
+        return done
+    qs.put(q)
+    qty = floor_step(have, 0.0001)
+    if qty <= 0:
+        return done
+    order_ms = int(clock())
+    try:
+        row = book.spot_sell("coinone", "KRW-USDT", qty, qs, now, fx_info, reason="COINONE_KRW_BRIDGE",
+                             is_entry=False, now_ms=order_ms,
+                             note="코인원 KRW 풀 조성 — 브릿지 USDT→KRW 매도 (코인원 수수료 0% + 추가 0.05%)")
+    except Reject as e:
+        _event(book, now, "BRIDGE_REJECTED", f"코인원 USDT→KRW 매도 거절: {e.code} {e.detail}")
+        return done
+    done.append(row)
+    marks["coinone:USDT"] = float(q["bids"][0][0])
+    _snap(book, "FILL", now, marks, sfx, note="코인원 브릿지 USDT→KRW")
+    return done
+
+
+def ensure_coinone_krw_bridge(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict,
+                              qs: QuoteBook, need_krw: float, marks: dict,
+                              eval_fx: dict | None = None, clock=None) -> dict:
+    """코인원 KRW 풀이 need_krw 보다 적을 때 공정한 브릿지로 충전한다(전략 v1.5).
+
+    단계(한 호출에서 가능한 데까지):
+      1) 코인원에 도착한 USDT 가 있으면 코인원 KRW-USDT 매수호가로 매도 → KRW
+      2) 충전 후에도 KRW 가 부족하고 진행 중 전송도 없으면:
+         업비트 KRW-USDT 매수 → 업비트→코인원 USDT TRC-20 전송(출금 수수료·15분 잠금)
+      3) 도착 전에는 사용 불가 — 다음 회차 `book.settle_transfers(now)` 가 transfer_in 을 남긴 뒤에만
+         코인원 USDT→KRW 전환이 된다.
+
+    반환: {"ok", "status", "converted": [...], "transfer": row|None, "usdt_bought": float,
+           "withdrawal_fee_usdt": float, "pending_usdt": float, "coinone_krw": float}
+    """
+    sr = cfg.get("spot_routing") or {}
+    tx = cfg.get("transfers") or {}
+    res = {"ok": False, "status": "", "converted": [], "transfer": None, "usdt_bought": 0.0,
+           "withdrawal_fee_usdt": 0.0, "pending_usdt": 0.0, "coinone_krw": 0.0}
+    if not (sr.get("enabled", False) and sr.get("coinone_enabled", False)):
+        res["status"] = "ROUTING_DISABLED"
+        return res
+    if not tx.get("enabled", True):
+        res["status"] = "TRANSFERS_DISABLED"
+        return res
+    sfx = eval_fx if eval_fx is not None else fx_info
+    clock = clock or _make_order_clock(now)
+    fx = float(fx_info["fx_krw"])
+    res["converted"] = _bridge_coinone_usdt_to_krw(cfg, md, book, state, now, fx_info, qs, marks,
+                                                    eval_fx=sfx, clock=clock)
+    have_krw = book.asset_balance("coinone", "KRW")
+    pending_usdt = sum(float(t["amount"]) for t in book.state["transit"]
+                       if t["to_venue"] == "coinone" and t["asset"] == "USDT")
+    res["pending_usdt"] = pending_usdt
+    if have_krw >= need_krw:
+        res["ok"] = True
+        res["status"] = "CONVERTED" if res["converted"] else "FUNDED"
+        res["coinone_krw"] = book.asset_balance("coinone", "KRW")
+        return res
+    if pending_usdt * fx >= (need_krw - have_krw):
+        res["status"] = "PENDING_TRANSFER"
+        res["coinone_krw"] = have_krw
+        return res
+    shortfall_krw = max(0.0, need_krw - have_krw - pending_usdt * fx)
+    krw_have = book.asset_balance("upbit", "KRW")
+    q = _upbit_quotes_safe(md, ["KRW-USDT"], book, now).get("KRW-USDT")
+    if q is None or not q.get("asks"):
+        res["status"] = "NO_UPBIT_USDT_QUOTE"
+        res["coinone_krw"] = have_krw
+        return res
+    qs.put(q)
+    ask = float(q["asks"][0][0])
+    fee_r = fee_rates(cfg)["upbit"] + extra_rate(cfg)
+    # 업비트 매수 수수료·추가비용(0.10%)과 도착 뒤 코인원 매도 추가비용(0.05%)을 감안해 0.3% 여유를 더 산다
+    want_krw = min(shortfall_krw * 1.003, krw_have * 0.98)
+    qty_usdt = floor_step(want_krw / (ask * (1.0 + fee_r)), 0.0001)
+    if qty_usdt < 10:
+        res["status"] = "AMOUNT_TOO_SMALL"
+        res["coinone_krw"] = have_krw
+        return res
+    order_ms = int(clock())
+    try:
+        buy = book.spot_buy("upbit", "KRW-USDT", qty_usdt, qs, now, fx_info, reason="COINONE_KRW_BRIDGE",
+                            now_ms=order_ms, note="코인원 KRW 풀 조성 — 업비트 KRW-USDT USDT 매수")
+    except Reject as e:
+        _event(book, now, "BRIDGE_REJECTED", f"코인원 브릿지 USDT 매수 거절: {e.code} {e.detail}")
+        res["status"] = "BUY_REJECTED"
+        res["coinone_krw"] = have_krw
+        return res
+    marks["upbit:USDT"] = float(q["bids"][0][0]) if q.get("bids") else ask
+    _snap(book, "FILL", now, marks, sfx, note="코인원 브릿지용 USDT 매수")
+    bought = float(buy["qty"])
+    res["usdt_bought"] = bought
+    fee_info = resolve_withdrawal_fee("upbit", "USDT", str(tx.get("network") or ""),
+                                      official_fee=tx.get("withdrawal_fee_usdt"), checked_kst=now)
+    fee = float(fee_info["fee_coin"])
+    res["withdrawal_fee_usdt"] = fee
+    net = round(bought - fee, 12)
+    if net <= 0:
+        _event(book, now, "TRANSFER_REJECTED", f"코인원 브릿지 USDT 전송 거절: 출금 수수료 {fee} USDT ≥ 매수량 {bought}")
+        res["status"] = "TRANSFER_REJECTED"
+        res["coinone_krw"] = have_krw
+        return res
+    lock_min = float(tx.get("lock_minutes", 15.0))
+    note = (f"USDT 전송(가정: {tx.get('network')} 연결 · {lock_min:g}분 잠금 · 수수료 {fee:g} USDT · 출처 {fee_info['source']}"
+            f" · 코인원 KRW 풀 브릿지)")
+    if fee_info.get("marker"):
+        note += (f" · {fee_info['marker']} · 확인 {iso_kst(now)} · 출금 거래소 upbit · 코인 USDT · "
+                 f"네트워크 {tx.get('network')}")
+    try:
+        tx_row = book.transfer("upbit", "coinone", "USDT", net, fee, lock_min, now, note=note)
+    except Reject as e:
+        _event(book, now, "TRANSFER_REJECTED", f"코인원 브릿지 USDT 전송 거절: {e.code}")
+        res["status"] = "TRANSFER_REJECTED"
+        res["coinone_krw"] = have_krw
+        return res
+    res["transfer"] = tx_row
+    res["ok"] = False
+    res["status"] = "TRANSFER_STARTED"
+    res["coinone_krw"] = have_krw
+    _event(book, now, "COINONE_BRIDGE_STARTED",
+           f"코인원 KRW 풀 브릿지: 업비트 KRW-USDT 로 USDT {bought:.4f} 매수 → 코인원 TRC-20 전송"
+           f"(수수료 {fee:g} USDT · {lock_min:g}분 잠금, 도착 전 사용 불가)")
+    return res
+
+
 def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info: dict, marks: dict,
                  qs: QuoteBook, tickers: dict, regime: dict, passed: list[dict],
                  eval_fx: dict | None = None, clock=None) -> list[dict]:
@@ -2254,12 +2453,14 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
     if prelim.rotation_allowed(len(state["spot_positions"]), max_pos):
         view = {"positions": state["spot_positions"], "cooldowns": cd}
         for pos, cand in prelim.plan_rotation(view, passed, tickers, now, cfg):
-            q = _upbit_quotes_safe(md, [pos["market"]], book, now).get(pos["market"])
+            pven = pos.get("venue", "upbit")        # v1.5: 매도는 보유 venue 에서만
+            q = (_coinone_quote_safe(md, pos["market"], book, now) if pven == "coinone"
+                 else _upbit_quotes_safe(md, [pos["market"]], book, now).get(pos["market"]))
             if q:
                 qs.put(q)
             order_ms = int(clock())
             try:
-                row = book.spot_sell("upbit", pos["market"], pos["qty"], qs, now, fx_info, reason="SLOT_ROTATION",
+                row = book.spot_sell(pven, pos["market"], pos["qty"], qs, now, fx_info, reason="SLOT_ROTATION",
                                      is_entry=False, now_ms=order_ms,
                                      note=f"정체 슬롯 교체 → {cand['coin']} 대기 (보유 {float(pos.get('score', 0)):.1f} / 후보 {float(cand['score']):.1f})")
             except Reject as e:
@@ -2273,6 +2474,10 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             held.discard(pos["market"])
 
     held = {p["market"] for p in state["spot_positions"]}
+    min_order_krw = float(rk.get("min_order_krw", 100000))
+    sr = cfg.get("spot_routing") or {}
+    sr_on = bool(sr.get("enabled", False) and sr.get("coinone_enabled", False))
+    allow_set = {str(x).upper() for x in (sr.get("coinone_allowlist") or [])}
     for cand in passed:
         if len(state["spot_positions"]) >= max_pos:
             break
@@ -2281,10 +2486,10 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             continue
         val = book.valuation(marks, fx_info)
         equity_now = float(val["equity_krw"])
-        invested_now = sum(d["value_krw"] for d in val["coins"] if d["venue"] == "upbit")
+        invested_now = sum(d["value_krw"] for d in val["coins"])      # v1.5: 전 거래소 현물 평가 합(코인원 포함)
         cash_now = book.asset_balance("upbit", "KRW")
         budget = st.spot_slot_budget(cand, equity_now, invested_now, cash_now, tbl, cfg)
-        if budget < float(rk.get("min_order_krw", 100000)):
+        if budget < min_order_krw:
             continue
         # 감사 피드백 2번: 신규 진입 주문 **직전에 호가를 다시 받아** 주문하는 순간의 시각(clock)으로
         # 발행시각·수신시각 모두 0 <= 나이 <= 5초인지 검사한다(회차 시작 시각 기준은 폐기).
@@ -2294,38 +2499,76 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             _event(book, now, "ENTRY_REJECTED", f"{m} 매수 거절: NO_QUOTE (주문 직전 호가 재조회 실패)")
             continue
         qs.put(q)
+
+        # ---- 전략 v1.5: 코인원 0% KRW 현물 스마트 라우팅 ----
+        # allowlist 종목만 비교한다(그 외 종목은 기존처럼 업비트 — 어댑터 호출·원장 줄 없음).
+        venue = "upbit"
+        route = None
+        if sr_on and str(cand.get("coin", "")).upper() in allow_set:
+            co_q = _coinone_quote_safe(md, m, book, now)
+            co_tk = _coinone_ticker_safe(md, m) if co_q is not None else None
+            pick = st.pick_spot_venue(cfg, cand.get("coin", ""), q, co_q, tickers.get(m), co_tk,
+                                      budget_krw=budget, now_ms=int(clock()))
+            route = pick
+            if pick["venue"] == "coinone":
+                co_cash = book.asset_balance("coinone", "KRW")
+                budget_co = st.spot_slot_budget(cand, equity_now, invested_now, co_cash, tbl, cfg)
+                if budget_co >= min_order_krw and co_q is not None:
+                    venue = "coinone"
+                    budget = budget_co
+                    q = co_q
+                    qs.put(q)
+                else:
+                    # 공정성: 무비용 즉시 원화 이동 같은 지름길 없음 — 코인원 KRW 풀이 없으면 업비트로 폴백한다.
+                    _event(book, now, "SPOT_ROUTE_FALLBACK",
+                           f"{m} 코인원 라우팅 조건(실효 {pick.get('coinone_edge_pct')}%p 유리)이지만 "
+                           f"코인원 KRW 풀 부족(보유 {co_cash:,.0f}원 · 최소 주문 {min_order_krw:,.0f}원) — "
+                           f"무비용 이체 없이 업비트로 폴백(브릿지 미실행)")
+                    route = {**pick, "fallback": "COINONE_KRW_INSUFFICIENT"}
+
         ask1 = float(q["asks"][0][0])
-        fee_r = fee_rates(cfg)["upbit"] + extra_rate(cfg)
+        fee_r = fee_rates(cfg)[venue] + extra_rate(cfg)
         qty = floor_step(budget / (ask1 * (1.0 + fee_r)), 0.00000001)
         if qty <= 0:
             continue
         order_ms = int(clock())
+        ex_extra = {"score": cand["score"], "score_parts": cand.get("score_parts"),
+                    "spread_pct": cand.get("spread_pct"), "book_impact_pct": cand.get("book_impact_pct")}
+        if venue == "coinone" and route is not None:
+            # 코인원 0% 현물 라우팅 기록 — 수수료 0.0% + 추가비용 0.05% 는 core.Book 이 원장에 남긴다.
+            ex_extra.update({"spread_pct": route.get("coinone_spread_pct"),
+                             "book_impact_pct": route.get("checks", {}).get("depth_impact_pct"),
+                             "routed_venue": "coinone", "route_edge_pct": route.get("coinone_edge_pct"),
+                             "coinone_vol24_krw": route.get("coinone_vol24_krw"),
+                             "upbit_eff_cost_krw": route.get("upbit_eff_cost_krw"),
+                             "coinone_eff_cost_krw": route.get("coinone_eff_cost_krw")})
         try:
-            row = book.spot_buy("upbit", m, qty, qs, now, fx_info, reason="ENTRY_SIGNAL", now_ms=order_ms,
-                                lot_step=0.00000001,
-                                extra={"score": cand["score"], "score_parts": cand.get("score_parts"),
-                                       "spread_pct": cand.get("spread_pct"), "book_impact_pct": cand.get("book_impact_pct")})
+            row = book.spot_buy(venue, m, qty, qs, now, fx_info, reason="ENTRY_SIGNAL", now_ms=order_ms,
+                                lot_step=0.00000001, extra=ex_extra)
         except Reject as e:
             _event(book, now, "ENTRY_REJECTED", f"{m} 매수 거절: {e.code} {e.detail}")
             continue
         done.append(row)
         hard = float(rk["hard_stop_pct"]) / 100.0
         pos = {
-            "market": m, "coin": cand["coin"], "qty": float(row["qty"]),
+            "venue": venue, "market": m, "coin": cand["coin"], "qty": float(row["qty"]),
             "entry_price": float(row["price"]), "entry_price_eff": float(row["price"]) * (1.0 + fee_r),
             "cost_krw": float(row["total_cost"]), "opened_at_kst": iso_kst(now),
             "peak_price": float(row["price"]), "stop_price": round(float(row["price"]) * (1.0 - hard), 8),
             "tp1_done": False, "tp2_done": False, "score": cand["score"],
             "vpd": cand.get("vpd"), "wpi5": cand.get("wpi5"), "vwpi5": cand.get("vwpi5"),
             "vol_ratio": cand.get("vol_ratio"), "chg24": cand.get("chg24"), "rs_pct": cand.get("rs_pct"),
-            "spread_pct": cand.get("spread_pct"), "book_impact_pct": cand.get("book_impact_pct"),
+            "spread_pct": cand.get("spread_pct") if venue == "upbit" else (route or {}).get("coinone_spread_pct"),
+            "book_impact_pct": cand.get("book_impact_pct"),
             "regime_at_entry": regime.get("regime"), "last_price": float(row["price"]),
             "entry_quote_id": row.get("quote_id"),
         }
+        if venue == "coinone" and route is not None:
+            pos["route_edge_pct"] = route.get("coinone_edge_pct")
         state["spot_positions"].append(pos)
         held.add(m)
-        marks[f"upbit:{cand['coin']}"] = float(q["bids"][0][0]) if q.get("bids") else ask1
-        _snap(book, "FILL", now, marks, sfx, note=f"현물 진입 {m} score {cand['score']}")
+        marks[f"{venue}:{cand['coin']}"] = float(q["bids"][0][0]) if q.get("bids") else ask1
+        _snap(book, "FILL", now, marks, sfx, note=f"현물 진입 {m} score {cand['score']}" + (" [coinone]" if venue == "coinone" else ""))
     return done
 
 
@@ -2618,12 +2861,14 @@ def _round_lock_liquidate_all(cfg: dict, md, book: Book, state: dict, now: datet
     sfx = eval_fx if eval_fx is not None else fx_info
     clock = clock or _make_order_clock(now)
     for pos in list(state["spot_positions"]):
-        q = _upbit_quotes_safe(md, [pos["market"]], book, now).get(pos["market"])
+        pven = pos.get("venue", "upbit")      # v1.5: 매도는 보유 venue 에서만
+        q = (_coinone_quote_safe(md, pos["market"], book, now) if pven == "coinone"
+             else _upbit_quotes_safe(md, [pos["market"]], book, now).get(pos["market"]))
         if q:
             qs.put(q)
         order_ms = int(clock())
         try:
-            row = book.spot_sell("upbit", pos["market"], pos["qty"], qs, now, fx_info, reason="PROFIT_LOCK",
+            row = book.spot_sell(pven, pos["market"], pos["qty"], qs, now, fx_info, reason="PROFIT_LOCK",
                                  is_entry=False, now_ms=order_ms)
             realized = _apply_spot_sell(cfg, state, pos, row, "PROFIT_LOCK", now)
             book._row("realized", now, ref_seq=row.get("seq"), market=pos["market"], coin=pos.get("coin"),
@@ -3055,18 +3300,33 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
     # 보유 현물·선물의 호가·시세 먼저
     for pos in state["spot_positions"]:
         m = pos["market"]
+        if pos.get("venue", "upbit") == "coinone":
+            # v1.5: 코인원 보유 마크 — 코인원 티커 마지막 체결가(없으면 아래 호가 bid 로 대체)
+            tco = _coinone_ticker_safe(md, m)
+            if tco and tco.get("last"):
+                marks[f"coinone:{pos['coin']}"] = float(tco["last"])
+            continue
         t = tickers.get(m)
         if t:
             marks[f"upbit:{pos['coin']}"] = float(t["trade_price"])
-    if state["spot_positions"]:
+    up_spot = [p for p in state["spot_positions"] if p.get("venue", "upbit") == "upbit"]
+    co_spot = [p for p in state["spot_positions"] if p.get("venue", "upbit") == "coinone"]
+    if up_spot:
         # 감사 2b: 한 종목 호가 조회 실패가 회차 전체를 멈추지 않게 종목별로 격리한다.
         # 원칙 6-2: 현물 평가는 최우선 매수호가(bid) 기준 — 호가가 있으면 marks 를 bid 로 바꾼다.
-        up_q0 = _upbit_quotes_safe(md, [p["market"] for p in state["spot_positions"]], book, now)
-        coin_by_market = {p["market"]: p["coin"] for p in state["spot_positions"]}
+        up_q0 = _upbit_quotes_safe(md, [p["market"] for p in up_spot], book, now)
+        coin_by_market = {p["market"]: p["coin"] for p in up_spot}
         for m, q in up_q0.items():
             qs.put(q)
             if q.get("bids"):
                 marks[f"upbit:{coin_by_market.get(m, m.split('-')[-1])}"] = float(q["bids"][0][0])
+    for p in co_spot:
+        # v1.5: 코인원 보유 현물 평가 마크 = 코인원 최우선 매수호가(bid1)
+        q = _coinone_quote_safe(md, p["market"], book, now)
+        if q:
+            qs.put(q)
+            if q.get("bids"):
+                marks[f"coinone:{p['coin']}"] = float(q["bids"][0][0])
 
     # 평가할 때만 5분 예외: 원래 분봉 미확보 → 현재 시세(marks)로 잠정 스냅샷을 append하고 보류 등록(비차단)
     if prov_for_eval is not None:
@@ -3078,12 +3338,19 @@ def _run_cycle_locked(cfg: dict, args, md, now: datetime, round_no: int, paths: 
     if now >= to_kst(state["meta"]["end_kst"]):
         # 원칙 6-2: END 스냅샷도 현물은 최우선 매수호가(bid) 기준 — 호가를 받아 marks 를 bid 로 맞춘다(감사 2b 격리)
         if state["spot_positions"]:
-            up_qe = _upbit_quotes_safe(md, [p["market"] for p in state["spot_positions"]], book, now)
-            coin_by_market_e = {p["market"]: p["coin"] for p in state["spot_positions"]}
+            up_e = [p for p in state["spot_positions"] if p.get("venue", "upbit") == "upbit"]
+            up_qe = _upbit_quotes_safe(md, [p["market"] for p in up_e], book, now) if up_e else {}
+            coin_by_market_e = {p["market"]: p["coin"] for p in up_e}
             for m, q in up_qe.items():
                 qs.put(q)
                 if q.get("bids"):
                     marks[f"upbit:{coin_by_market_e.get(m, m.split('-')[-1])}"] = float(q["bids"][0][0])
+            for p in [x for x in state["spot_positions"] if x.get("venue", "upbit") == "coinone"]:
+                q = _coinone_quote_safe(md, p["market"], book, now)
+                if q:
+                    qs.put(q)
+                    if q.get("bids"):
+                        marks[f"coinone:{p['coin']}"] = float(q["bids"][0][0])
         for key, pos in book.state["positions"].items():
             try:
                 mk = md.okx_mark_price(pos["inst_id"])
@@ -3250,7 +3517,7 @@ def _write_outputs(cfg: dict, paths: dict, state: dict, book: Book, ledger: Ledg
                                "fx_ref_ms": fx_info.get("fx_ref_ms"), "fx_recv_ms": fx_info.get("fx_recv_ms")}
     equity_row = {
         "ts_kst": iso_kst(now), "equity_krw": round(eq, 2),
-        "cash_krw": round(book.asset_balance("upbit", "KRW"), 2),
+        "cash_krw": round(sum(book.asset_balance(v, "KRW") for v in VENUES), 2),
         "invested_krw": round(sum(d["value_krw"] for d in val["coins"]), 2),
         "cum_return_pct": round(cum, 3), "drawdown_pct": round(dd, 3),
         "mdd_pct": round(float(book.state.get("mdd_pct", 0.0)), 3),
@@ -3313,7 +3580,7 @@ def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: di
         "",
         "## 거래소별 잔고",
     ]
-    for v in ("upbit", "bithumb", "okx"):
+    for v in VENUES:
         b = book.state["venues"][v]
         coins = ", ".join(f"{c} {q:,.6f}" for c, q in (b.get("coins") or {}).items()) or "—"
         lines.append(f"- {v}: KRW {b['KRW']:,.2f} · USDT {b['USDT']:,.4f} · 코인 {coins}")
@@ -3324,8 +3591,9 @@ def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: di
     if not state["spot_positions"]:
         lines.append("- 없음")
     for p in state["spot_positions"]:
-        px = marks.get(f"upbit:{p['coin']}", p.get("last_price"))
-        lines.append(f"- {p['coin']} ({p['market']}) qty {p['qty']:,.6f} · 진입 {p['entry_price']:,.6g} · 현재 {px:,.6g} · "
+        pven = p.get("venue", "upbit")
+        px = marks.get(f"{pven}:{p['coin']}", p.get("last_price"))
+        lines.append(f"- {p['coin']} ({pven} {p['market']}) qty {p['qty']:,.6f} · 진입 {p['entry_price']:,.6g} · 현재 {px:,.6g} · "
                      f"손절선 {p.get('stop_price')} · 점수 {p.get('score')} · 진입 {p.get('opened_at_kst')}")
     lines += ["", "## 선물 포지션"]
     if not book.state["positions"]:

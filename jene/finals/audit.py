@@ -82,7 +82,8 @@ def _add(venues: dict, venue: str, asset: str, delta: float) -> None:
 
 
 def _empty_venues() -> dict:
-    return {v: {"KRW": 0.0, "USDT": 0.0, "coins": {}} for v in ("upbit", "bithumb", "okx")}
+    # v1.5: 코인원 KRW 현물(venue="coinone") 원장 replay 지원 — 기존 3개 거래소와 같은 잔고 구조다.
+    return {v: {"KRW": 0.0, "USDT": 0.0, "coins": {}} for v in ("upbit", "bithumb", "okx", "coinone")}
 
 
 def _snapshot_equity(balances: dict, marks: dict, fx: float, **kw) -> float:

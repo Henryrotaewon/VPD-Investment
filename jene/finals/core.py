@@ -82,7 +82,10 @@ def clock_ms() -> int:
 
 # 3-1 확정 수수료표 (일반계정 VIP0 시장가 + 국내 원화마켓 무료 신청 할인, 주최자 확정 2026-12-28 · 국내 할인 요율 2026-12-30 15:48 KST 변경)
 # 국내 4사 확정: 업비트 0.05% · 빗썸 0.04% · 코인원 0% · 디지털엑스(구 코빗) 0% (공통 추가 비용 편도 0.05%는 네 곳 모두 별도).
-# 코인원·디지털엑스는 확정 요율만 기록하고 Jene 거래소 목록에는 넣지 않는다(미검증·미사용). 거래량 등급·거래소 코인 할인 제외.
+# 거래량 등급·거래소 코인 할인 제외.
+# 전략 v1.5 (2027-01-01): 코인원 KRW 현물(0%)을 스마트 라우팅 거래소로 연결한다 — 요율은 config.fees.coinone_krw_taker_pct
+# 를 engine.fee_rates(cfg)가 읽어 Book.fee_rates["coinone"]=0.0 으로 넣는다(core.FEE_RATES 실거래소 목록은 기존 3곳 그대로 —
+# 기존 단위시험 test_finals·test_v4_final_rules 가 "coinone not in FEE_RATES" 를 단언하므로 유지). 디지털엑스는 확정 요율만 기록(미사용).
 FEE_RATES: dict[str, float] = {
     "upbit": 0.0005,    # 업비트 KRW 0.05%
     "bithumb": 0.0004,  # 빗썸 KRW 0.04% (2026-12-30 15:48 KST 변경, 기존 0.25%)
@@ -225,7 +228,7 @@ def _trade_fx_fields(fx_info) -> dict:
         })
     return out
 
-VENUES = ("upbit", "bithumb", "okx")
+VENUES = ("upbit", "bithumb", "okx", "coinone")   # v1.5: 코인원 KRW 현물 추가(기존 3곳 동작 불변)
 EPS = 1e-9
 
 
@@ -542,6 +545,7 @@ def new_book_state() -> dict:
             "upbit": {"KRW": 0.0, "USDT": 0.0, "coins": {}},
             "bithumb": {"KRW": 0.0, "USDT": 0.0, "coins": {}},
             "okx": {"KRW": 0.0, "USDT": 0.0, "coins": {}},
+            "coinone": {"KRW": 0.0, "USDT": 0.0, "coins": {}},   # v1.5
         },
         "positions": {},   # "okx:BTC-USDT-SWAP" → perp position
         "transit": [],     # [{"id","asset","amount","to_venue","from_venue","eta_ms","created_ms"}]
@@ -828,7 +832,9 @@ class Book:
         fx = self._fx(fx_info)
         coin = symbol.split("-")[-1].upper()
         q = qty if not lot_step else floor_step(qty, lot_step)
-        held = float(self.state["venues"][venue]["coins"].get(coin, 0.0))
+        # v1.5: USDT 보유는 coins 사전이 아니라 거래소 USDT 현금 필드에 있다 — 코인원 KRW-USDT 매도(브릿지)를 위해
+        # asset_balance 로 조회한다(일반 코인은 coins.get(coin) 과 동일, 기존 동작 불변).
+        held = self.asset_balance(venue, coin)
         if q <= 0:
             raise Reject("ZERO_QTY")
         if held + 1e-9 < q:

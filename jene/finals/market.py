@@ -304,6 +304,68 @@ def build_eval_fx(rows: list[dict], ref_ms: int, recv_ms: int) -> dict | None:
     }
 
 
+def parse_coinone_orderbook(d: dict, symbol: str, recv_ms: int) -> dict | None:
+    """코인원 공개 오더북 v2 응답 → 표준 quote (venue="coinone", kind="spot").
+
+    응답 예: {"result":"success","error_code":"0","timestamp":1798804287777,"id":"...",
+             "asks":[{"price":"66870000","qty":"0.08182341"}...],"bids":[...]}
+    - asks=[매도호가], bids=[매수호가] (make_quote 가 asks 오름차순·bids 내림차순 정렬)
+    - ts_ms = 거래소 timestamp, recv_ms = 수신 시각, quote_id = "coinone:KRW-{SYM}:{ts}:{id}"
+    실패(result!=success·오류코드·빈 호가·파싱 불가)면 None — 가격을 지어내지 않는다.
+    """
+    if not isinstance(d, dict) or str(d.get("result") or "") != "success":
+        return None
+    sym = str(symbol).split("-")[-1].upper()
+    market = f"KRW-{sym}"
+    try:
+        asks = [[float(x["price"]), float(x["qty"])] for x in (d.get("asks") or [])]
+        bids = [[float(x["price"]), float(x["qty"])] for x in (d.get("bids") or [])]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not asks or not bids:
+        return None
+    recv = int(recv_ms)
+    ts = int(d.get("timestamp") or recv)
+    seq = d.get("id") or ts
+    q = make_quote("coinone", market, "spot", asks, bids, ts, recv, seq=seq)
+    if not q.get("asks") or not q.get("bids"):
+        return None
+    q["venue"] = "coinone"
+    return q
+
+
+def parse_coinone_ticker(d: dict, symbol: str, recv_ms: int) -> dict | None:
+    """코인원 공개 티커 v2(ticker_new) 응답 → 정규화 티커.
+
+    응답 예: {"result":"success","tickers":[{"quote_currency":"krw","target_currency":"btc",
+             "timestamp":1798804282040,"last":"66870000.0","quote_volume":"45469116531.5285",
+             "target_volume":"679.56941356","high":"...","low":"...","first":"...",
+             "best_asks":[...],"best_bids":[...]}]}
+    quote_volume = 24h 원화 거래대금(KRW). 실패·last<=0 이면 None.
+    """
+    if not isinstance(d, dict) or str(d.get("result") or "") != "success":
+        return None
+    rows = d.get("tickers") or []
+    if not rows:
+        return None
+    t = rows[0]
+    sym = str(symbol).split("-")[-1].upper()
+    try:
+        last = float(t.get("last") or 0.0)
+        vol = float(t.get("quote_volume") or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if last <= 0:
+        return None
+    recv = int(recv_ms)
+    ts = int(t.get("timestamp") or d.get("server_time") or recv)
+    return {"venue": "coinone", "market": f"KRW-{sym}", "symbol": sym, "last": last,
+            "quote_volume": vol, "quote_volume_24h_krw": vol,
+            "target_volume": float(t.get("target_volume") or 0.0),
+            "high": float(t.get("high") or 0.0), "low": float(t.get("low") or 0.0),
+            "first": float(t.get("first") or 0.0), "ts_ms": ts, "recv_ms": recv}
+
+
 class FinalsMarket:
     def __init__(self, cfg: dict):
         if requests is None:
@@ -314,6 +376,7 @@ class FinalsMarket:
         self.binance = ex.get("binance_data_base_url", "https://data-api.binance.vision").rstrip("/")
         self.bithumb = ex.get("bithumb_base_url", "https://api.bithumb.com").rstrip("/")
         self.okx_base = ex.get("okx_base_url", "https://www.okx.com").rstrip("/")
+        self.coinone = ex.get("coinone_base_url", "https://api.coinone.co.kr").rstrip("/")
         self.s = requests.Session()
         self.s.headers.update({"User-Agent": "jene-finals-engine/2.0 (PAPER ONLY; public data)"})
         self.pace_s = 0.12
@@ -757,6 +820,41 @@ class FinalsMarket:
             out[r["market"]] = make_quote("upbit", r["market"], "spot", asks, bids,
                                           int(r.get("timestamp") or recv), recv, seq=int(r.get("timestamp") or 0))
         return out
+
+    # ------------------------------------------------------------------
+    # 코인원 공개 API (전략 v1.5 — 코인원 KRW 현물 0% 스마트 라우팅) — 공개 시세만
+    # ------------------------------------------------------------------
+    def coinone_orderbook(self, symbol: str, recv_ms: int | None = None) -> dict | None:
+        """코인원 현물 오더북 → 표준 quote (venue="coinone").
+
+        GET {coinone}/public/v2/orderbook/KRW/{SYM} — symbol 은 'BTC' · 'KRW-BTC' 둘 다 받는다.
+        실패(미상장·오류·빈 호가·네트워크 오류)면 None — 가격을 지어내지 않는다.
+        """
+        sym = str(symbol).split("-")[-1].upper()
+        if not sym:
+            return None
+        try:
+            d = self._get(f"{self.coinone}/public/v2/orderbook/KRW/{sym}", timeout=10, retries=2)
+        except Exception:  # noqa: BLE001
+            return None
+        recv = int(time.time() * 1000) if recv_ms is None else int(recv_ms)
+        return parse_coinone_orderbook(d, sym, recv)
+
+    def coinone_ticker(self, symbol: str, recv_ms: int | None = None) -> dict | None:
+        """코인원 현물 티커 → {market, symbol, last, quote_volume(24h KRW), ...}.
+
+        GET {coinone}/public/v2/ticker_new/KRW/{SYM} — symbol 은 'BTC' · 'KRW-BTC' 둘 다 받는다.
+        실패면 None.
+        """
+        sym = str(symbol).split("-")[-1].upper()
+        if not sym:
+            return None
+        try:
+            d = self._get(f"{self.coinone}/public/v2/ticker_new/KRW/{sym}", timeout=10, retries=2)
+        except Exception:  # noqa: BLE001
+            return None
+        recv = int(time.time() * 1000) if recv_ms is None else int(recv_ms)
+        return parse_coinone_ticker(d, sym, recv)
 
     def okx_ct_val(self, inst_id: str) -> float | None:
         """OKX instruments 에서 스왑 instId 의 ctVal(계약 1장 = 코인 수)을 확인한다.

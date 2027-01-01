@@ -12,7 +12,8 @@
     "bithumb_krw_taker_pct": 0.04,
     "okx_usdt_swap_taker_pct": 0.05,
     "extra_cost_pct_per_side": 0.05,
-    "note": "주최자 확정 단일 표(2026-12-28, 국내 원화마켓 할인 요율 2026-12-30 15:48 KST 변경): 국내 원화마켓은 누구나 무료로 신청해 받을 수 있는 할인 요율 — 업비트 KRW 0.05% · 빗썸 KRW 0.04%(2026-12-30 15:48 KST 변경, 기존 0.25%) · 코인원 KRW 0% · 디지털엑스(구 코빗) KRW 0%. OKX USDT 무기한 0.05%. 여기에 3-2 편도 추가 비용 0.05%를 네 곳 모두 체결 금액마다 별도로 뺀다(왕복 0.10%). 거래량 등급이나 거래소 코인으로 받는 할인은 반영하지 않는다. 해외 거래소 요율은 2026-12-30 15:39 KST 결정 그대로(바이낸스·OKX·Gate 현물 0.10%, 세 곳 USDT 무기한선물 전 종목 0.05%). Jene은 OKX만 선물 거래(2-2 대체 시세 예외 미사용). Jene 거래소 목록(업비트 KRW 현물 · OKX USDT 무기한선물)은 변경 없음 — 코인원·디지털엑스 0%는 확정 요율만 기록(미검증·미사용, 계산기 거래소 목록 미포함). 빗썸 0.04% 공식 안내(2026-12-30 15:53 KST 조회): 빗썸 고객센터 「국내 최저 수수료 0.04% 신청이 무엇인가요?」 https://support.bithumb.com/hc/ko/articles/51131586657689 — 혜택 > 국내 최저 수수료 신청 > 신청하기로 무료 신청(고객확인 완료 계정), 신청일부터 30일간 0.25% → 0.04%, 만료 시 0.25% 복귀(기간 연장·재신청). 참고(미사용 · 2026-12-30 08:54 KST 주최자 확정, Perplexity MAGI 08:48 독립 교차 확인): Gate BTC_USDT 무기한선물 일반계정(VIP0) 시장가 편도 0.05% — 기존 공통 추가 비용 편도 0.05% 별도, 정상 시장가 합계 편도 0.10%. 0.075%는 포인트 차감 기준 요율로 구분."
+    "coinone_krw_taker_pct": 0.0,
+    "note": "주최자 확정 단일 표(2026-12-28, 국내 원화마켓 할인 요율 2026-12-30 15:48 KST 변경): 국내 원화마켓은 누구나 무료로 신청해 받을 수 있는 할인 요율 — 업비트 KRW 0.05% · 빗썸 KRW 0.04%(2026-12-30 15:48 KST 변경, 기존 0.25%) · 코인원 KRW 0% · 디지털엑스(구 코빗) KRW 0%. OKX USDT 무기한 0.05%. 여기에 3-2 편도 추가 비용 0.05%를 네 곳 모두 체결 금액마다 별도로 뺀다(왕복 0.10%). 거래량 등급이나 거래소 코인으로 받는 할인은 반영하지 않는다. 해외 거래소 요율은 2026-12-30 15:39 KST 결정 그대로(바이낸스·OKX·Gate 현물 0.10%, 세 곳 USDT 무기한선물 전 종목 0.05%). Jene은 OKX만 선물 거래(2-2 대체 시세 예외 미사용). Jene 거래소 목록: 업비트 KRW 현물 · OKX USDT 무기한선물(기존) + 전략 v1.5(2027-01-01)에서 코인원 KRW 현물 0%를 0% 스마트 라우팅 거래소로 연결 완료(fees.coinone_krw_taker_pct=0.0 · allowlist BTC/ETH/SOL/XRP/DOGE/WLD · 실효 매수 총비용 0.05%p 이상 유리할 때만 라우팅 · 매도는 보유 venue). 디지털엑스 0%는 확정 요율만 기록(미검증·미사용, 계산기 거래소 목록 미포함). 빗썸 0.04% 공식 안내(2026-12-30 15:53 KST 조회): 빗썸 고객센터 「국내 최저 수수료 0.04% 신청이 무엇인가요?」 https://support.bithumb.com/hc/ko/articles/51131586657689 — 혜택 > 국내 최저 수수료 신청 > 신청하기로 무료 신청(고객확인 완료 계정), 신청일부터 30일간 0.25% → 0.04%, 만료 시 0.25% 복귀(기간 연장·재신청). 참고(미사용 · 2026-12-30 08:54 KST 주최자 확정, Perplexity MAGI 08:48 독립 교차 확인): Gate BTC_USDT 무기한선물 일반계정(VIP0) 시장가 편도 0.05% — 기존 공통 추가 비용 편도 0.05% 별도, 정상 시장가 합계 편도 0.10%. 0.075%는 포인트 차감 기준 요율로 구분."
   },
   "mdd": {
     "snapshot_points": ["START", "HOURLY", "FILL", "DAILY_0730", "END"],
@@ -54,7 +55,17 @@
     "upbit_base_url": "https://api.upbit.com",
     "bithumb_base_url": "https://api.bithumb.com",
     "binance_data_base_url": "https://data-api.binance.vision",
-    "okx_base_url": "https://www.okx.com"
+    "okx_base_url": "https://www.okx.com",
+    "coinone_base_url": "https://api.coinone.co.kr"
+  },
+  "spot_routing": {
+    "enabled": true,
+    "coinone_enabled": true,
+    "coinone_allowlist": ["BTC", "ETH", "SOL", "XRP", "DOGE", "WLD"],
+    "coinone_min_vol24_krw": 1000000000,
+    "coinone_max_spread_pct": 0.50,
+    "coinone_min_edge_pct": 0.05,
+    "note": "v1.5: allowlist 종목에 한해 업비트 vs 코인원 실효 매수 총비용(ask VWAP × (1+수수료+0.05%))과 10% 잔량 깊이·5초 신선도·24h 거래대금을 동시 검증해 코인원이 최소 0.05%p 이상 유리할 때만 코인원으로 라우팅. 매도는 보유 venue(pos['venue'])에서만 수행."
   },
   "transfers": {
     "enabled": true,

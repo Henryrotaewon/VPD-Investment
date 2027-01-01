@@ -750,3 +750,141 @@ def build_overheat_short_candidates(md, cfg, regime, scan_rows, okx_swaps, okx_t
         })
     out.sort(key=lambda c: (-float(c["funding_pct_8h"]), -float(c["signal"]["chg24"])))
     return out
+
+
+# --------------------------------------------------------------------------
+# 전략 v1.5 (2027-01-01): 코인원 0% KRW 현물 스마트 라우팅 — 순수 비교 함수
+#   - allowlist 종목에 한해 업비트 vs 코인원의 실효 매수 총비용
+#     (10% 잔량 상한으로 밟은 ask VWAP × (1 + 거래소 수수료 + 편도 추가비용 0.05%))을 비교한다.
+#   - 코인원은 allowlist · 5초 신선도(발행·수신 모두 0 <= 나이 <= 5000ms) · 스프레드 ≤ 0.50% ·
+#     24h 거래대금 ≥ 10억원 · 10% 잔량 상한 깊이(체결률 ≥ 99% · 충격 ≤ 0.35%)를 모두 통과하고
+#     coinone_edge_pct ≥ 0.05%p 일 때만 "coinone". 하나라도 어긋나면 "upbit".
+#   - 매도는 보유 venue(pos['venue'])에서만 한다 — 이 함수는 매수 거래소만 고른다.
+# --------------------------------------------------------------------------
+def pick_spot_venue(cfg: dict, coin: str, upbit_quote: dict | None, coinone_quote: dict | None,
+                    upbit_ticker: dict | None, coinone_ticker: dict | None,
+                    budget_krw: float, now_ms: int) -> dict:
+    """현물 매수 거래소 선택(업비트 vs 코인원 0%). 반환 dict 의 "venue" 가 선택 결과다.
+
+    반환: {"venue": "coinone"|"upbit", "reason", "coinone_eligible",
+           "checks": {age_ts_ms, age_recv_ms, fresh_5s, spread_ok, vol24_ok, depth_fill_ratio,
+                      depth_impact_pct, depth_ok, edge_ok},
+           "coinone_edge_pct", "upbit_eff_cost_krw", "coinone_eff_cost_krw",
+           "upbit_ask_vwap", "coinone_ask_vwap", "coinone_spread_pct", "coinone_vol24_krw",
+           "coinone_quote_id", "upbit_quote_id", "budget_krw"}
+    """
+    sr = cfg.get("spot_routing") or {}
+    fees = cfg["fees"]
+    extra = float(fees["extra_cost_pct_per_side"]) / 100.0
+    fee_up = float(fees["upbit_krw_taker_pct"]) / 100.0
+    fee_co = float(fees.get("coinone_krw_taker_pct", 0.0)) / 100.0
+    uni = cfg.get("universe") or {}
+    dc = uni.get("depth_check") or {}
+    qr = cfg.get("quote_rules") or {}
+    max_age_ms = int(qr.get("max_entry_age_ms", 5000))
+    min_fill = float(dc.get("min_fill_ratio", 0.99))
+    max_impact = float(dc.get("max_impact_pct", 0.35))
+    level_fraction = float(qr.get("level_use_fraction", 0.10))
+    coin_u = str(coin).upper()
+    allow = {str(x).upper() for x in (sr.get("coinone_allowlist") or [])}
+    max_spread = float(sr.get("coinone_max_spread_pct", 0.50))
+    min_vol = float(sr.get("coinone_min_vol24_krw", 1_000_000_000))
+    min_edge = float(sr.get("coinone_min_edge_pct", 0.05))
+    checks: dict = {}
+    out: dict = {"venue": "upbit", "reason": "", "coinone_eligible": False, "checks": checks,
+                 "coinone_edge_pct": None, "upbit_eff_cost_krw": None, "coinone_eff_cost_krw": None,
+                 "upbit_ask_vwap": None, "coinone_ask_vwap": None, "coinone_spread_pct": None,
+                 "coinone_vol24_krw": None, "coinone_quote_id": None, "upbit_quote_id": None,
+                 "budget_krw": float(budget_krw or 0.0)}
+    if not sr.get("enabled", False) or not sr.get("coinone_enabled", False):
+        out["reason"] = "ROUTING_DISABLED"
+        return out
+    if coin_u not in allow:
+        out["reason"] = "NOT_IN_ALLOWLIST"
+        return out
+    if not coinone_quote or not coinone_quote.get("asks") or not coinone_quote.get("bids"):
+        out["reason"] = "NO_COINONE_QUOTE"
+        return out
+
+    # 1) 5초 신선도 — 발행시각·수신시각 모두 0 <= 나이 <= 5000ms (음수 나이도 거절)
+    age_ts = int(now_ms) - int(coinone_quote.get("ts_ms") or 0)
+    age_recv = int(now_ms) - int(coinone_quote.get("recv_ms") or 0)
+    checks["age_ts_ms"] = age_ts
+    checks["age_recv_ms"] = age_recv
+    checks["fresh_5s"] = (0 <= age_ts <= max_age_ms) and (0 <= age_recv <= max_age_ms)
+    if not checks["fresh_5s"]:
+        out["reason"] = "COINONE_STALE"
+        return out
+
+    # 2) 스프레드
+    ask1 = float(coinone_quote["asks"][0][0])
+    bid1 = float(coinone_quote["bids"][0][0])
+    mid = (ask1 + bid1) / 2.0
+    spread = (ask1 - bid1) / mid * 100.0 if mid > 0 else None
+    out["coinone_spread_pct"] = round(spread, 4) if spread is not None else None
+    checks["spread_ok"] = spread is not None and spread <= max_spread
+    if not checks["spread_ok"]:
+        out["reason"] = "COINONE_SPREAD_WIDE"
+        return out
+
+    # 3) 24h 거래대금(KRW)
+    vol = None
+    if isinstance(coinone_ticker, dict):
+        vol = coinone_ticker.get("quote_volume", coinone_ticker.get("quote_volume_24h_krw"))
+    out["coinone_vol24_krw"] = float(vol) if vol is not None else None
+    checks["vol24_ok"] = vol is not None and float(vol) >= min_vol
+    if not checks["vol24_ok"]:
+        out["reason"] = "COINONE_VOL24_LOW"
+        return out
+
+    def _buy_cost(quote, venue: str, fee: float) -> dict | None:
+        """예산을 10% 잔량 상한으로 밟은 ask VWAP·체결률·충격."""
+        if not quote or not quote.get("asks") or not quote.get("bids"):
+            return None
+        a1 = float(quote["asks"][0][0])
+        if a1 <= 0 or float(budget_krw or 0.0) <= 0:
+            return None
+        qty = float(budget_krw) / (a1 * (1.0 + fee + extra))
+        d = book_depth_check(quote, venue, "buy", qty, int(now_ms), max_age_ms=max_age_ms,
+                             level_fraction=level_fraction)
+        return {"qty": qty, "vwap": float(d["vwap"]) if d.get("vwap") is not None else None,
+                "fill_ratio": float(d.get("fill_ratio") or 0.0),
+                "impact_pct": float(d["impact_pct"]) if d.get("impact_pct") is not None else None,
+                "ok": bool(d.get("ok")), "reason": d.get("reason")}
+
+    # 4) 10% 잔량 상한 깊이 — 체결률 ≥ 99% · 충격 ≤ 0.35%
+    co = _buy_cost(coinone_quote, "coinone", fee_co)
+    if co is None:
+        out["reason"] = "COINONE_NO_QUOTE"
+        return out
+    out["coinone_ask_vwap"] = co["vwap"]
+    checks["depth_fill_ratio"] = round(co["fill_ratio"], 4)
+    checks["depth_impact_pct"] = round(co["impact_pct"], 4) if co["impact_pct"] is not None else None
+    checks["depth_ok"] = (co["ok"] and co["fill_ratio"] >= min_fill and co["impact_pct"] is not None
+                          and co["impact_pct"] <= max_impact)
+    if not checks["depth_ok"]:
+        out["reason"] = "COINONE_IMPACT_HIGH" if (co["ok"] and co["fill_ratio"] >= min_fill) else "COINONE_DEPTH_THIN"
+        return out
+
+    # 5) 업비트 실효 매수 총비용과 비교 — 같은 예산·같은 깊이 규칙
+    up = _buy_cost(upbit_quote, "upbit", fee_up)
+    if up is None or not up["ok"] or up["vwap"] is None:
+        out["reason"] = "NO_UPBIT_QUOTE"
+        return out
+    out["upbit_ask_vwap"] = up["vwap"]
+    up_cost = up["vwap"] * (1.0 + fee_up + extra)
+    co_cost = co["vwap"] * (1.0 + fee_co + extra)
+    edge = (up_cost / co_cost - 1.0) * 100.0
+    out["upbit_eff_cost_krw"] = up_cost
+    out["coinone_eff_cost_krw"] = co_cost
+    out["coinone_edge_pct"] = round(edge, 6)
+    out["coinone_eligible"] = True
+    checks["edge_ok"] = edge >= min_edge - 1e-12
+    if not checks["edge_ok"]:
+        out["reason"] = "EDGE_TOO_SMALL"
+        return out
+    out["venue"] = "coinone"
+    out["reason"] = "COINONE_CHEAPER"
+    out["coinone_quote_id"] = coinone_quote.get("quote_id")
+    out["upbit_quote_id"] = upbit_quote.get("quote_id")
+    return out
