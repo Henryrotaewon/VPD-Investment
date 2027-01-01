@@ -726,6 +726,8 @@ def manage_lev(st, fx):
         reason = "lev_trailing"
     elif pnl_pct >= 2.00:
         reason = "lev_take_profit"
+    if st.get("spot_only"):
+        reason = "spot_only_user"
     if reason:
         exit_px, close_book, frac = px, None, 1.0
         if reason != "liquidation":
@@ -786,6 +788,8 @@ def manage_lev(st, fx):
         record_equity(st, fx, kind="fill")
 
 def maybe_open_lev(st, eq, fx):
+    if st.get("spot_only"):
+        return
     if now() >= datetime.fromisoformat(st["ends_at"]):
         return
     if st["lev"] or eq <= 0:
@@ -860,8 +864,8 @@ ARB_PAIRS = [("bithumb", "upbit"), ("upbit", "bithumb"),
              ("okx", "gate"), ("gate", "okx"),
              ("okx", "binance_spot"), ("binance_spot", "okx")]
 ARB_ASSETS = ["ZRX", "MANA", "TIA", "IMX", "CFX", "ATOM", "ONT", "FIL",
-              "HIVE", "CHZ", "ENJ"] + INV_ASSETS
-ALT_INVENTORY = {"upbit": ["MANA", "ATOM", "HIVE", "CHZ", "ENJ"],
+              "HIVE", "CHZ", "LINK"] + INV_ASSETS
+ALT_INVENTORY = {"upbit": ["MANA", "ATOM", "HIVE", "CHZ", "LINK"],
                  "okx": ["IMX"], "gate": ["CFX", "ONT", "FIL"],
                  "binance_spot": ["ZRX", "TIA"]}
 
@@ -894,16 +898,17 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v5":
+    if st.get("strategy_version") != "spot-only-v6":
         st["strategy_version"] = "aggressive-v3"
         log_event({"type": "strategy_change", "version": "aggressive-v3",
-                   "reason": "major spreads below costs; alt spreads about 1%; net 0.01% target",
+                   "reason": "user instruction spot only; close futures, alt arbitrage",
                    "changes": {"arb_assets": ARB_ASSETS,
                                "alt_inventory": ALT_INVENTORY,
                                "spread_sanity_cap": 0.03,
                                "net_buffer": 0.0001, "arb_min_krw": 50000,
                                "arb_max_fills_per_step": 50,
                                "arb_scan_cycles": 5}})
+        st["spot_only"] = True
         for venue, assets in ALT_INVENTORY.items():
             for asset in assets:
                 if st["coins"][venue].get(asset, 0.0) <= 0:
@@ -942,6 +947,16 @@ def step(st):
     if not st["inventory_bought"]:
         buy_initial_inventory(st, fx)
     manage_lev(st, fx)
+    for venue, assets in ALT_INVENTORY.items():
+        for asset in assets:
+            if (st["coin_cost"][venue].get(asset, 0.0) < 50_000
+                    and st["cash"][venue] >= 115_000):
+                try:
+                    spot_buy(st, venue, asset, 110_000.0,
+                             "alt_inventory_replenish", fx, fill_eval=False)
+                except Exception as e:
+                    log_event({"type": "inventory_buy_failed", "venue": venue,
+                               "asset": asset, "error": str(e)[:200]})
     fills = 0
     for _cycle in range(5):
         for asset in ARB_ASSETS:
