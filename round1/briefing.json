@@ -5,21 +5,21 @@
  "mode": "paper",
  "dry_run": false,
  "note": null,
- "updated_at": "2027-01-02T04:34:06.604+09:00",
+ "updated_at": "2027-01-02T04:34:46.367+09:00",
  "started_at": "2027-01-01T09:00:00.000+09:00",
  "ends_at": "2027-01-08T09:00:00.000+09:00",
  "status": "running",
  "goal_reached_kst": null,
  "start_krw": 5000000,
- "equity_krw": 5494212,
- "return_pct": 9.88,
+ "equity_krw": 5530559,
+ "return_pct": 10.61,
  "max_drawdown_pct": 8.54,
  "max_drawdown_live_pct": 16.4,
  "marks_waiting_fx": 0,
  "funding_waiting": 0,
  "by_place_krw": {
   "upbit": 0,
-  "binance": 5494212
+  "binance": 5530559
  },
  "positions": [
   {
@@ -29,8 +29,8 @@
    "side": "short",
    "qty": -95900.0,
    "entry": 0.23396196913451517,
-   "price": 0.2291,
-   "notional_usdt": 21970.69,
+   "price": 0.2289,
+   "notional_usdt": 21951.51,
    "leverage": 6.15,
    "exchange_max_leverage": 50.0,
    "position_tier": 1,
@@ -68,7 +68,7 @@
    "unit": 1
   },
   "status": "확정",
-  "basis_kst": "2027-01-02T04:34:05.102+09:00"
+  "basis_kst": "2027-01-02T04:34:46.669+09:00"
  },
  "last_scan": {
   "time_kst": "2027-01-01T21:00:10.854+09:00",
