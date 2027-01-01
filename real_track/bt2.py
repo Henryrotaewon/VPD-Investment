@@ -5,13 +5,17 @@ d = sys.argv[1]; OUTK = set("USDC BUSD TUSD USDP PAX DAI FDUSD UST USTC USD1 USD
 def panel(Z, strip):
     ks = sorted(k for k in Z if k[len(k) - 4:] == "USDT" or not strip); nm = [k[:-4] if strip else k for k in ks]; ok = [i for i, c in enumerate(nm) if c not in OUTK and not (strip and re.search(r".(UP|DOWN|BULL|BEAR)$", c) and c not in ("JUP", "SYRUP"))]
     X = np.stack([Z[ks[i]] for i in ok], 1); return [nm[i] for i in ok], X[:, :, 0].copy(), X[:, :, 3].copy(), np.nan_to_num(X[:, :, 4])
+cut = []
 def holes(O, C):                                              # 중간에 빠진 날만 메우고, 상장폐지 뒤는 빈 채로 둔다
     for k in range(C.shape[1]):
         f = np.where(np.isfinite(C[:, k]))[0]
+        if len(f):                                            # 이름은 같고 다른 코인이 된 것(LUNA 등): 하루 사이 3배 넘게 튀면 거기서 사라진 것으로 본다
+            cc = fill(C[:, k]); j = [i for i in f[1:] if np.isfinite(O[i, k]) and not 1 / 3 < O[i, k] / cc[i - 1] < 3]
+            if j: cut.append(k); C[j[0]:, k] = O[j[0]:, k] = np.nan; f = f[f < j[0]]
         if len(f): s = slice(f[0], f[-1] + 1); c = fill(C[s, k]); o = O[s, k].copy(); m = ~np.isfinite(o); o[m] = lag(c)[m]; C[s, k], O[s, k] = c, o
     return O, C
 def go(title, nm, O, C, V, cst, hair, P, btc):
-    n, K = C.shape; print(f"\n##### {title}: 종목 {K}개, 도중에 사라진 종목 {(~np.isfinite(C[-3])&np.isfinite(C).any(0)).sum()}개, 한쪽 비용 {cst}"); v30 = lag(roll(V, 30)); age = np.isfinite(C).cumsum(0); el = (lag(age.astype(float)) > 170) & np.isfinite(O); v30 = np.where(el, v30, -1)
+    n, K = C.shape; print("끊은 종목", [nm[k] for k in cut]); cut.clear(); print(f"\n##### {title}: 종목 {K}개, 도중에 사라진 종목 {(~np.isfinite(C[-3])&np.isfinite(C).any(0)).sum()}개, 한쪽 비용 {cst}"); v30 = lag(roll(V, 30)); age = np.isfinite(C).cumsum(0); el = (lag(age.astype(float)) > 170) & np.isfinite(O); v30 = np.where(el, v30, -1)
     e = lag(np.stack([(ens(C[:, k]) + ens(C[:, k], sig_mom) + ens(C[:, k], don)) / 3 for k in range(K)], 1)); e = np.nan_to_num(e); sg = lag(vol(C)); b = nm.index("BTC"); eb = e[:, b]; cm = np.where(np.isin(nm, ["BTC", "ETH"]), cst[0], cst[1]); CM = np.broadcast_to(cm, C.shape).copy()
     def top(N):                                               # 월요일마다 다시 고른다
         M = np.zeros(C.shape, bool); cur = None
