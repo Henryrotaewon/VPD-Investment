@@ -14,10 +14,10 @@
  "positions": {},
  "last_hash": "074be2fe3f2818a82c26cb13894c3dda1b5be6d3c2e4abccbca11ab4be0864f2",
  "max_drawdown_pct": 0.1998,
- "marks": 4,
+ "marks": 6,
  "fx_used": {
-  "원래 분봉": 3
+  "원래 분봉": 4
  },
  "candle_checked": 0,
- "fx_checked": 3
+ "fx_checked": 5
 }
