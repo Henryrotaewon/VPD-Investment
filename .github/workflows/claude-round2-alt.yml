@@ -154,6 +154,30 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {pattern: 'more_*', path: data}
       - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/tick_an.py data more_
+  flash:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'flash')
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: {g: ["BTC ETH SOL XRP BNB", "DOGE NEAR HYPE ADA SUI", "WLD UNI TRUMP BCH LTC", "ZEC STRK PEPE LINK", "AVAX AAVE FIL TON DOT", "TRX CRV ORDI PNUT WIF", "BONK SHIB PENGU FARTCOIN", "MOODENG ENA ONDO TAO OP", "ARB APT TIA SEI LDO", "ETC XLM HBAR INJ RENDER", "VIRTUAL WLFI PUMP ASTER", "HOME KAITO IP S BERA LAYER ETHFI"]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m pip install -q numpy pyarrow; k=$(echo '${{ matrix.g }}' | cut -d' ' -f1); echo "k=$k" >> "$GITHUB_ENV"; python3 claude_round2/research/alt/flash.py flash_$k.json ${{ matrix.g }}
+      - uses: actions/upload-artifact@v4
+        with: {name: 'flash_${{ env.k }}', path: 'flash_*.json', retention-days: 30}
+  flashan:
+    needs: flash
+    if: ${{ !cancelled() && needs.flash.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'flash_*', path: data}
+      - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/flash_an.py data
   spread:
     needs: plan
     if: contains(needs.plan.outputs.what, 'spot1m')
