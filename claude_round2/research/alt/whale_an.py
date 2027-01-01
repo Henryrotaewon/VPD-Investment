@@ -100,8 +100,13 @@ g0 = W[1]["START"]
 def summ(title, r):
     p = [x for x in r if x[0] > 2 * x[1]]; q = [x for x in p if x[2] > 0]; s_ = [x for x in p if x[2] > 2 * x[3]]; e1 = [x for x in r if x[0] > x[1] and x[2] > x[3]]
     print(f"{title}: 가짓수 {len(r)} | 앞에서 오차 2배 넘게 오른 것 {len(p)}, 그중 뒤에서도 오른 것 {len(q)}, 뒤에서도 2배 넘게 {len(s_)} | 두 기간 모두 오차 1배 넘게 {len(e1)} | 앞 차이와 뒤 차이의 상관 {np.corrcoef([x[0] for x in r], [x[2] for x in r])[0, 1]:+.2f}", flush=True); return s_, e1
-y = sweep(DIR, ND); print(f"{time.time() - t00:.0f}s"); g = sweep(Gd, Gn); print(f"{time.time() - t00:.0f}s")
-sy = summ("[1년 자료]", y); sg = summ("[게이트 180일]", g); summ("[1년 자료를 60일 민 것 (쓸모없는 신호)]", sweep(DIR, ND, 60 * 24)); summ("[게이트를 30일 민 것]", sweep(Gd, Gn, 30 * 24))
+import json, os
+if os.environ.get("SH"):                                                             # 조각: 신호를 나눠 계산만 하고 저장
+    i, n = int(os.environ["SH"]), int(os.environ["NS"]); cut = lambda d, o: {k: d[k] for q, k in enumerate(d) if (q + o) % n == i}
+    r = {"y": sweep(cut(DIR, 0), cut(ND, len(DIR))), "g": sweep(cut(Gd, 3), cut(Gn, 7)), "y0": sweep(cut(DIR, 0), cut(ND, len(DIR)), 60 * 24), "g0": sweep(cut(Gd, 3), cut(Gn, 7), 30 * 24)}
+    json.dump(r, open(f"wsweep_{i}.json", "w"), default=float, ensure_ascii=False); print(f"조각 {i}: {sum(map(len, r.values()))}번, {time.time() - t00:.0f}s"); sys.exit()
+r_ = {k: [] for k in ("y", "g", "y0", "g0")}; [r_[k].extend(v) for f in glob.glob(sys.argv[1] + "/**/wsweep_*.json", recursive=True) for k, v in json.load(open(f)).items()]; y, g = r_["y"], r_["g"]
+sy = summ("[1년 자료]", y); sg = summ("[게이트 180일]", g); summ("[1년 자료를 60일 민 것 (쓸모없는 신호)]", r_["y0"]); summ("[게이트를 30일 민 것]", r_["g0"])
 fm = lambda x: f"  {x[5]:58s} 앞 {x[0]:+5.1f}±{x[1]:.1f} 뒤 {x[2]:+5.1f}±{x[3]:.1f} 탈락 {x[4]:+5.1f} 거래 없음 {x[6]:.0f}%"
 for t, r in (("1년 자료, 앞 기간 상위 25", y), ("게이트, 앞 기간 상위 15", g)): print("\n" + t); [print(fm(x)) for x in sorted(r, key=lambda x: -x[0])[:25 if r is y else 15]]
 print("\n신호별 평균 (앞 / 뒤, %p)"); [print(f"  {k:34s} {np.mean([x[0] for x in r if x[7] == k]):+5.1f} {np.mean([x[2] for x in r if x[7] == k]):+5.1f}") for r in (y, g) for k in dict.fromkeys(x[7] for x in r)]
