@@ -3,3 +3,4 @@
 {"time_kst": "2027-01-01T11:00:10.846+09:00", "coins": 20, "btc_24h_pct": -3.32, "pick": null, "score": null, "too_thin": ["BTW-USDT-SWAP"], "dry_run": false}
 {"time_kst": "2027-01-01T12:00:10.973+09:00", "coins": 20, "btc_24h_pct": -3.29, "pick": null, "score": null, "too_thin": ["BTW-USDT-SWAP"], "dry_run": false}
 {"time_kst": "2027-01-01T13:00:10.359+09:00", "coins": 20, "btc_24h_pct": -3.72, "pick": null, "score": null, "too_thin": ["BTW-USDT-SWAP"], "dry_run": false}
+{"time_kst": "2027-01-01T14:00:10.589+09:00", "coins": 20, "btc_24h_pct": -4.29, "pick": null, "score": null, "too_thin": [], "dry_run": false}
