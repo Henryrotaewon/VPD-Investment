@@ -8,3 +8,4 @@
 {"time_kst": "2027-01-01T20:07:57+09:00", "run": "53123388134/1", "event": "넘김", "lines": {"round1/ledger.jsonl": 4}}
 {"time_kst": "2027-01-01T20:09:02+09:00", "run": "53129839362/1", "event": "엶", "note": "앞 작업 53123388134/1에게서 넘겨받음", "lines": {"round1/ledger.jsonl": 4}}
 {"time_kst": "2027-01-01T20:39:13+09:00", "run": "53129839362/1", "event": "넘김", "lines": {"round1/ledger.jsonl": 4}}
+{"time_kst": "2027-01-01T20:40:13+09:00", "run": "53133209991/1", "event": "엶", "note": "앞 작업 53129839362/1에게서 넘겨받음", "lines": {"round1/ledger.jsonl": 4}}
