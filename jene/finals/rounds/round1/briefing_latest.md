@@ -1,13 +1,13 @@
-# ⚔️ Jene 본선 1라운드 브리핑 — 2027-01-01T10:38:19+09:00
+# ⚔️ Jene 본선 1라운드 브리핑 — 2027-01-01T11:08:11+09:00
 
 **누적수익률 -1.66% · 평가금액 4,916,923원 (시작 5,000,000원)**
 
 - MDD -1.66% · 현재 낙폭 -1.66% · 최고 평가 5,000,000원
 - MDD 기준: 공식(FINAL) 스냅샷·FINAL 정산과 잠정(PROVISIONAL)·구버전 보류(PENDING_HOLD) 평가금액을 모두 포함(주최자 확정 2026-12-30 00:16 KST) · 2026-12-30 12:51 KST 변경: 잠정은 보류 없이 원래 분봉 → 이어지는 5개 → 업비트 기록의 앞선 분봉으로 확정 · 잠정/미정산 0건은 원장에 잠정 표시를 유지한 채 아래에 명시 공개(순위용 MDD 포함)
-- BTC 국면 BULL (24h -0.32%, 3일 +2.59%, 20일선 대비 +3.65%)
-- USDT/KRW 1351.0 (upbit_krw_usdt_1m_close, 봉 2027-01-01T10:37:00+09:00, 상태 FINAL, 수신 1798767500052)
-- 원장 8줄 · 누적 수수료 845원 · 추가 비용 845원
-- 상태 ACTIVE · 실행 4회 · 이익락 None
+- BTC 국면 BULL (24h -0.16%, 3일 +2.75%, 20일선 대비 +3.81%)
+- USDT/KRW 1352.0 (upbit_krw_usdt_1m_close, 봉 2027-01-01T11:07:00+09:00, 상태 FINAL, 수신 1798769291381)
+- 원장 9줄 · 누적 수수료 845원 · 추가 비용 845원
+- 상태 ACTIVE · 실행 5회 · 이익락 None
 
 ## 거래소별 잔고
 - upbit: KRW 4,916,922.56 · USDT 0.0000 · 코인 —
@@ -21,24 +21,24 @@
 - 없음
 
 ## 최근 스냅샷(원장 마지막 5줄)
-- seq 4 2027-01-01T09:33:14+09:00 [FILL] 평가 4,995,228.89원 낙폭 -0.095% MDD -0.095%
 - seq 5 2027-01-01T10:02:53+09:00 trade spot_sell KRW-TAIKO TRAIL_STOP
 - seq 6 2027-01-01T10:02:53+09:00 realized   TRAIL_STOP
 - seq 7 2027-01-01T10:02:53+09:00 [FILL] 평가 4,916,922.56원 낙폭 -1.662% MDD -1.662%
 - seq 8 2027-01-01T10:02:53+09:00 [HOURLY] 평가 4,916,922.56원 낙폭 -1.662% MDD -1.662%
+- seq 9 2027-01-01T11:08:11+09:00 [HOURLY] 평가 4,916,922.56원 낙폭 -1.662% MDD -1.662%
 
 ## 후보 상위 (이번 회차 스캔)
 | 종목 | 점수 | 통과 | 사유 |
 | --- | ---: | --- | --- |
-| WAVES | 81.5 | — | SPREAD_WIDE |
-| TAIKO | 67.4 | — | COOLDOWN,IMPACT_HIGH |
-| RITUAL | 63.0 | — | SCORE_LOW |
-| ONDO | 57.9 | — | SPREAD_WIDE |
-| ZAMA | 57.3 | — | SCORE_LOW |
-| WLD | 57.0 | — | SCORE_LOW |
-| BORA | 51.9 | — | SPREAD_WIDE |
-| TRUMP | 49.9 | — | SCORE_LOW |
-| ZKP | 48.3 | — | WPI5_LOW |
-| ZK | 47.7 | — | WPI5_LOW |
-| CKB | 47.3 | — | WPI5_LOW |
-| NEAR | 44.9 | — | SCORE_LOW |
+| WAVES | 87.3 | — | SPREAD_WIDE |
+| RITUAL | 67.8 | — | IMPACT_HIGH |
+| TAIKO | 67.7 | — | COOLDOWN |
+| ONDO | 58.3 | — | SPREAD_WIDE |
+| WLD | 57.9 | — | SCORE_LOW |
+| ZAMA | 57.2 | — | SCORE_LOW |
+| BORA | 50.8 | — | SPREAD_WIDE |
+| TRUMP | 49.6 | — | SCORE_LOW |
+| ZK | 48.0 | — | WPI5_LOW |
+| ZKP | 47.1 | — | WPI5_LOW |
+| ATOM | 44.7 | — | WPI5_LOW |
+| SEI | 44.5 | — | WPI5_LOW |
