@@ -331,8 +331,14 @@ def is_major_inst(cfg: dict, inst_id) -> bool:
     return str(inst_id) in set(major_inst_ids(cfg))
 
 
-def hard_stop_for(cfg: dict, inst_id) -> float:
-    """종목별 하드 스톱(%) — 메이저 슬리브는 perp.major.exit.hard_stop_pct, 그 외는 perp.hard_stop_pct."""
+def hard_stop_for(cfg: dict, inst_id, sleeve=None) -> float:
+    """종목별 하드 스톱(%) — overheat_short 슬리브는 perp.overheat_short.exit.hard_stop_pct,
+    메이저 슬리브는 perp.major.exit.hard_stop_pct, 그 외는 perp.hard_stop_pct.
+    sleeve 에는 슬리브 이름 문자열 또는 pos dict(pos["sleeve"])를 넘길 수 있다(기존 2인자 호출 호환)."""
+    if _sleeve_name(sleeve) == OVERHEAT_SHORT_SLEEVE:
+        ex = (((cfg.get("perp") or {}).get("overheat_short") or {}).get("exit") or {})
+        if ex.get("hard_stop_pct") is not None:
+            return float(ex["hard_stop_pct"])
     if is_major_inst(cfg, inst_id):
         ex = (((cfg.get("perp") or {}).get("major") or {}).get("exit") or {})
         if ex.get("hard_stop_pct") is not None:
@@ -340,10 +346,20 @@ def hard_stop_for(cfg: dict, inst_id) -> float:
     return float(cfg["perp"]["hard_stop_pct"])
 
 
-def sleeve_cfg_for(cfg: dict, inst_id) -> dict:
-    """포지션별 슬리브 config — 메이저 종목이면 perp 청산 키들을 perp.major.exit 값으로 덮어쓴 깊은 사본.
+def sleeve_cfg_for(cfg: dict, inst_id, sleeve=None) -> dict:
+    """포지션별 슬리브 config — overheat_short 슬리브면 perp.overheat_short.exit, 메이저 종목이면
+    perp.major.exit 값으로 perp 청산 키들을 덮어쓴 깊은 사본. sleeve 에 슬리브 이름 문자열 또는
+    pos dict(pos["sleeve"])를 넘길 수 있다(기존 2인자 호출 호환 — 그 때는 inst_id 정적으로 메이저만 판별).
     기존 청산기(prelim.evaluate_perp_intrabar_sequence·update_perp_risk·plan_perp_exit)가 cfg["perp"] 의
     같은 키 이름을 읽으므로, 청산 로직 재작성 없이 슬리브 임계값만 바꿔 끼운다. 그 외 종목은 cfg 그대로."""
+    sn = _sleeve_name(sleeve)
+    if sn == OVERHEAT_SHORT_SLEEVE:
+        out = copy.deepcopy(cfg)
+        ex = (((cfg.get("perp") or {}).get("overheat_short") or {}).get("exit") or {})
+        pk = out.setdefault("perp", {})
+        for k, v in ex.items():
+            pk[k] = v
+        return out
     if not is_major_inst(cfg, inst_id):
         return cfg
     out = copy.deepcopy(cfg)
@@ -563,4 +579,174 @@ def build_major_candidates(md, cfg, regime, okx_swaps, okx_tickers, okx_oi, okx_
     out.sort(key=lambda c: (-float(c["signal"]["trend7d_pct"]) * (1.0 if c["side"] == "long" else -1.0),
                             float(c["signal"]["funding_pct_8h"]) if c["side"] == "long"
                             else -float(c["signal"]["funding_pct_8h"])))
+    return out
+
+
+# --------------------------------------------------------------------------
+# 전략 v1.4 (2027-01-01): BULL 과열 반전 숏 슬리브
+#   - 상승장 무지성 숏 대신 24h 급등(+15%↑) 후 윗꼬리 꺾임(WPI5 ≤ −15) + 고펀딩(8h ≥ +0.03%) 자리만
+#     소액으로 짧게 잡는 역추세 숏. 기존 perp 2슬롯·30% 공유 풀 안에서 최대 1슬롯 × 10% 증거금 · 2배 고정.
+#   - 메이저 3종목(BTC/ETH/SOL)과 기존 알트 숏·롱에서는 제외(중복 진입 금지). OKX 5초 호가·ctVal·tier·
+#     깊이 점검은 기존 경로 그대로 쓴다.
+# --------------------------------------------------------------------------
+OVERHEAT_SHORT_SLEEVE = "overheat_short"
+
+
+def _sleeve_name(sleeve) -> str:
+    """슬리브 이름 문자열 — 문자열 또는 pos dict(pos["sleeve"]) 어느 쪽도 받는다."""
+    if isinstance(sleeve, dict):
+        return str(sleeve.get("sleeve") or "")
+    return str(sleeve or "")
+
+
+def overheat_short_cfg(cfg: dict) -> dict:
+    """perp.overheat_short 블록(없으면 빈 dict)."""
+    return ((cfg.get("perp") or {}).get("overheat_short") or {})
+
+
+def overheat_short_leverage(cfg: dict) -> float:
+    """과열 숏 슬리브 배율 — leverage 와 max_leverage_cap 중 작은 값(2배 고정, 부스트 없음)."""
+    osh = overheat_short_cfg(cfg)
+    base = float(osh.get("leverage", 2.0))
+    cap = float(osh.get("max_leverage_cap", base))
+    return min(base, cap)
+
+
+def overheat_short_prelist(cfg: dict, regime, scan_rows, okx_swaps) -> list[dict]:
+    """과열 숏 1차 게이트(호가 조회 전) — 슬리브 on · BTC 국면 == require_btc_regime(BULL) ·
+    메이저(BTC/ETH/SOL) 제외 · OKX 스왑 존재 · chg24 ≥ min_chg24_pct · wpi5 ≤ max_wpi5 ·
+    vol_ratio ≥ min_vol_ratio. 반환: [{"coin", "okx_inst", "row"}].
+    """
+    osh = overheat_short_cfg(cfg)
+    if not osh.get("enabled", False):
+        return []
+    reg = regime if isinstance(regime, str) else str((regime or {}).get("regime") or "")
+    if reg != str(osh.get("require_btc_regime", "BULL")):
+        return []
+    en = osh.get("entry") or {}
+    major_set = set(major_inst_ids(cfg))
+    major_coins = {str(x).split("-")[0].upper() for x in major_set}
+    out: list[dict] = []
+    for r in scan_rows or []:
+        coin = str(r.get("coin", "")).upper()
+        if not coin or coin in major_coins:
+            continue
+        sw = (okx_swaps or {}).get(coin)
+        if not sw:
+            continue
+        inst = str(sw.get("inst_id") or f"{coin}-USDT-SWAP")
+        if inst in major_set:
+            continue
+        if float(r.get("chg24", 0.0) or 0.0) < float(en.get("min_chg24_pct", 15.0)):
+            continue
+        if float(r.get("wpi5", 0.0) or 0.0) > float(en.get("max_wpi5", -15.0)):
+            continue
+        if float(r.get("vol_ratio", 0.0) or 0.0) < float(en.get("min_vol_ratio", 1.5)):
+            continue
+        out.append({"coin": coin, "okx_inst": inst, "row": r})
+    return out
+
+
+def build_overheat_short_candidates(md, cfg, regime, scan_rows, okx_swaps, okx_tickers, okx_oi,
+                                    okx_quotes, now_ms: int, slot_margin_krw: float, fx_krw: float,
+                                    cooldowns: dict | None = None) -> list[dict]:
+    """BULL 과열 반전 숏 슬리브 후보 (30분 회차마다 평가, 전 조건 AND).
+
+    진입: BTC 국면 == BULL(require_btc_regime) · 메이저(BTC/ETH/SOL) 아님 · 24h +15% 이상 급등 ·
+         WPI5 ≤ −15(윗꼬리 꺾임) · 거래량비 ≥ 1.5 · 펀딩 8h ≥ +0.03%(롱 과열) · OI ≥ $1M · 스왑 24h ≥ $5M ·
+         스프레드 ≤ 0.15% · 10% 잔량 규칙으로 명목 전량 체결(≥99%) · 충격 ≤ 0.25% ·
+         같은 inst 청산 후 reentry_cooldown_hours(24h) 재진입 금지.
+    정렬: 펀딩 8h 높은 순 → 24h 급등 큰 순.
+    """
+    osh = overheat_short_cfg(cfg)
+    if not osh.get("enabled", False):
+        return []
+    en = osh.get("entry") or {}
+    dc = (cfg.get("perp") or {}).get("depth_check", {}) or {}
+    fx = float(fx_krw or 0.0)
+    if float(slot_margin_krw or 0.0) <= 0 or fx <= 0:
+        return []
+    margin_usd = float(slot_margin_krw) / fx
+    lev = overheat_short_leverage(cfg)
+    cd = cooldowns or {}
+    from datetime import datetime as _dt
+    from core import KST as _KST, to_kst
+    now_dt = _dt.fromtimestamp(int(now_ms) / 1000.0, _KST)
+    min_oi = float(en.get("min_oi_usd", 1_000_000))
+    min_vol = float(en.get("min_swap_vol24_usd", 5_000_000))
+    max_spread = float(en.get("max_spread_pct", 0.15))
+    min_fill = float(en.get("depth_min_fill_ratio", 0.99))
+    max_impact = float(en.get("depth_max_impact_pct", 0.25))
+    min_funding = float(en.get("min_funding_8h_pct", 0.03))
+    max_age_ms = int(dc.get("max_age_ms", 5000))
+    out: list[dict] = []
+    for pre in overheat_short_prelist(cfg, regime, scan_rows, okx_swaps):
+        coin, inst, r = pre["coin"], pre["okx_inst"], pre["row"]
+        if inst in cd:
+            try:
+                if to_kst(cd[inst]) > now_dt:
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+        sw = (okx_swaps or {}).get(coin) or {}
+        if str(sw.get("inst_id") or inst) != inst:
+            continue
+        ct_val = float(sw.get("ct_val") or 0.0)
+        if ct_val <= 0:
+            continue
+        tk = (okx_tickers or {}).get(inst)
+        oi = (okx_oi or {}).get(inst)
+        q = (okx_quotes or {}).get(inst)
+        if not tk or not oi or not q or not q.get("asks") or not q.get("bids"):
+            continue
+        last = float(tk.get("last") or 0.0)
+        if last <= 0:
+            continue
+        oi_usd = float(oi.get("oi_usd") or 0.0)
+        if oi_usd < min_oi:
+            continue
+        vol24 = float(tk.get("vol_ccy24h") or 0.0) * last
+        if vol24 < min_vol:
+            continue
+        ask1, bid1 = float(q["asks"][0][0]), float(q["bids"][0][0])
+        mid = (ask1 + bid1) / 2.0
+        spread = (ask1 - bid1) / mid * 100.0 if mid > 0 else None
+        if spread is None or spread > max_spread:
+            continue
+        fr = _funding_pct_8h(md, inst)
+        if fr is None:
+            continue
+        funding = float(fr["funding_pct_8h"])
+        if funding < min_funding:
+            continue
+        notional_usd = margin_usd * lev
+        qty_coin = notional_usd / bid1 if bid1 > 0 else 0.0
+        if qty_coin <= 0:
+            continue
+        # 숏 진입 = 매수호가(bids) 소화. 깊이 점검·5초 신선도·10% 잔량 상한은 기존 경로 그대로.
+        d = book_depth_check(q, "okx", "sell", qty_coin, now_ms, max_age_ms=max_age_ms)
+        if not d.get("ok") or float(d.get("fill_ratio") or 0.0) < min_fill:
+            continue
+        if d.get("impact_pct") is None or float(d["impact_pct"]) > max_impact:
+            continue
+        signal = {"chg24": round(float(r.get("chg24", 0.0) or 0.0), 2),
+                  "wpi5": round(float(r.get("wpi5", 0.0) or 0.0), 2),
+                  "vol_ratio": round(float(r.get("vol_ratio", 0.0) or 0.0), 2),
+                  "funding_pct_8h": round(funding, 5), "oi_usd": round(oi_usd, 2),
+                  "vol24_usd": round(vol24, 2), "spread_pct": round(spread, 4)}
+        out.append({
+            "coin": coin, "okx_inst": inst, "sleeve": OVERHEAT_SHORT_SLEEVE, "side": "short",
+            "leverage": lev,
+            "okx_ct_val": ct_val, "okx_lot_sz": float(sw.get("lot_sz") or 0.0),
+            "okx_min_sz": float(sw.get("min_sz") or 0.0), "okx_last": last,
+            "okx_oi_usd": oi_usd, "okx_vol24_usd": vol24,
+            "funding_pct_8h": round(funding, 5), "funding_pct_day": round(funding * 3.0, 5),
+            "funding_time_ms": fr.get("funding_time_ms"),
+            "next_funding_time_ms": fr.get("next_funding_time_ms"),
+            "spread_pct": round(spread, 4),
+            "book_impact_pct": round(float(d["impact_pct"]), 4),
+            "depth_fill_ratio": round(float(d["fill_ratio"]), 4),
+            "signal": signal, "rejects": [], "passed": True,
+        })
+    out.sort(key=lambda c: (-float(c["funding_pct_8h"]), -float(c["signal"]["chg24"])))
     return out

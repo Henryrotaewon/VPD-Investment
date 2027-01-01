@@ -80,7 +80,7 @@
   "stablecoins": ["USDT", "USDC", "USDS", "USD1", "USDG", "USDE", "RLUSD", "PYUSD", "DAI", "TUSD", "FDUSD", "BUSD", "GUSD", "FRAX", "LUSD", "USDP", "EURC", "EURS", "JPYC", "STABLE"],
   "universe": {
     "universe_mode": "volume_top",
-    "top_volume_n": 60,
+    "top_volume_n": 80,
     "vpd_min": 55,
     "top_volume_extra": 25,
     "max_candle_candidates": 80,
@@ -89,11 +89,11 @@
     "min_completed_days": 10,
     "exclude_coins": ["XAUT"],
     "depth_check": {"enabled": true, "min_fill_ratio": 0.99, "max_impact_pct": 0.35, "max_age_ms": 5000, "note": "주문 예정 금액을 실제 호가에 10% 잔량 상한으로 밟아 전량 체결되는지·가격 충격이 한도 안인지 사전 점검. 예비 라운드 TRUST(스프레드 0.778%·갭 손절 −7.91%) 같은 넓은 스프레드·얕은 호가 종목을 거른다."},
-    "note": "예비 v1.3.2 대비: 거래대금 하한 3억→10억, 스프레드 0.8%→0.35%, 깊이 점검 신설. 전략 v1.2 (2027-01-01): 스프레드 상한 0.35%→0.50% (깊이 점검 depth_check 는 그대로 유지)."
+    "note": "예비 v1.3.2 대비: 거래대금 하한 3억→10억, 스프레드 0.8%→0.35%, 깊이 점검 신설. 전략 v1.2 (2027-01-01): 스프레드 상한 0.35%→0.50% (깊이 점검 depth_check 는 그대로 유지). 전략 v1.4 (2027-01-01): top_volume_n 60→80 (max_candle_candidates 80 그대로), 깊이 점검·스프레드 0.50% 유지."
   },
   "signal": {
-    "min_entry_score": 65,
-    "min_wpi5": 8,
+    "min_entry_score": 58,
+    "min_wpi5": 5,
     "weights": {"vpd": 0.0, "wick": 0.293, "volume": 0.227, "momentum": 0.147, "liquidity": 0.133, "rs": 0.200},
     "stale_vpd": {
       "max_age_hours": 18.0,
@@ -108,7 +108,7 @@
     "max_pre5m_chg_pct": 3.0,
     "pre5m_check_top_n": 10,
     "reentry_cooldown_hours": 24,
-    "note": "예비 대비: 진입점수 60→65, 5분 급등 추격 필터 4%→3%, 24h 상한 35→30%·하한 −12→−10%, 3일 상한 80→60%. 신호 가중치는 예비 검증값 그대로(VPD 0%, WPI5 29.3%, 거래대금 22.7%, 모멘텀 14.7%, 유동성 13.3%, RS 20%)."
+    "note": "예비 대비: 진입점수 60→65, 5분 급등 추격 필터 4%→3%, 24h 상한 35→30%·하한 −12→−10%, 3일 상한 80→60%. 신호 가중치는 예비 검증값 그대로(VPD 0%, WPI5 29.3%, 거래대금 22.7%, 모멘텀 14.7%, 유동성 13.3%, RS 20%). 전략 v1.4 (2027-01-01): 진입점수 65→58, min_wpi5 8→5 (현물 빠른 포착 — 깊이 점검·스프레드 0.50%·손절 −5.0%·쿨다운 유지)."
   },
   "btc_regime": {
     "ma_days": 20,
@@ -307,6 +307,40 @@
       },
       "version": "f2.1.0-preflight",
       "note": "전략 v1.3 (2027-01-01): OKX BTC·ETH·SOL 메이저 무기한선물 모멘텀 슬리브. 기존 perp 2슬롯×15%=30% 풀을 공유하되 메이저는 최대 1슬롯(15%)·기본 2배(leverage_boost 는 1R 첫 적용 false = 2배 고정). OKX 1D 완료 봉(confirm=True, 01:00 KST 롤오버)만 사용. 하드스톱 −5.0% 등 청산 임계값은 exit(기존 perp 청산기 키 이름 그대로). 구현: strategy.major_*·sleeve_cfg_for·hard_stop_for, engine._enter_perps·_manage_perps·_reconcile_book_balances. 시험: tests/test_strategy_v13_major_20270101.py"
+    },
+    "overheat_short": {
+      "enabled": true,
+      "venue": "okx",
+      "max_positions": 1,
+      "margin_pct_per_slot": 10.0,
+      "leverage": 2.0,
+      "max_leverage_cap": 2.0,
+      "require_btc_regime": "BULL",
+      "entry": {
+        "min_chg24_pct": 15.0,
+        "max_wpi5": -15.0,
+        "min_vol_ratio": 1.5,
+        "min_funding_8h_pct": 0.03,
+        "min_oi_usd": 1000000,
+        "min_swap_vol24_usd": 5000000,
+        "max_spread_pct": 0.15,
+        "depth_min_fill_ratio": 0.99,
+        "depth_max_impact_pct": 0.25,
+        "reentry_cooldown_hours": 24.0
+      },
+      "exit": {
+        "hard_stop_pct": 3.0,
+        "profit_lock_trigger_pct": 3.5,
+        "profit_lock_floor_pct": 0.5,
+        "trail_start_gain_pct": 5.0,
+        "trail_pct": 2.0,
+        "tp1_pct": 7.0,
+        "tp1_sell_fraction": 0.5,
+        "max_hold_hours": 12.0,
+        "time_stop_min_gain_pct": 1.5
+      },
+      "version": "f2.2.0-preflight",
+      "note": "전략 v1.4 (2027-01-01): BULL 과열 반전 숏 슬리브 — 상승장 무지성 숏 대신 24h +15%↑ 급등 후 윗꼬리 꺾임(WPI5 ≤ −15) + 고펀딩(8h ≥ +0.03%) 자리만 소액으로 짧게 잡는 역추세 숏. 기존 perp 2슬롯·30% 공유 풀 안에서 최대 1슬롯 × 10% 증거금 · 2배 고정(부스트 없음) · 하드스톱 −3.0% · 수익보호 +3.5%→+0.5% · 트레일 +5% 후 2.0% · TP1 +7% 50% · 12h 시간손절(+1.5% 미달). 진입 reason=OVERHEAT_SHORT_ENTRY · sleeve=overheat_short · BTC/ETH/SOL 메이저 및 기존 숏과 중복 금지 · 청산 후 24h 재진입 금지(state.overheat_short_cooldowns). 구현: strategy.OVERHEAT_SHORT_SLEEVE·overheat_short_prelist·build_overheat_short_candidates·sleeve_cfg_for(cfg, inst, sleeve)·hard_stop_for(cfg, inst, sleeve), engine._enter_perps·_manage_perps·_reconcile_book_balances. 시험: tests/test_strategy_v14_20270101.py"
     }
   },
   "entry_guards": {

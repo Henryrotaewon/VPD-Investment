@@ -200,6 +200,41 @@
 - 기록: 원장 `reason` = `MAJOR_LONG_ENTRY` / `MAJOR_SHORT_ENTRY`, `sleeve="major_momentum"`, `signal={daily_bar_ts_ms, close, ma20, ma50, rsi14, breakout20, chg24_pct, trend7d_pct, funding_pct_8h}`. 포지션 `stop_px_usdt` = 진입가 ∓5% (같은 값으로 5분 손절 감시 `check.sh`가 그대로 동작). 브리핑 선물 줄에 `[major]` 표기.
 - 롤백: `perp.major.enabled=false`(보유 메이저 포지션의 슬리브 청산 규칙은 inst_id 정적으로 유지).
 
+### 3-10. 현물 빠른 포착 + BULL 과열 반전 숏 슬리브 (전략 v1.4 · 2027-01-01)
+
+**① 현물 빠른 포착 — `config.json` 기존 키 3개만 수정**
+
+| 키 | v1.3 | v1.4 |
+| --- | ---: | ---: |
+| `universe.top_volume_n` | 60 | **80** (`max_candle_candidates` 80 그대로) |
+| `signal.min_entry_score` | 65 | **58** |
+| `signal.min_wpi5` | 8 | **5** |
+
+`universe.depth_check`(10% 잔량 상한 · 잔량 99% · 충격 0.35% · 5초), `universe.max_spread_pct` 0.50%, 현물 하드스톱 −5.0%·수익보호·트레일·TP1·시간손절, 쿨다운(손절 24h·회전 12h·시간손절 12h)은 그대로다. 상위 80종목까지 일봉 후보로 올리고 진입 문턱만 낮춰 초입 포착을 앞당기되, 깊이 점검은 그대로 통과해야 한다.
+
+**② BULL 과열 반전 숏 슬리브 (`perp.overheat_short`, `version: f2.2.0-preflight`)**
+
+상승장 무지성 숏 대신 **급등 과열 후 윗꼬리 꺾임 + 고펀딩** 자리만 소액으로 짧게 잡는 역추세 숏. 기존 perp 2슬롯·30% 공유 풀 안에서 **최대 1슬롯 × 10% 증거금 · 2배 고정**(부스트 없음).
+
+- 진입(30분 회차마다, 전 조건 AND · BTC 국면 `BULL`일 때만 · 메이저 BTC/ETH/SOL 제외 · 기존 알트 숏·롱과 같은 종목 중복 금지):
+
+| 조건 | 값 |
+| --- | --- |
+| BTC 국면 | **BULL** (NEUTRAL·BEAR·CRASH 차단) |
+| 24h 급등 | ≥ +15% |
+| 윗꼬리(WPI5) | ≤ −15 |
+| 거래량비 | ≥ 1.5 |
+| 펀딩(8h) | ≥ +0.03% (롱 과열 — 숏이 받는 자리) |
+| OI / 스왑 24h | ≥ $1M / ≥ $5M |
+| 스프레드 | ≤ 0.15% |
+| 깊이 점검 | 10% 잔량 규칙 명목 전량 체결 ≥ 99% · 충격 ≤ 0.25% · 5초 호가 |
+
+- 공통 안전장치: OKX 5초 호가·`ctVal`·`tier` 조회·라운드 락·이벤트 창 가드 그대로. OKX USDT 가 모자라면 기존 `_ensure_okx_usdt` 경로.
+- 청산(`perp.overheat_short.exit`, `sleeve_cfg_for(cfg, inst, sleeve)`로 기존 청산기 구동): 하드스톱 **+3.0%**(1분봉 확정 종가 · `stop_px_usdt` = 진입가 × 1.03 올림 1e-10) · 수익보호 **+3.5% → 진입가 −0.5%**(+0.5% 이익 잠금) · 트레일 **+5% 후 고점 대비 2.0%** · TP1 **+7% 50% 부분익절** · 시간손절 **12h & 수익 < +1.5%**. 격리 청산·펀딩 정산은 기존 그대로.
+- 기록: 원장 `reason="OVERHEAT_SHORT_ENTRY"` · `sleeve="overheat_short"` · `signal={chg24, wpi5, vol_ratio, funding_pct_8h, oi_usd, vol24_usd, spread_pct}`. 브리핑 선물 줄에 `[overheat_short]` 표기.
+- 청산(완전 청산) 후 같은 종목은 `state.overheat_short_cooldowns[inst]` 24h 재진입 금지(부분 TP1 청산은 포지션 유지라 쿨다운 없음).
+- 롤백: `perp.overheat_short.enabled=false`(보유 과열 숏은 `pos["sleeve"]`로 슬리브 청산 규칙 유지).
+
 ---
 
 ## 4. 왜 이기기에 유리한가 (기대 효과)

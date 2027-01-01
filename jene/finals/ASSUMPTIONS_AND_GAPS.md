@@ -291,6 +291,22 @@
 
 ---
 
+### 2-18. 전략 v1.4 (2027-01-01) — 현물 빠른 포착 + BULL 과열 반전 숏 슬리브
+
+`config.json` 3개 값(`universe.top_volume_n` 60→80 · `signal.min_entry_score` 65→58 · `signal.min_wpi5` 8→5)과 새 `perp.overheat_short` 블록, `strategy.py` 신규 순수 함수(`OVERHEAT_SHORT_SLEEVE`·`_sleeve_name`·`overheat_short_cfg`·`overheat_short_leverage`·`overheat_short_prelist`·`build_overheat_short_candidates`·`sleeve_cfg_for(cfg, inst, sleeve)`·`hard_stop_for(cfg, inst, sleeve)`), `engine.py` 최소 분기(`_enter_perps`·`_manage_perps`·`_reconcile_book_balances`·`_briefing`·`_refresh_overheat_cooldowns`·`_set_overheat_cooldown`)만 추가했다. `market.py`·`core.py`·`audit.py`·5분 손절 감시 `check.sh`는 변경하지 않았고, 안전장치(`entry_guards`·`depth_check`·`ctVal`·5초 호가 재조회·펀딩 정산)는 1줄도 완화하지 않았다. 동결 v3/v4 fixture·결과 파일 SHA256 불변.
+
+1. **현물 빠른 포착**: 기존 키 3개만 바꿨고 `max_candle_candidates` 80 은 이미 80이라 그대로다. `universe.depth_check`·스프레드 0.50%·하드스톱 −5.0%·쿨다운은 유지.
+2. **과열 숏 슬롯**: 기존 perp 2슬롯·총 증거금 30% 풀을 공유한다. 최대 1슬롯 × 10% 증거금 · 2배 고정(`leverage=2.0`, `max_leverage_cap=2.0`, 부스트 없음 · `tier.max_lever`가 더 낮으면 그 값). 같은 회차에 과열 후보가 여럿이면 정렬(펀딩 8h 높은 순 → 24h 급등 큰 순)대로 첫 1건만 진입하고 다음 후보는 1슬롯 상한에 막힌다.
+3. **판별·호환**: `sleeve_cfg_for(cfg, inst_id, sleeve=None)`·`hard_stop_for(cfg, inst_id, sleeve=None)` 는 `sleeve=="overheat_short"`(슬리브 이름 문자열 또는 `pos` dict 의 `sleeve`)일 때 `perp.overheat_short.exit` 를 쓰고, 기존 2인자 호출은 그대로다(메이저 −5.0%·알트 −3.5%). 진입 `reason="OVERHEAT_SHORT_ENTRY"` · `extra={"sleeve": "overheat_short", "signal": ...}` · `pos["sleeve"]="overheat_short"`.
+4. **`stop_px_usdt`**: 진입가 × (1+0.03) 을 1e-10 으로 올림(math.ceil) — 정확히 +3.0% 종가에서 `HARD_STOP` 라벨이 유지된다. `_reconcile_book_balances` 재구성 값은 반올림 10자리다.
+5. **원장 재구성 한계(솔직히 공개)**: `_reconcile_book_balances` 는 기존 state(`op["sleeve"]`) → 원장 open 줄의 `sleeve`/`extra.sleeve` → `reason=="OVERHEAT_SHORT_ENTRY"` 순서로 슬리브를 판별해 −3.0% 손절선과 `sleeve="overheat_short"` 를 복원한다(진입 직후 `state.json` 에 저장된 `pos["sleeve"]` 는 시험으로 보존 확인). 그러나 **둘 다 없는 옛 상태(원장 open 줄에도 슬리브 표시가 없는 경우)는 알트 기본 하드스톱 −3.5% 로 떨어질 수 있다** — 이 경우 재구성 손절선이 −3.0% 대신 −3.5% 로 느슨해진다(시험으로 공개).
+6. **깊이 충격 검사의 부호 규약**: 기존 알트 숏과 같이 매도호가(bids) 소화는 vwap ≤ 최우선 매수호가 → impact ≤ 0 이므로 `depth_max_impact_pct` 0.25% 는 사실상 잔량 체결률(≥99%)이 관문이다(기존 `book_depth_check` 그대로 — 완화·변경 없음).
+7. **청산 후 쿨다운**: 완전 청산된 순간 `state.overheat_short_cooldowns[inst]` 24h 설정(부분 TP1 청산은 쿨다운 없음 — 포지션 유지). 메이저 `major_cooldowns` 처럼 원장에서 재구성하지는 않으므로 state.json 에 남아 있는 동안만 유효하다.
+8. **미구현**: 과열 숏 쿨다운의 원장 재구성, 충격 검사의 절댓값 해석, BTC 국면이 BULL 이 아니게 바뀔 때 보유 과열 숏의 즉시 청산(청산은 하드스톱·수익보호·트레일·TP1·12h 시간손절 규칙으로만).
+9. **시험**: 신규 `tests/test_strategy_v14_20270101.py` 18건(① config 3값·깊이/안전가드 불변, 현물 점수 58·WPI5 5 경계 통과 vs 57.9/4.9 탈락, top 80 경계, ② 과열 게이트 BULL 전용·chg24·wpi5·거래량비·펀딩·OI·스왑·스프레드·깊이·메이저 제외·쿨다운, ③ run_cycle 통합 진입·10% 증거금·2배·stop +3.0%·1슬롯 상한·5초/ctVal/tier·청산 override·쿨다운 24h·round_lock LIQUIDATED·원장 재구성·audit ok) — **단위 198/198 · 자체 공통 11/11 · 공식 v3 13/13(`--no-write`) · 공식 v4 15/15(`--no-write`)**.
+
+---
+
 ## 3. 외부 협의·확정이 필요한 항목
 
 | # | 항목 | 상태 | 필요 조치 |
@@ -331,6 +347,7 @@
 - [x] 2026-12-31 전략 v1.1 고도화 3가지(§2-14): ① 이익 락 트레일(+22% PROFIT_TRAIL · 고점 −4.0%p · 하한 18.0%) ② 1/8 22:00~23:00 KST 신규 진입 쿨다운(`ENTRY_COOLDOWN`) ③ 개막 24시간 워밍업(2슬롯×20% · 40%) — `tests/test_strategy_v11_20261231.py` 10건 포함 **단위 138/138 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 2027-01-01 전략 v1.2(§2-16): 스프레드 0.35→0.50% · 선물 롱 65점/WPI5 10 · 워밍업 24→12h(1/1 21:00 KST 해제) — `tests/test_strategy_v12_20270101.py` 16건 포함 **단위 157/157 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 2027-01-01 전략 v1.3(§2-17): OKX BTC·ETH·SOL 메이저 무기한선물 모멘텀 슬리브(1슬롯 15% 공유 풀 · 2배 고정 · 하드스톱 −5.0% · TP1 +10% 40% · 72h/+2%) — `tests/test_strategy_v13_major_20270101.py` 23건 포함 **단위 180/180 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
+- [x] 2027-01-01 전략 v1.4(§2-18): 현물 빠른 포착(top 80·점수 58·WPI5 5, 깊이 체크 유지) + BULL 과열 반전 숏 슬리브(1슬롯 10% 공유 풀·2배 고정·하드스톱 +3.0%·수익보호 +3.5%→+0.5%·TP1 +7% 50%·12h/+1.5%·24h 쿨다운) — `tests/test_strategy_v14_20270101.py` 18건 포함 **단위 198/198 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 미구현·가정 공개(이 문서)
 - [x] 공식 공통시험 v3(고정 커밋·SHA256) 독립 실행 13/13 통과
 - [x] 1/3 09:00 개막 예약 실행 등록 — `🏆 본선 1라운드 개막`(once, 2027-01-03 09:00 KST, `flexible: false`, 등록 2026-12-29 10:17 KST) + 30분 무거래 예행 증거 `🧪 본선 30분 자동실행 증거`(every 30m, `flexible: false`, 첫 실행 2026-12-30 22:53:27 KST, 저장소 기록 2회 이상 후 자동 정지 — 2회차 ≈23:23 KST). 라운드 중 30분 실거래 점검 예약은 개막 작업이 2027-01-03 09:00 KST 에 생성(§3 5번)

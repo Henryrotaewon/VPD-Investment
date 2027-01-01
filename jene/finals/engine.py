@@ -514,12 +514,25 @@ def _reconcile_book_balances(cfg: dict, book: Book, rows: list[dict]) -> None:
         op = old_pos.get(key)
         opened_ms = int(bp.get("opened_ms") or 0)
         side = bp.get("side") or (op or {}).get("side") or "short"
-        # v1.3: 재구성 손절선도 슬리브별 하드 스톱 — 메이저(BTC/ETH/SOL)는 −5.0%, 알트는 −3.5%
         inst_key = key.split(":", 1)[1] if ":" in key else str(bp.get("inst_id") or (op or {}).get("inst_id") or key)
-        hs = float(st.hard_stop_for(cfg, inst_key)) / 100.0
-        entry = float(bp.get("entry_px_usdt") or (op or {}).get("entry_px_usdt") or 0.0)
+        row = None
         if op is None or int(op.get("opened_ms") or 0) != opened_ms:
             row = (opens.get(key) or {}).get(opened_ms)
+        # v1.4: 슬리브 판별 — 기존 state(op.sleeve) 우선, 없으면 원장 open 줄의 sleeve/extra·reason 으로 복구한다.
+        #       둘 다 없는 옛 상태(open 줄도 슬리브 표시도 없는 경우)는 알트 기본 하드스톱 −3.5% 로 떨어질 수 있다
+        #       (ASSUMPTIONS_AND_GAPS §2-18 에 공개).
+        sleeve = (op or {}).get("sleeve")
+        if not sleeve and row is not None:
+            ex_row = row.get("extra") if isinstance(row.get("extra"), dict) else {}
+            sleeve = row.get("sleeve") or ex_row.get("sleeve")
+            if not sleeve and row.get("reason") == "OVERHEAT_SHORT_ENTRY":
+                sleeve = st.OVERHEAT_SHORT_SLEEVE
+        if st.is_major_inst(cfg, inst_key):
+            sleeve = st.MAJOR_SLEEVE
+        # v1.3·v1.4: 재구성 손절선도 슬리브별 하드 스톱 — 메이저(BTC/ETH/SOL) −5.0%, 과열 숏 −3.0%, 알트 −3.5%
+        hs = float(st.hard_stop_for(cfg, inst_key, sleeve)) / 100.0
+        entry = float(bp.get("entry_px_usdt") or (op or {}).get("entry_px_usdt") or 0.0)
+        if op is None or int(op.get("opened_ms") or 0) != opened_ms:
             if row is not None:
                 entry = float(row.get("price") or entry)
                 side = row.get("position_side") or side
@@ -563,8 +576,8 @@ def _reconcile_book_balances(cfg: dict, book: Book, rows: list[dict]) -> None:
         fts = [ft for ft in f_fts.get(key, []) if ft > opened_ms]
         if fts:
             op["last_funding_ms"] = max(int(op.get("last_funding_ms") or opened_ms), max(fts))
-        if st.is_major_inst(cfg, op.get("inst_id") or inst_key):
-            op["sleeve"] = st.MAJOR_SLEEVE
+        if sleeve:
+            op["sleeve"] = sleeve
         new_pos[key] = op
     bs["positions"] = new_pos
 
@@ -1760,6 +1773,9 @@ def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
     # v1.3: 메이저 슬리브 보유 포지션 — 청산 완료 시 major_cooldowns[inst] 24h 재진입 금지
     major_open_before = {k for k, p in book.state["positions"].items()
                          if st.is_major_inst(cfg, p.get("inst_id"))}
+    # v1.4: 과열 숏 슬리브 보유 포지션 — 청산 완료 시 overheat_short_cooldowns[inst] 24h 재진입 금지
+    overheat_open_before = {k for k, p in book.state["positions"].items()
+                            if st._sleeve_name(p) == st.OVERHEAT_SHORT_SLEEVE}
 
     # (1) 표시가격·호가 (청산 경로: API ctVal 을 못 얻으면 포지션에 저장된 ct_val 로 코인 수 변환)
     for key, pos in list(book.state["positions"].items()):
@@ -1844,7 +1860,8 @@ def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
         inst, venue = pos["inst_id"], pos["venue"]
         mk = float(marks.get(key) or pos.get("mark_px_usdt") or pos["entry_px_usdt"])
         # v1.3: 포지션별 슬리브 config — 메이저면 perp.major.exit 임계값(−5.0%·+6/+1·+8/4.0·TP1 +10% 40%·72h/+2%)
-        cfg_pos = st.sleeve_cfg_for(cfg, inst)
+        # v1.4: 과열 숏 슬리브면 perp.overheat_short.exit 임계값(−3.0%·+3.5/+0.5·+5/2.0·TP1 +7% 50%·12h/+1.5%)
+        cfg_pos = st.sleeve_cfg_for(cfg, inst, pos.get("sleeve"))
         try:
             mins = md.okx_candles(inst, "1m", 300) or []
         except Exception as e:  # noqa: BLE001
@@ -1921,6 +1938,11 @@ def _manage_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info
         if mkey not in book.state["positions"]:
             inst_c = mkey.split(":", 1)[1] if ":" in mkey else mkey
             _set_major_cooldown(cfg, state, inst_c, now)
+    # v1.4: 이번 회차에 완전히 청산된 과열 숏 포지션도 같은 inst 24h 재진입 금지
+    for okey in overheat_open_before:
+        if okey not in book.state["positions"]:
+            inst_c = okey.split(":", 1)[1] if ":" in okey else okey
+            _set_overheat_cooldown(cfg, state, inst_c, now)
     return done
 
 
@@ -1956,6 +1978,24 @@ def _set_major_cooldown(cfg: dict, state: dict, inst: str, now: datetime) -> Non
     mj = (cfg.get("perp") or {}).get("major") or {}
     hours = float((mj.get("entry") or {}).get("reentry_cooldown_hours", 24.0))
     state.setdefault("major_cooldowns", {})[inst] = iso_kst(now + timedelta(hours=hours))
+
+
+def _refresh_overheat_cooldowns(state: dict, now: datetime) -> None:
+    """v1.4: 과열 숏 슬리브 재진입 쿨다운(state.overheat_short_cooldowns inst → 해제 시각 KST) 만료분 정리."""
+    cd = state.get("overheat_short_cooldowns") or {}
+    for inst in list(cd.keys()):
+        try:
+            if to_kst(cd[inst]) <= now:
+                cd.pop(inst, None)
+        except Exception:  # noqa: BLE001
+            cd.pop(inst, None)
+
+
+def _set_overheat_cooldown(cfg: dict, state: dict, inst: str, now: datetime) -> None:
+    """v1.4: 과열 숏 슬리브 청산 완료 뒤 같은 inst reentry_cooldown_hours(24h) 재진입 금지."""
+    osh = (cfg.get("perp") or {}).get("overheat_short") or {}
+    hours = float((osh.get("entry") or {}).get("reentry_cooldown_hours", 24.0))
+    state.setdefault("overheat_short_cooldowns", {})[inst] = iso_kst(now + timedelta(hours=hours))
 
 
 def _apply_spot_sell(cfg: dict, state: dict, pos: dict, row: dict, reason: str, now: datetime) -> dict:
@@ -2326,6 +2366,10 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
     major_on = bool(mj.get("enabled", False))
     major_set = set(st.major_inst_ids(cfg))
     major_coins = {str(x).split("-")[0].upper() for x in major_set}
+    # v1.4: 과열 반전 숏 슬리브 — 1차 게이트(국면 BULL·메이저 제외·급등·윗꼬리·거래량비) 통과 종목의 호가도 조회한다
+    osh = pk.get("overheat_short") or {}
+    osh_on = bool(osh.get("enabled", False))
+    osh_pre = st.overheat_short_prelist(cfg, regime, scan_rows, okx_swaps) if osh_on else []
     short_base = prelim.build_short_candidates(md, cfg, scan_rows, okx_swaps, okx_tickers, okx_oi) \
         if (pk.get("short") or {}).get("enabled", False) else []
     short_base = [c for c in short_base if float(c.get("score_short", 0)) >= float(pk["short"].get("min_score", 65.0))
@@ -2343,6 +2387,10 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         for inst in st.major_inst_ids(cfg):
             if inst not in insts:
                 insts.append(inst)
+    if osh_on:        # v1.4: 과열 숏 1차 게이트 통과 종목 호가도 같은 경로로 조회
+        for pre in osh_pre:
+            if pre["okx_inst"] not in insts:
+                insts.append(pre["okx_inst"])
     okx_quotes: dict[str, dict] = {}
     for inst in insts:
         sw_c = okx_swaps.get(str(inst).split("-")[0].upper()) or {}
@@ -2372,6 +2420,30 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
     longs = st.finish_long_candidates(md, cfg, long_base, okx_quotes, eval_ms, margin_usd_slot)
     longs = [c for c in longs if str(c.get("okx_inst")) not in major_set
              and str(c.get("coin", "")).upper() not in major_coins]
+    # v1.4: 과열 숏 슬리브 후보 — 1슬롯(10%) 상한·이미 보유 중이면 추가 진입 금지, 메이저 다음·알트보다 먼저
+    osh_cands: list[dict] = []
+    if osh_on:
+        _refresh_overheat_cooldowns(state, now)
+        osh_held = sum(1 for p in book.state["positions"].values()
+                       if st._sleeve_name(p) == st.OVERHEAT_SHORT_SLEEVE)
+        if osh_held < int(osh.get("max_positions", 1)):
+            osh_slot_margin_krw = min(float(budget_krw),
+                                      equity_now * float(osh.get("margin_pct_per_slot", 10.0)) / 100.0)
+            try:
+                osh_cands = st.build_overheat_short_candidates(
+                    md, cfg, regime, scan_rows, okx_swaps, okx_tickers, okx_oi, okx_quotes, eval_ms,
+                    osh_slot_margin_krw, fx, state.get("overheat_short_cooldowns") or {})
+            except Exception as e:  # noqa: BLE001
+                osh_cands = []
+                _event(book, now, "OVERHEAT_SHORT_SCAN_FAILED",
+                       f"과열 숏 슬리브 후보 계산 실패 — 이번 회차 과열 숏 진입 없음: {type(e).__name__}: {e}")
+        # 기존 알트 숏·롱 후보에서는 과열 숏 후보와 같은 종목을 제외한다(중복 진입 금지)
+        osh_insts = {c["okx_inst"] for c in osh_cands}
+        osh_coins = {str(c["coin"]).upper() for c in osh_cands}
+        shorts = [c for c in shorts if str(c.get("okx_inst")) not in osh_insts
+                  and str(c.get("coin", "")).upper() not in osh_coins]
+        longs = [c for c in longs if str(c.get("okx_inst")) not in osh_insts
+                 and str(c.get("coin", "")).upper() not in osh_coins]
     # v1.3: 메이저 슬리브 후보 — 1슬롯(15%) 상한·이미 보유 중이면 추가 진입 금지, 알트 후보보다 먼저
     major_cands: list[dict] = []
     if major_on:
@@ -2392,11 +2464,17 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
     alt = [("short", c, float(c.get("score_short", 0))) for c in shorts] + \
           [("long", c, float(c.get("score_long", 0))) for c in longs]
     alt.sort(key=lambda x: -x[2])
-    cands = [(c["side"], c, 0.0) for c in major_cands] + alt
+    cands = [(c["side"], c, 0.0) for c in major_cands] + [("short", c, 0.0) for c in osh_cands] + alt
     if major_cands or major_on:
         state.setdefault("signal_state", {})["major_top"] = [
             {"coin": c.get("coin"), "okx_inst": c.get("okx_inst"), "side": c.get("side"),
              "signal": c.get("signal")} for c in major_cands[:5]]
+    if osh_cands or osh_on:
+        state.setdefault("signal_state", {})["overheat_short_top"] = [
+            {"coin": c.get("coin"), "okx_inst": c.get("okx_inst"), "side": c.get("side"),
+             "signal": c.get("signal"), "funding_pct_8h": c.get("funding_pct_8h"),
+             "spread_pct": c.get("spread_pct"), "book_impact_pct": c.get("book_impact_pct")}
+            for c in osh_cands[:5]]
     state.setdefault("signal_state", {})["short_top"] = [
         {k: c.get(k) for k in ("coin", "score_short", "okx_inst", "funding_pct_8h", "funding_pct_day",
                                "book_impact_pct", "spread_pct")} for c in shorts[:5]]
@@ -2412,11 +2490,24 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             continue
         inst = c["okx_inst"]
         is_major = (c.get("sleeve") == st.MAJOR_SLEEVE) or (inst in major_set)
+        is_overheat = str(c.get("sleeve") or "") == st.OVERHEAT_SHORT_SLEEVE
         if is_major:
             held_major = sum(1 for p in book.state["positions"].values()
                              if st.is_major_inst(cfg, p.get("inst_id")))
             if held_major >= int(mj.get("max_positions", 1)):
                 continue
+        if is_overheat:
+            if str(regime.get("regime")) != str(osh.get("require_btc_regime", "BULL")):
+                continue
+            held_osh = sum(1 for p in book.state["positions"].values()
+                           if st._sleeve_name(p) == st.OVERHEAT_SHORT_SLEEVE)
+            if held_osh >= int(osh.get("max_positions", 1)):
+                continue
+        # v1.4: 과열 숏 슬리브는 공유 풀 안에서 10% 슬롯(고정 2배) — 증거금을 후보별로 따로 계산한다
+        slot_margin_usd = margin_usd_slot
+        if is_overheat:
+            slot_margin_usd = min(float(budget_krw),
+                                  equity_now * float(osh.get("margin_pct_per_slot", 10.0)) / 100.0) / fx
         sw = okx_swaps.get(coin) or {}
         # 감사 피드백 1번: ctVal 을 OKX instruments 에서 확인할 수 없으면 새로 진입하지 않는다(명확한 거부 사유 기록).
         ct_val = float(sw.get("ct_val") or 0)
@@ -2438,8 +2529,9 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         qs.put(q)
         top_px = float(q["asks"][0][0]) if side == "long" else float(q["bids"][0][0])
         # 계약 수 추정 → 구간표(position-tiers)에서 mmr·maxLever 조회 (확인 시각 기록)
-        lev_est = st.major_leverage_for(cfg, c, regime) if is_major else float(pk.get("leverage", 2.0))
-        est_contracts = (margin_usd_slot * lev_est) / (top_px * ct_val)
+        lev_est = st.major_leverage_for(cfg, c, regime) if is_major else (
+            st.overheat_short_leverage(cfg) if is_overheat else float(pk.get("leverage", 2.0)))
+        est_contracts = (slot_margin_usd * lev_est) / (top_px * ct_val)
         tier = md.okx_tier_for(inst, est_contracts, checked_ms=now_ms)
         if tier is None:
             _event(book, now, "LEVERAGE_NOT_CHECKED", f"{inst} 포지션 구간표 조회 실패 — 진입 안 함 (3-3)")
@@ -2448,12 +2540,16 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             lev = st.major_leverage_for(cfg, c, regime)
             if float(tier.get("max_lever") or 0) > 0:
                 lev = min(lev, float(tier["max_lever"]))
+        elif is_overheat:
+            lev = st.overheat_short_leverage(cfg)
+            if float(tier.get("max_lever") or 0) > 0:
+                lev = min(lev, float(tier["max_lever"]))
         else:
             lev = st.perp_leverage_for(cfg, score, regime.get("regime"), tier)
         spec = {"ct_val": ct_val, "lot_sz": lot, "min_sz": min_sz, "mmr": float(tier["mmr"]),
                 "max_lever": float(tier["max_lever"]), "lever_checked_ms": int(tier["checked_ms"]),
                 "tier": tier.get("tier"), "margin_mode": pk.get("margin_mode", "isolated")}
-        notional_usd = margin_usd_slot * lev
+        notional_usd = slot_margin_usd * lev
         contracts = floor_step(notional_usd / (top_px * ct_val), lot) if lot > 0 else notional_usd / (top_px * ct_val)
         if contracts < max(min_sz, 1e-12):
             continue
@@ -2467,6 +2563,12 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
         if is_major:
             open_reason = "MAJOR_LONG_ENTRY" if side == "long" else "MAJOR_SHORT_ENTRY"
             open_extra = {"sleeve": st.MAJOR_SLEEVE, "signal": c.get("signal"),
+                          "funding_pct_8h": c.get("funding_pct_8h"),
+                          "funding_pct_day": c.get("funding_pct_day"),
+                          "book_impact_pct": c.get("book_impact_pct"), "spread_pct": c.get("spread_pct")}
+        elif is_overheat:
+            open_reason = "OVERHEAT_SHORT_ENTRY"
+            open_extra = {"sleeve": st.OVERHEAT_SHORT_SLEEVE, "signal": c.get("signal"),
                           "funding_pct_8h": c.get("funding_pct_8h"),
                           "funding_pct_day": c.get("funding_pct_day"),
                           "book_impact_pct": c.get("book_impact_pct"), "spread_pct": c.get("spread_pct")}
@@ -2485,19 +2587,25 @@ def _enter_perps(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             continue
         done.append(row)
         pos = book.state["positions"][f"okx:{inst}"]
-        hs = float(st.hard_stop_for(cfg, inst)) / 100.0
+        hs = float(st.hard_stop_for(cfg, inst, st.OVERHEAT_SHORT_SLEEVE if is_overheat else None)) / 100.0
         sign = -1.0 if side == "short" else 1.0
         hard_px = float(row["price"]) * (1.0 - sign * hs)
-        stop_px = round(hard_px, 10)
-        # 반올림으로 손절선이 하드스톱보다 느슨해지지 않게(롱은 내림·숏은 올림) — 정확히 −5.0%에서 HARD_STOP 으로 판정
-        if side == "long" and stop_px > hard_px:
-            stop_px = math.floor(hard_px * 1e10) / 1e10
-        elif side == "short" and stop_px < hard_px:
-            stop_px = math.ceil(hard_px * 1e10) / 1e10
+        if is_overheat:
+            # v1.4: 과열 숏 손절선은 진입가 × (1 + 0.03) 올림(1e-10) — 정확히 +3.0% 종가에서 HARD_STOP 라벨
+            stop_px = math.ceil(hard_px * 1e10) / 1e10 if side == "short" else math.floor(hard_px * 1e10) / 1e10
+        else:
+            stop_px = round(hard_px, 10)
+            # 반올림으로 손절선이 하드스톱보다 느슨해지지 않게(롱은 내림·숏은 올림) — 정확히 −5.0%에서 HARD_STOP 으로 판정
+            if side == "long" and stop_px > hard_px:
+                stop_px = math.floor(hard_px * 1e10) / 1e10
+            elif side == "short" and stop_px < hard_px:
+                stop_px = math.ceil(hard_px * 1e10) / 1e10
         pos["stop_px_usdt"] = stop_px
         pos["extreme_px_usdt"] = float(row["price"])
         if is_major:
             pos["sleeve"] = st.MAJOR_SLEEVE
+        elif is_overheat:
+            pos["sleeve"] = st.OVERHEAT_SHORT_SLEEVE
         open_coins.add(coin)
         marks[f"okx:{inst}"] = float(row["price"])
         _snap(book, "FILL", now, marks, sfx, note=f"선물 {side} 진입 {inst} score {score}")
@@ -3224,7 +3332,8 @@ def _briefing(state: dict, book: Book, ledger: Ledger, now: datetime, regime: di
         lines.append("- 없음")
     for key, p in book.state["positions"].items():
         mk = marks.get(key, p.get("mark_px_usdt"))
-        tag = "[major] " if p.get("sleeve") == st.MAJOR_SLEEVE else ""
+        tag = "[major] " if p.get("sleeve") == st.MAJOR_SLEEVE else (
+            "[overheat_short] " if p.get("sleeve") == st.OVERHEAT_SHORT_SLEEVE else "")
         lines.append(f"- {tag}{p['side']} {p['inst_id']} {p['contracts']}계약(ctVal {p['ct_val']}) · 진입 {p['entry_px_usdt']:.8g} · "
                      f"표시 {mk} · 배율 {p['leverage']}x(한도 {p['max_lever']}, 확인 {p['lever_checked_ms']}) · mmr {p['mmr']} · "
                      f"청산가 {p['liq_px_usdt']} · 펀딩누계 {p.get('funding_usdt', 0):+.6f} USDT · 손절 {p.get('stop_px_usdt')}")
