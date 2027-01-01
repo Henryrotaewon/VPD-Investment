@@ -17,7 +17,7 @@ TPS, HOLD = (None, .02, .03, .05, .10), {"다음 날 새벽 1시": 16, "다음 �
 RES = {}
 for v in "ub":
     ks = sorted(k for k in D if k[0] == v and k.split("|")[1] not in SKIP); n = min(len(D[k]) for k in ks); n = n // 24 * 24; X = np.stack([D[k][:n] for k in ks], 1).astype(np.float64); O, H, L, C, V = (X[:, :, i] for i in range(5)); K = len(ks); V = np.nan_to_num(V); C = ffill(C); gone = [k for k in ks if k.endswith("상장폐지")]
-    O = np.where(np.isfinite(O), O, np.vstack([np.full((1, K), np.nan), C[:-1]])); H = np.where(np.isfinite(H), H, O); age = np.isfinite(C).cumsum(0); print(f"\n===== {NM[v]}: 종목 {K}개 (옛 봉이 남은 상장폐지 {len(gone)}개 {[k.split('|')[1] for k in gone][:30]}), {n // 24}일, 3년 내내 있던 종목 {(age[-1] > n * .99).sum()}개")
+    O = np.where(np.isfinite(O), O, np.vstack([np.full((1, K), np.nan), C[:-1]])); H = np.where(np.isfinite(H), H, O); age = np.isfinite(C).cumsum(0); print(f"\n===== {NM[v]}{'' if f'{v}|BTC' in ks else ' (비트코인 빠짐)'}: 종목 {K}개 (옛 봉이 남은 상장폐지 {len(gone)}개 {[k.split('|')[1] for k in gone][:30]}), {n // 24}일, 3년 내내 있던 종목 {(age[-1] > n * .99).sum()}개")
     # 호가 비용 모형: 지금 24시간 거래대금과 500만원 왕복 비용의 관계
     v24 = np.cumsum(np.vstack([np.zeros((1, K)), V]), 0); q = []
     for j, k in enumerate(ks):
@@ -67,7 +67,7 @@ for v in "ub":
     cl = np.cumsum(np.vstack([np.zeros((1, K)), np.nan_to_num(lc)]), 0)
     def adv(s):                                                                      # 한국 시각 s시부터 8시간. UTC로는 s-9
         a = day * 24 + (s - 9); return (cl[a + 8] - cl[a]) / 8 - (cl[a + 16] - cl[a - 8]) / 24
-    btc = ks.index(f"{v}|BTC"); cu = int(len(day) * .6); yr = (T0 / 86400 + day).astype("datetime64[D]").astype("datetime64[Y]").astype(int) + 1970
+    btc = ks.index(f"{v}|BTC") if f"{v}|BTC" in ks else 0; cu = int(len(day) * .6); yr = (T0 / 86400 + day).astype("datetime64[D]").astype("datetime64[Y]").astype(int) + 1970
     for s in range(24):
         x = np.where(lq, adv(s), np.nan); x[np.abs(x) > .5] = np.nan; W[s] = (np.nanmean(x, 1), x[:, btc])
     for nm, i in (("종목 평균", 0), ("비트코인", 1)):
@@ -79,6 +79,7 @@ Z = [np.load(f) for f in sorted(glob.glob(sys.argv[1] + "/**/okx_*.npz", recursi
 if Z:
     OT = 1766793600; off = (OT - T0) // 3600; print("\n[2-나] 국내 값 - OKX 선물 값 x 국내 USDT 값 (프리미엄, 1년)")
     for v in "ub":
+        if f"{v}|USDT" not in D: continue
         ks, lc, _, _ = RES[v]; us = np.log(ffill(D[f"{v}|USDT"].astype(float))[:, 3] if False else ffill(D[f"{v}|USDT"][:, 3:4].astype(float))[:, 0]); P = []
         for z in Z:
             for nme in json.loads(str(z["meta"])):
