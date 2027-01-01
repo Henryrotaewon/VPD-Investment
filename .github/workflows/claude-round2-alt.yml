@@ -287,3 +287,16 @@ jobs:
       - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/dom_h.py ${{ matrix.s }} 12 domh_${{ matrix.s }}.npz
       - uses: actions/upload-artifact@v4
         with: {name: 'domh_${{ matrix.s }}', path: 'dom*_*.*', retention-days: 30}
+  domx:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'domx')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: {k: [books, gone, hist]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/dom_h.py 0 12 domh_x${{ matrix.k }}.npz ${{ matrix.k }}
+      - uses: actions/upload-artifact@v4
+        with: {name: 'domx_${{ matrix.k }}', path: 'dom*_*.*', retention-days: 30}
