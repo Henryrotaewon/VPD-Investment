@@ -19,7 +19,7 @@ BLOCK = '''        if q == 0 and X[7] < 900. and b >= busy and S[b, 4] >= 0 and 
         if q == 0: continue
         held'''
 s = s.replace("PICK = [(\"nt, held", "PICK = [(\"        if q == 0: continue\\\\n        held\", BLOCK), (\"nt, held", 1).replace('"nt + mi * 1e-5, held / (b1 - b0)"', '"nt + mi * 1e-5 + ns * 1e-9, held / (b1 - b0)"').replace("nt = 0; mi = 0.;", "nt = 0; mi = 0.; ns = 0; busy = 0;")
-s = s.replace("idle, 12., H2])", "idle, 12., H2, HS, size, T3, sl3])").replace("def one(P, thr, low, H, H2, ", "def one(P, thr, low, H, H2, HS=999., size=0., T3=3, sl3=3., ").replace("np.round((x[:, 1] - n) * 1e5)]", "np.round((x[:, 1] - n) * 1e5), np.round(((x[:, 1] - n) * 1e5 % 1) * 1e4)]")
+s = s.replace("idle, 12., H2])", "idle, 12., H2, HS, size, T3, sl3])").replace("def one(P, thr, low, H, H2, ", "def one(P, thr, low, H, H2, HS=999., size=0., T3=3, sl3=3., ").replace("np.round((x[:, 1] - n) * 1e5)]", "np.round((x[:, 1] - n) * 1e5), np.round((((x[:, 1] - n) * 1e5) - np.floor((x[:, 1] - n) * 12e5 + 1e-6) / 12) * 1e4)]")
 exec(compile(s, "contest11", "exec")); NO = 9999.
 vr = np.zeros((N, J), np.float32); vr[1:] = QV[:-1] / (q24[HB[1:]] / 288 + 1); vr = np.nan_to_num(vr)
 def scalp(p, thr=3.):
@@ -30,9 +30,9 @@ def table(title, P, M=ALL, runs=(), **q):
     for nm, a, kw in runs:
         x = one(P, *a, **kw, **q); w = x[:, 0]; base = w if base is None else base; d, k = goal(w) - goal(base), dead(w) - dead(base); t = " ".join("%+5.1f±%.1f" % (d[m].mean() * 100, se(d, m)) for m in (A & M, B & M, M))
         print(f"  {nm:34s} | 앞 {cell(w, A & M)} | 뒤 {cell(w, B & M)} | 본 거래 {x[M, 1].mean():4.1f} 초단타 {x[M, 4].mean():5.1f} 보유 {x[M, 2].mean() * 100:3.0f}% | 1천만 차이 {t} | 탈락 차이 {k[M].mean() * 100:+4.1f}±{se(k, M):.1f}", flush=True)
-E0, E1 = (1., 1., NO, NO), (1., 0., 24., 36.)
-RUNS = [("문턱 1.0 (지금)", E0, {}), ("24시간 비면 0, 36시간 비면 양쪽", E1, {})] + [(f"낮추기 없이, {h}시간 비면 초단타 {z_:g}배", E0, dict(HS=float(h), size=z_)) for h in (6, 12, 24) for z_ in (.5, 1., 2.)] + [(f"낮추기 + {h}시간 비면 초단타 {z_:g}배", E1, dict(HS=float(h), size=z_)) for h in (0, 6, 12, 24) for z_ in (.5, 1., 2.)]
-table("[1] 일주일", arr(0), runs=RUNS); table("[2] 얇은 호가로 코인의 80%가 하루씩 걸러질 때 (본 전략만 거름)", arr(.8, 1), runs=RUNS); table("[3] 비용 두 배", arr(0), cost=2, runs=RUNS[:2] + RUNS[11:17])
+E0, E1 = (1., 1., NO, NO), (1., 0., 12., 24.)
+RUNS = [("문턱 1.0 (지금)", E0, {}), ("12시간 비면 0, 24시간 비면 양쪽", E1, {})] + [(f"낮추기 없이, {h}시간 비면 초단타 {z_:g}배", E0, dict(HS=float(h), size=z_)) for h in (6, 12, 24) for z_ in (.5, 1., 2.)] + [(f"낮추기 + {h}시간 비면 초단타 {z_:g}배", E1, dict(HS=float(h), size=z_)) for h in (0, 6, 12, 24) for z_ in (.5, 1., 2.)]
+table("[1] 일주일", arr(0), runs=RUNS); table("[2] 얇은 호가로 코인의 80%가 하루씩 걸러질 때 (본 전략만 거름)", arr(.8, 1), runs=RUNS); table("[2] 95%가 걸러질 때", arr(.95, 1), runs=RUNS[:2] + RUNS[11:]); table("[3] 비용 두 배", arr(0), cost=2, runs=RUNS[:2] + RUNS[11:])
 print("\n[4] 초단타만 쉬지 않고 할 때 (본 전략 없음): 하루 번수, 하루 평균 손익, 일주일 뒤 중간값"); PX = np.hstack([arr(0), SC])
 for sl in (1.5, 3., 99.):
     for z_ in (.25, .5, 1., 2., 3.):
