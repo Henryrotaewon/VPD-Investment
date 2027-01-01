@@ -6,6 +6,7 @@ DEFAULT = dict(name="r2-v1", fast=24, slow=72, min_score=1.5, btc_filter=True, u
                leverage=0.0, risk=0.65, stop_days=1.5, min_stop=0.01, max_stop=0.18, take_at=0.0, take_frac=0.5, take_again=False, trail_after=0.5, breakeven=0.003,
                reinvest_below=0.75, entry_band=0.001, exit_band=0.002, entry_seconds=90, max_impact=0.005,
                ease_after_h=0, ease_score=0.0, free_after_h=0,                                                                        # 오래 현금이면 문턱 낮추기. 0이면 끔
+               guard=None, guard_goal=1.02,                                                                                           # 지키는 2안. [[원금의 배수, 남은 시간], ...]. None이면 끔
                quick=False, quick_after_h=24, quick_size=0.5, quick_hold_min=15, quick_stop=3.0, quick_volume=3.0)                    # 예비용 초단타. quick 하나로 켜고 끔
 
 
@@ -43,6 +44,17 @@ def eased(p, idle_h):
     if p["free_after_h"] and idle_h >= p["free_after_h"]:
         q["btc_filter"] = False
     return q
+
+
+def guarded(p, x, left_h):
+    """지키는 2안을 쓸 자리인지. x는 평가금액을 원금으로 나눈 값, left_h는 라운드 끝까지 남은 시간. 표의 시간은 1안의 1,000만원 확률이 10%로 내려가는 시간이고 사이는 곧게 잇는다."""
+    g = p["guard"]
+    if not g:
+        return False
+    if x <= g[0][0] or x >= g[-1][0]:
+        return left_h <= g[0 if x <= g[0][0] else -1][1]
+    (a, s), (b, e) = next((u, w) for u, w in zip(g, g[1:]) if u[0] <= x <= w[0])
+    return left_h <= s + (e - s) * (x - a) / (b - a)
 
 
 def burst(rows, day_volume, p):

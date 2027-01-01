@@ -505,6 +505,8 @@ class Bot:
         t["entry"] = self.b.s["pos"][k]["entry"]; t["px"] = px
         if eq >= self.cfg["goal_krw"] * 1.002:
             return self.exit(f"목표 {self.cfg['goal_krw'] // 10_000:,}만원")
+        if t.get("guard") and self.keep(eq / 1.002, now):            # 2안 설정이 생긴 뒤에 연 거래만. 그 전에 들고 있던 거래는 1안 그대로
+            return self.exit("2안 지키기")
         line = S.stop_line(t, self.p)
         if t.get("hit") or s * (px - line) <= 0:
             return self.exit(t.get("hit") or ("본전 손절" if t["took"] else "추적 손절"))
@@ -541,6 +543,17 @@ class Bot:
             m["flat"] = max([r["ms"] for r in rows if r["kind"] in ("swap", "liquidation")], default=m["started"])
         return (now - m["flat"]) / HOUR
 
+    def left(self, now):
+        return (self.m["end"] - now) / HOUR
+
+    def near(self, now):
+        """지금 가진 돈과 남은 시간으로는 1,000만원이 너무 멀어 2안으로 들어갈 자리인지."""
+        return S.guarded(self.p, self.m["equity"] / self.cfg["start_krw"], self.left(now))
+
+    def keep(self, eq, now):
+        """2안에서 더 걸지 않고 지킬 때: 원금의 guard_goal배를 넘었고, 그 금액과 남은 시간으로는 1,000만원이 너무 멀다."""
+        x = eq / self.cfg["start_krw"]; return bool(self.p["guard"]) and x >= self.p["guard_goal"] and S.guarded(self.p, x, self.left(now))
+
     def enter(self, sym, side, dv, reason, seconds=None, quick=None):
         q = self.mk.book(sym); px = q["asks" if side > 0 else "bids"][0][0]; tiers = self.mk.tiers(sym, px); own = self.mk.own_limit(sym, tiers[0], px); eq = self.b.bal(VENUE, "USDT"); stop = S.stop_width(dv, self.p)
         lev = S.leverage(stop, self.cap(own, 0), self.p)
@@ -552,7 +565,7 @@ class Bot:
         if lev < 1:
             self.note(f"{sym} 배율 {lev}, 열지 않음"); return False
         nf = self.mk.next_funding(sym)[0]; now = self.mk.now()
-        self.m["pending"] = dict(sym=sym, side=side, stop=stop, lev=lev, funding=nf, **(dict(until=quick["until"]) if quick else {})); self.flush()
+        self.m["pending"] = dict(sym=sym, side=side, stop=stop, lev=lev, funding=nf, **(dict(until=quick["until"]) if quick else {}), **(dict(guard=True) if self.p["guard"] else {})); self.flush()
         self.work(sym, "buy" if side > 0 else "sell", eq * size / px, reason, False, self.p["entry_band"], seconds or self.p["entry_seconds"], lev, tiers, dict(strategy=self.p["name"], stop_frac=stop), own)
         return self.adopt()
 
@@ -562,7 +575,7 @@ class Bot:
         if not d or K(d['sym']) not in self.b.s["pos"]:
             self.flush(); return False
         e = self.b.s["pos"][K(d['sym'])]["entry"]; now = self.mk.now(); self.m["orders"] += 1
-        t = self.m["trade"] = dict(sym=d["sym"], side=d["side"], stop=d["stop"], best=e, took=False, entry=e, lev=d["lev"], opened=now, checked=now // MIN * MIN + MIN, funding=d["funding"], guess=d.get("guess", False), px=e, **(dict(until=d["until"]) if d.get("until") else {}))
+        t = self.m["trade"] = dict(sym=d["sym"], side=d["side"], stop=d["stop"], best=e, took=False, entry=e, lev=d["lev"], opened=now, checked=now // MIN * MIN + MIN, funding=d["funding"], guess=d.get("guess", False), px=e, **{x: d[x] for x in ("until", "guard") if d.get(x)})
         t["line0"] = S.stop_line(t, self.p); self.flush(); self.publish(f"{d['sym']} 진입"); return True
 
     def quick(self, now):
@@ -633,7 +646,7 @@ class Bot:
         self.log("scans.jsonl", dict(self.m["scan"], dry_run=self.dry))
         if best:
             try:
-                self.enter(best[0], 1 if best[1] > 0 else -1, best[2], f"추세 점수 {best[1]:.2f}{easy}")
+                self.enter(best[0], 1 if best[1] > 0 else -1, best[2], f"추세 점수 {best[1]:.2f}{easy}{', 2안' if self.near(now) else ''}")
             except Gap:
                 if not self.m.get("pending"):
                     self.m["hour"] = None                        # 열기 전에 끊겼으면 이번 시간에 다시 본다
@@ -670,7 +683,7 @@ class Bot:
                     self.exit("라운드 종료")
                 else:
                     self.manage(now)
-            elif now < last and not m["goal_at"] and not m["over"] and not (m["orders"] and m["equity"] >= self.cfg["goal_krw"]) and not self.b.s["transit"] and self.ready(now) and not self.bring_cash(now) and self.b.bal(VENUE, "USDT") > OWN_MIN_USDT:
+            elif now < last and not m["goal_at"] and not m["over"] and not (m["orders"] and m["equity"] >= self.cfg["goal_krw"]) and not self.b.s["transit"] and self.ready(now) and not self.bring_cash(now) and self.b.bal(VENUE, "USDT") > OWN_MIN_USDT and not self.keep(m["equity"], now):
                 self.look(now)
                 if not m["trade"]:
                     self.quick(self.mk.now())
