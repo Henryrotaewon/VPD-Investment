@@ -1,6 +1,6 @@
 """급하게 튄 가격의 되돌림(5초에 2% 등)을 실제 호가로 다시 확인한다. python3 flash.py OUT COIN...
 1) 1년치 체결로 사건을 찾고 2) 그날의 OKX 400단계 호가 기록으로, 신호 뒤 지연초에 보이는 잔량의 10%씩만 써서 들어가고 T초 뒤 같은 방식으로 나온다. 왕복 수수료 0.2%를 뺀다."""
-import io, json, sys, time, tarfile, urllib.request, zipfile, calendar
+import multiprocessing, io, json, sys, time, tarfile, urllib.request, zipfile, calendar
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
 import numpy as np, pyarrow.csv as pc
 out, coins = sys.argv[1], sys.argv[2:]; UA = {"User-Agent": "paper-arena-research/2.0"}; DAYS = 365; E0 = 1798675200 - DAYS * 86400; SIG = ((5, .02), (15, .02), (5, .03)); SIZE = (3700., 11000., 37000.); LAG = (1, 2, 4); TT = (60, 180, 600, 1800)
@@ -82,6 +82,6 @@ for c in coins:
     with ThreadPoolExecutor(3) as ex: ev = [x for y in ex.map(day, [(c, i) for i in range(DAYS)]) for x in y]
     by = {}
     for e in ev: by.setdefault((c, time.strftime("%Y-%m-%d", time.gmtime(e[3]))), []).append(e)
-    with ProcessPoolExecutor(4) as ex: o = [x for y in ex.map(books, by.items()) for x in y]
+    with ProcessPoolExecutor(4, mp_context=multiprocessing.get_context("fork")) as ex: o = [x for y in ex.map(books, by.items()) for x in y]
     R += o; print(c, "사건", len(ev), "날", len(by), "호가 없음", sum("miss" in x or not x.get("g") for x in o), f"{time.time() - t0:.0f}s", flush=True)
 json.dump(R, open(out, "w"))
