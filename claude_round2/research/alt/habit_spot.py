@@ -42,7 +42,7 @@ for v in "ub":
             for P in (F, B):
                 y = np.array([(gross[i][a[i]].mean(), (gross[i][a[i]] - mm[i]).mean(), (gross[i][a[i]] - cst[i][a[i]]).mean()) for i in np.where(P)[0] if a[i].any()]); s.append(f"{a[P].sum():5d}번 {y[:, 0].mean() * 100:+.2f}±{se(y[:, 0]) * 100:.2f} 시장보다 {y[:, 1].mean() * 100:+.2f}±{se(y[:, 1]) * 100:.2f} 비용 뒤 {y[:, 2].mean() * 100:+.2f} 3%반등 {(bounce[P][a[P]] > .03).mean() * 100:.0f}%" if len(y) > 9 else "적음")
             print(f"    {'모든 종목' if lo < 0 else f'{lo * 100:.0f}~{hi_ * 100:.0f}%p 더 빠짐' if hi_ < 9 else '20%p 넘게 더 빠짐'} {qn:10s} 앞 {s[0]} | 뒤 {s[1]}")
-    def strat(ex_, vr_, mk_):
+    def strat(ex_, vr_, mk_, RT=RT):
         out = []
         for lo in (.03, .05, .08, .10, .15):
             for lv in (1e9, 5e9):
@@ -57,13 +57,13 @@ for v in "ub":
     def stat(z): return [(np.nanmean(z[P]), se(z[P]), np.isfinite(z[P]).sum(), np.mean(z[P][np.isfinite(z[P])] > 0)) for P in (F, B)]
     def summ(t, S):
         q = [(stat(z), nm, z) for nm, z in S]; q = [x for x in q if min(x[0][0][2], x[0][1][2]) >= 30]; p_ = [x for x in q if x[0][0][0] > 2 * x[0][0][1]]; print(f"  {t}: {len(q)}가지(30번 넘는 것) | 앞 플러스 {len([x for x in q if x[0][0][0] > 0])}, 오차 2배 넘게 {len(p_)}, 그중 뒤에서도 2배 넘게 {len([x for x in p_ if x[0][1][0] > 2 * x[0][1][1]])}, 뒤에서도 플러스 {len([x for x in p_ if x[0][1][0] > 0])} | 두 기간 모두 플러스 {len([x for x in q if x[0][0][0] > 0 and x[0][1][0] > 0])} | 평균 {np.mean([x[0][0][0] for x in q]) * 100:+.2f}% / {np.mean([x[0][1][0] for x in q]) * 100:+.2f}%", flush=True); return q
-    print("  [1-나] 사고팔기 (비용 뒤, 한 번에 %)"); S = summ("급락 반등", strat(ex, vr, mk)); rl = lambda a: np.roll(a, 60, 0); summ("60일 민 신호", strat(np.where(np.isfinite(rl(ex)), rl(ex), 0), vr, mk)); summ("반대로 시장보다 더 오른 것", strat(-ex, vr, mk))
+    print("  [1-나] 사고팔기 (비용 뒤, 한 번에 %)"); S = summ("급락 반등", strat(ex, vr, mk)); rl = lambda a: np.roll(a, 60, 0); summ("급락 반등, 호가 비용 없이 수수료만 뺄 때", strat(ex, vr, mk, {k: M + cst - FEE[v] for k, M in RT.items()})); summ("60일 민 신호", strat(np.where(np.isfinite(rl(ex)), rl(ex), 0), vr, mk)); summ("반대로 시장보다 더 오른 것", strat(-ex, vr, mk))
     fm = lambda x: f"    {x[1]:78s} 앞 {x[0][0][0] * 100:+.2f}±{x[0][0][1] * 100:.2f} ({x[0][0][2]}번, 이김 {x[0][0][3]:.0%}) 뒤 {x[0][1][0] * 100:+.2f}±{x[0][1][1] * 100:.2f} ({x[0][1][2]}번, 이김 {x[0][1][3]:.0%})"
     top = sorted(S, key=lambda x: -x[0][0][0] / max(x[0][0][1], 1e-4)); [print(fm(x)) for x in top[:8]]; print("    두 기간의 작은 쪽이 가장 좋은 3개"); two = sorted(S, key=lambda x: -min(x[0][0][0] / max(x[0][0][1], 1e-4), x[0][1][0] / max(x[0][1][1], 1e-4)))[:3]; [print(fm(x)) for x in two]
     for x in (top[0], two[0]): w = np.exp(np.convolve(np.log1p(np.nan_to_num(x[2])), np.ones(7), "valid")); print(f"    일주일 내내 그렇게 하면: 중간 {np.median(w):.2f}배, 95% {np.quantile(w, .95):.2f}배, 최고 {w.max():.2f}배, 두 배 된 주 {(w >= 2).mean() * 100:.1f}% | {x[1][:60]}")
     # [2] 시간대
-    lc = np.log(C); day = np.arange(20, ND - 2); print("  [2] 8시간 창의 평균 가격 - 그 창을 가운데 둔 24시간 평균 (%, 한국 시각 시작 시각별). 거래대금 10억 넘는 종목")
-    dv_ = np.stack([v24[(day + 0) * 24, j] - v24[(day - 1) * 24, j] for j in range(K)], 1); lq = (dv_ >= 1e9) & (age[day * 24 - 24] > 24 * 15); W = {}
+    lc = np.log(C); day = np.arange(20, ND - 2); print("  [2] 8시간 창의 평균 가격 - 그 창을 가운데 둔 24시간 평균 (%, 한국 시각 시작 시각별). 거래대금 10억 넘는 종목(이틀 전 아침 9시부터 전날 아침 9시까지의 값으로 고름)")
+    dv_ = v24[(day - 1) * 24] - v24[(day - 2) * 24]; lq = (dv_ >= 1e9) & (age[day * 24 - 24] > 24 * 15); W = {}
     cl = np.cumsum(np.vstack([np.zeros((1, K)), np.nan_to_num(lc)]), 0)
     def adv(s):                                                                      # 한국 시각 s시부터 8시간. UTC로는 s-9
         a = day * 24 + (s - 9); return (cl[a + 8] - cl[a]) / 8 - (cl[a + 16] - cl[a - 8]) / 24
@@ -73,6 +73,12 @@ for v in "ub":
     for nm, i in (("종목 평균", 0), ("비트코인", 1)):
         print(f"    {nm}: " + " ".join(f"{s:02d}시 {W[s][i][:cu].mean() * 100:+.3f}/{np.nanmean(W[s][i][cu:]) * 100:+.3f}" for s in range(24))); z = W[1][i]; o_ = np.array([np.nanmean(W[s][i]) for s in range(24)]); print(f"      새벽 1~9시: 앞 {np.nanmean(z[:cu]) * 100:+.3f}±{se(z[:cu]) * 100:.3f}, 뒤 {np.nanmean(z[cu:]) * 100:+.3f}±{se(z[cu:]) * 100:.3f}, 전체 24개 중 {int((o_ > o_[1]).sum()) + 1}위 | 해마다 " + " ".join(f"{y} {np.nanmean(z[yr == y]) * 100:+.3f}±{se(z[yr == y]) * 100:.3f}" for y in np.unique(yr)) + f" | 그 날 이 창이 24시간 평균보다 비쌌던 날 {np.mean(z[np.isfinite(z)] > 0):.0%}")
     hr = np.where(np.repeat(lq, 24, 0), (lc - np.vstack([lc[:1], lc[:-1]]))[day[0] * 24:(day[-1] + 1) * 24], np.nan); hr[np.abs(hr) > .5] = np.nan; em = np.nanmean(hr, 1).reshape(-1, 24); print("    시간마다의 평균 수익률(%, 한국 시각): " + " ".join(f"{(u + 9) % 24:02d}시 {em[:cu, u].mean() * 100:+.3f}/{em[cu:, u].mean() * 100:+.3f}" for u in [(x - 9) % 24 for x in range(24)]))
+    eh = lambda a, b: np.stack([em[:, (x - 9) % 24] for x in range(a, b)], 1).sum(1)
+    for nm, z in (("아침 6~9시에 오른 폭", eh(6, 9)), ("아침 9~11시에 오른 폭", eh(9, 11))): print(f"      {nm}: 앞 {np.nanmean(z[:cu]) * 100:+.3f}±{se(z[:cu]) * 100:.3f}, 뒤 {np.nanmean(z[cu:]) * 100:+.3f}±{se(z[cu:]) * 100:.3f}")
+    def night(lo, hi, a_, b_):                                                       # 새벽 창의 평균 가격 - 앞날과 뒷날 낮 창 평균의 가운데
+        q_ = lambda d_, a, b: (cl[d_ * 24 + b - 9] - cl[d_ * 24 + a - 9]) / (b - a); return q_(day, lo, hi) - (q_(day - 1, a_, b_) + q_(day, a_, b_)) / 2
+    for nm, w_ in (("새벽 1~9시 - 낮 9~18시", (1, 9, 9, 18)), ("아침 8~9시 - 아침 9~10시(같은 날)", None)):
+        x = night(*w_) if w_ else lc[day * 24 - 1] - lc[day * 24]; x = np.where(lq, x, np.nan); x[np.abs(x) > .5] = np.nan; z = np.nanmean(x, 1); y = x[:, btc]; print(f"      {nm}: 종목 평균 앞 {np.nanmean(z[:cu]) * 100:+.3f}±{se(z[:cu]) * 100:.3f} 뒤 {np.nanmean(z[cu:]) * 100:+.3f}±{se(z[cu:]) * 100:.3f} (새벽이 나은 날 {np.mean(z[np.isfinite(z)] > 0):.0%}) | 비트코인 앞 {np.nanmean(y[:cu]) * 100:+.3f}±{se(y[:cu]) * 100:.3f} 뒤 {np.nanmean(y[cu:]) * 100:+.3f}±{se(y[cu:]) * 100:.3f}")
     vs = np.nansum(V[day[0] * 24:(day[-1] + 1) * 24], 1).reshape(-1, 24).sum(0); print(f"    거래대금 비중: 새벽 1~9시 {vs[[(x - 9) % 24 for x in range(1, 9)]].sum() / vs.sum():.0%}, 낮 9~17시 {vs[:8].sum() / vs.sum():.0%}, 저녁 17~1시 {vs[8:16].sum() / vs.sum():.0%}"); RES[v] = (ks, lc, lq, day)
 # 해외보다 비싼 정도(프리미엄)의 시간대
 Z = [np.load(f) for f in sorted(glob.glob(sys.argv[1] + "/**/okx_*.npz", recursive=True))]
@@ -85,6 +91,14 @@ if Z:
             for nme in json.loads(str(z["meta"])):
                 k = f"{v}|{nme.split('-')[0]}"
                 if k not in ks: continue
-                t = z[nme + "|t"]; c = np.full(366 * 288, np.nan); c[t] = z[nme + "|v"][:, 3]; c = np.log(c[11::12]); m = min(len(c), len(lc) - off, len(us) - off); x = np.full(8784, np.nan); x[:m] = lc[off:off + m, ks.index(k)] - c[:m] - us[off:off + m]; md = np.nanmedian(x); x -= round(md / np.log(10)) * np.log(10); P.append(np.where(np.abs(x) < .1, x, np.nan))
+                t = z[nme + "|t"]; c = np.full(366 * 288, np.nan); c[t] = z[nme + "|v"][:, 3]; c = np.log(c[11::12]); m = min(len(c), len(lc) - off, len(us) - off); x = np.full(8784, np.nan); x[:m] = lc[off:off + m, ks.index(k)] - c[:m] - us[off:off + m]; md = np.nanmedian(x)
+                if not np.isfinite(md): continue
+                x -= round(md / np.log(10)) * np.log(10); P.append(np.where(np.abs(x) < .1, x, np.nan))
         P = np.array(P).T; idx = np.nanmean(P, 1); cs = lambda a, b: np.nanmean(idx[a:b]); dd = np.arange(2, 362); R_ = {s: np.array([cs(q * 24 + s - 9, q * 24 + s - 1) - cs(q * 24 + s - 17, q * 24 + s + 7) for q in dd]) for s in range(24)}; cu = 216
         print(f"  {NM[v]} 종목 {P.shape[1]}개: " + " ".join(f"{s:02d}시 {np.nanmean(R_[s][:cu]) * 100:+.3f}/{np.nanmean(R_[s][cu:]) * 100:+.3f}" for s in range(24)) + f" | 새벽 1~9시 오차 ±{se(R_[1]) * 100:.3f}")
+    A_ = []
+    for z in Z:
+        for nme in json.loads(str(z["meta"])):
+            c = np.full(366 * 288, np.nan); c[z[nme + "|t"]] = z[nme + "|v"][:, 3]; c = np.log(c[11::12]); A_.append(np.diff(c, prepend=np.nan))
+    A_ = np.array(A_).T; A_[np.abs(A_) > .5] = np.nan; m_ = np.nanmean(A_, 1).reshape(-1, 24); cu = 219; print("  OKX 선물 전 종목 평균, 시간마다의 수익률(%): " + " ".join(f"{h:02d}시 {np.nanmean(m_[:cu, (h - 9) % 24]) * 100:+.3f}/{np.nanmean(m_[cu:, (h - 9) % 24]) * 100:+.3f}" for h in range(24)))
+    for nm, a, b in (("아침 6~9시", 6, 9), ("아침 9~11시", 9, 11)): z = sum(m_[:, (x - 9) % 24] for x in range(a, b)); print(f"    OKX {nm}에 오른 폭: 앞 {np.nanmean(z[:cu]) * 100:+.3f}±{se(z[:cu]) * 100:.3f}, 뒤 {np.nanmean(z[cu:]) * 100:+.3f}±{se(z[cu:]) * 100:.3f}")
