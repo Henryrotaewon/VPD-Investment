@@ -1,0 +1,31 @@
+name: Real Track Test
+# 실전용 매매법 시험(claude-real-track 브랜치에서만). 받아 둔 공개 시세로 계산만 하고 거래하지 않는다. run.txt 1줄: 자료 실행 번호, 2줄: 돌릴 스크립트 목록
+on:
+  push:
+    branches: [claude-real-track]
+    paths: ['real_track/run.txt']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: {run: '${{ steps.p.outputs.run }}', py: '${{ steps.p.outputs.py }}'}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          { echo "run=$(sed -n 1p real_track/run.txt)"; echo "py=$(sed -n 2p real_track/run.txt)"; } >> "$GITHUB_OUTPUT"
+  test:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: {p: '${{ fromJson(needs.plan.outputs.py) }}'}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for r in ${{ needs.plan.outputs.run }}; do for k in up uph bn fu bs; do gh run download "$r" -R "$GITHUB_REPOSITORY" -n $k -D data/$k; done || exit 1; done
+          python3 -m pip install -q numpy numba && python3 real_track/${{ matrix.p }} data
+        env: {GH_TOKEN: '${{ github.token }}'}
