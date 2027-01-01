@@ -13,11 +13,11 @@
  },
  "positions": {},
  "last_hash": "074be2fe3f2818a82c26cb13894c3dda1b5be6d3c2e4abccbca11ab4be0864f2",
- "max_drawdown_pct": 0.2737,
- "marks": 17,
+ "max_drawdown_pct": 0.3475,
+ "marks": 19,
  "fx_used": {
-  "원래 분봉": 10
+  "원래 분봉": 11
  },
  "candle_checked": 0,
- "fx_checked": 16
+ "fx_checked": 18
 }
