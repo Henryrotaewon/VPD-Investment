@@ -85,11 +85,11 @@
     "top_volume_extra": 25,
     "max_candle_candidates": 80,
     "min_daily_value_krw": 1000000000,
-    "max_spread_pct": 0.35,
+    "max_spread_pct": 0.50,
     "min_completed_days": 10,
     "exclude_coins": ["XAUT"],
     "depth_check": {"enabled": true, "min_fill_ratio": 0.99, "max_impact_pct": 0.35, "max_age_ms": 5000, "note": "주문 예정 금액을 실제 호가에 10% 잔량 상한으로 밟아 전량 체결되는지·가격 충격이 한도 안인지 사전 점검. 예비 라운드 TRUST(스프레드 0.778%·갭 손절 −7.91%) 같은 넓은 스프레드·얕은 호가 종목을 거른다."},
-    "note": "예비 v1.3.2 대비: 거래대금 하한 3억→10억, 스프레드 0.8%→0.35%, 깊이 점검 신설."
+    "note": "예비 v1.3.2 대비: 거래대금 하한 3억→10억, 스프레드 0.8%→0.35%, 깊이 점검 신설. 전략 v1.2 (2027-01-01): 스프레드 상한 0.35%→0.50% (깊이 점검 depth_check 는 그대로 유지)."
   },
   "signal": {
     "min_entry_score": 65,
@@ -175,11 +175,11 @@
      "note": "전략 v1.1 (2026-12-31) ② 1/8(금) 22:30 KST 미국 고용보고서 발표 전후 30분 — 이 구간에는 신규 진입(현물·선물·증거금 USDT 매수)만 금지한다. 기존 보유 포지션의 손절·익절·트레일링·강제청산·펀딩 정산·환율 확정·스냅샷은 모두 정상 실행. 차단 시 원장에 ENTRY_COOLDOWN 이벤트(창마다 1회). [start_kst, end_kst) 경계: 22:00:00 부터 23:00:00 직전까지."}
   ],
   "warmup": {
-    "warmup_hours": 24,
+    "warmup_hours": 12,
     "warmup_max_slots": 2,
     "warmup_slot_pct": 0.20,
     "warmup_max_exposure_pct": 0.40,
-    "note": "전략 v1.1 (2026-12-31) ③ 개막 첫 24시간 워밍업 슬롯(가짜 BULL 방어) — round_start_ms ~ round_start_ms + 24h(1R 2027-01-03 09:00 ~ 2027-01-04 09:00 KST) 동안은 BULL 이어도 현물 슬롯 상한을 2슬롯 × 20% · 최대 노출 40% 로 제한한다(NEUTRAL/BEAR/CRASH 처럼 국면별 표가 이미 더 작으면 더 작은 쪽). 24시간이 지나면(now >= round_start + 24h) 기존 국면별 표(BULL 4슬롯 × 24% · 최대 94% 등)로 자동 복귀. 선물 슬리브는 워밍업 대상 아님."
+    "note": "전략 v1.1 (2026-12-31) ③ 개막 첫 N시간 워밍업 슬롯(가짜 BULL 방어) — 전략 v1.2 (2027-01-01) warmup_hours 24→12. round_start_ms ~ round_start_ms + warmup_hours(1R 2027-01-01 09:00 ~ 2027-01-01 21:00 KST) 동안은 BULL 이어도 현물 슬롯 상한을 2슬롯 × 20% · 최대 노출 40% 로 제한한다(NEUTRAL/BEAR/CRASH 처럼 국면별 표가 이미 더 작으면 더 작은 쪽). 12시간이 지나면(now >= round_start + 12h, 2027-01-01 21:00 KST) 기존 국면별 표(BULL 4슬롯 × 24% · 최대 94% 등)로 자동 복귀. 선물 슬리브는 워밍업 대상 아님."
   },
   "perp": {
     "enabled": true,
@@ -239,15 +239,15 @@
     },
     "long": {
       "enabled": true,
-      "min_score": 70.0,
+      "min_score": 65.0,
       "require_btc_bull": true,
       "min_chg24_pct": 0.0,
       "max_chg24_pct": 20.0,
-      "min_wpi5": 15.0,
+      "min_wpi5": 10.0,
       "min_vol_ratio": 1.5,
       "max_funding_pct": 0.03,
       "min_funding_pct": -0.05,
-      "note": "본선 신규: BTC BULL 국면에서만 강한 현물 후보를 OKX 무기한 롱으로(2배, 확신 시 3배). 펀딩 8h 요율 0.03% 초과(롱이 너무 많이 내는 자리)는 제외."
+      "note": "본선 신규: BTC BULL 국면에서만 강한 현물 후보를 OKX 무기한 롱으로(2배, 확신 시 3배). 펀딩 8h 요율 0.03% 초과(롱이 너무 많이 내는 자리)는 제외. 전략 v1.2 (2027-01-01): 진입 점수 70→65, WPI5 15→10."
     }
   },
   "entry_guards": {

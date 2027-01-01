@@ -264,6 +264,17 @@
 - **감사**: `python3 jene/finals/audit.py jene/finals/rounds/round1/ledger.jsonl` → `ok=true`, rows 2, snapshots 1, balance_checks 1, error_count 0, official_mdd_pct 0.0, final_equity 5,000,000.0.
 - **커밋**: `7087cc3` (jene/finals/rounds/round1/ + jene/finals/.gitignore).
 
+### 2-16. 전략 v1.2 (2027-01-01, 사용자 확정 `[#10263]`) — 4개 수치 완화 · 워밍업 12시간
+
+전략 규칙의 config 수치 4개만 바꿨고 체결·비용·평가 계산 방식, `engine.py`·`strategy.py` 로직, 안전장치(`entry_guards`·`universe.depth_check`·손절·`ctVal`·5초 호가 재조회·펀딩 정산)는 건드리지 않았다. 동결 v3/v4 fixture·결과 파일 SHA256 불변.
+
+1. `universe.max_spread_pct` 0.35 → **0.50** (`universe.depth_check` 그대로: enabled · 잔량 99% · 충격 ≤0.35% · 5초).
+2. `perp.long.min_score` 70.0 → **65.0**.
+3. `perp.long.min_wpi5` 15.0 → **10.0**.
+4. `warmup.warmup_hours` 24 → **12**: 1R `2027-01-01 09:00 ~ 21:00 KST` 동안만 현물 2슬롯 × 20% · 최대 노출 40% 제한, `21:00 KST` 부터 BULL 4슬롯 × 24% · 최대 94% 자동 복귀. `warmup.note` 의 구식 1/3~1/4 날짜 문구를 `2027-01-01 09:00 ~ 2027-01-01 21:00 KST` 로 정정.
+
+**시험**: 신규 `tests/test_strategy_v12_20270101.py` 16건(4개 config 값 · 깊이 점검/안전가드 불변, 스프레드 0.40~0.45% 통과 · 0.55% 차단 · 얕은 책 `DEPTH_THIN`, 롱 65점 · WPI5 10 경계 통과 · 64.9/9.9 차단 · BULL 조건 유지, 워밍업 11h59m 제한 vs 12h00m(21:00 KST) 해제). 기존 `tests/test_strategy_v11_20261231.py` 의 워밍업 경계가 옛 24시간을 하드코딩해 1건 실패 → v1.2 경계(12h)로 최소 수정(메커니즘 검증 유지) — **단위 157/157 · 자체 공통 11/11 · 공식 v3 13/13(`--no-write`) · 공식 v4 15/15(`--no-write`) · 결과 파일 SHA256 불변 · `audit.py` 1R 원장 ok=true 오류 0**.
+
 ---
 
 ## 3. 외부 협의·확정이 필요한 항목
@@ -304,6 +315,7 @@
 - [x] 2026-12-30 Claude 교차 감사 1~5번 수정(§2-12): ① 선물 1분봉 트리거 `trigger_kst` KeyError ② 원장 append 직후 state 원자 저장·원장-상태 복구(`reconcile_state_with_ledger`)·종목별 호가 격리·`rounds/roundN/.run_cycle.lock` 배타 잠금 ③ 펀딩 backfill 경계 a~e(청산 이벤트별 segments 수량·원장 기반 이중 부과 방지·정산 줄 게시 전 보류·ENDED 이후 정산·backfill 줄 기록 직후 강제 종료 복구) ④ 순청산 평가(원칙 6-2: 현물 bid−수수료−추가비용, 선물 청산비용 원화 차감) MDD·END 일관·`exit_cost_est_krw` 원화 ⑤ 주문 시계 실시간 벽시계(`time.time()*1000`) — `tests/test_claude_audit_5fixes_20261230.py` 15건 포함 **단위 124/124 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 불변)**
 - [x] 2026-12-30 Claude 재감사 2·3번 + 문서 동기화(§2-13): (Fix A) `engine._settle_round_end_funding` — 라운드 종료 09:00 KST(`round_end_ms`) 경계 펀딩을 END 평가에 반영, 미게시·조회 실패 시 `pending_funding_settlements` 큐 → ENDED 이후 backfill(이중 부과 금지) (Fix B) 업비트 전역 `v1/ticker` 예외 격리(`TICKER_FETCH_FAILED`) — 후보 스캔·신규 진입만 생략, 선물 손절·강제청산·펀딩·현물 청산·환율 보류 정산·상태 저장 계속 (Fix C) §3 5번 자동 실행 현황 동기화 — `tests/test_claude_reaudit_fix23_20261230.py` 4건 포함 **단위 128/128 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 2026-12-31 전략 v1.1 고도화 3가지(§2-14): ① 이익 락 트레일(+22% PROFIT_TRAIL · 고점 −4.0%p · 하한 18.0%) ② 1/8 22:00~23:00 KST 신규 진입 쿨다운(`ENTRY_COOLDOWN`) ③ 개막 24시간 워밍업(2슬롯×20% · 40%) — `tests/test_strategy_v11_20261231.py` 10건 포함 **단위 138/138 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
+- [x] 2027-01-01 전략 v1.2(§2-16): 스프레드 0.35→0.50% · 선물 롱 65점/WPI5 10 · 워밍업 24→12h(1/1 21:00 KST 해제) — `tests/test_strategy_v12_20270101.py` 16건 포함 **단위 157/157 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 미구현·가정 공개(이 문서)
 - [x] 공식 공통시험 v3(고정 커밋·SHA256) 독립 실행 13/13 통과
 - [x] 1/3 09:00 개막 예약 실행 등록 — `🏆 본선 1라운드 개막`(once, 2027-01-03 09:00 KST, `flexible: false`, 등록 2026-12-29 10:17 KST) + 30분 무거래 예행 증거 `🧪 본선 30분 자동실행 증거`(every 30m, `flexible: false`, 첫 실행 2026-12-30 22:53:27 KST, 저장소 기록 2회 이상 후 자동 정지 — 2회차 ≈23:23 KST). 라운드 중 30분 실거래 점검 예약은 개막 작업이 2027-01-03 09:00 KST 에 생성(§3 5번)

@@ -12,9 +12,9 @@
    운영 config 창은 2027-01-08 22:00~23:00 KST 그대로(사용자 확정). 다만 새 1R(1/1 09:00~1/8 09:00)은
    그 창 전에 끝나므로, 이 시험은 config 사본에서만 같은 창을 1R 안(2027-01-06 22:00~23:00 KST)으로 옮겨
    22:15 신규 진입 차단(ENTRY_COOLDOWN) · 보유 포지션 손절 정상 실행 · 21:59 및 23:01 정상 진입 허용을 검증한다.
-③ 개막 첫 24시간 워밍업 슬롯 (가짜 BULL 방어)
+③ 개막 첫 워밍업 슬롯 (가짜 BULL 방어) — 전략 v1.2(2027-01-01)로 warmup_hours 24→12
    round_start + 1h BULL: 최대 2슬롯 × 20%(최대 노출 40%) 제한,
-   round_start + 24h + 1m BULL: 4슬롯 × 24%(최대 94%) 복귀, CRASH 는 워밍업 중에도 0슬롯.
+   round_start + 12h + 1m BULL: 4슬롯 × 24%(최대 94%) 복귀, CRASH 는 워밍업 중에도 0슬롯.
 ④ v1.1.1(2026-12-31) 이익 잠금 LIQUIDATED 잔량 재청산 — run_cycle 종단 3건
    LIQUIDATED 뒤 남은 물량(부분 체결 · 현물 호가 조회 실패 NO_QUOTE · 선물 호가 없음)을
    다음 회차 _round_lock_check 가 다시 전량 청산한다.
@@ -345,7 +345,7 @@ class EntryCooldownTest(unittest.TestCase):
 
 
 # ==========================================================================
-# ③ 개막 첫 24시간 워밍업 슬롯 (가짜 BULL 방어)
+# ③ 개막 첫 워밍업 슬롯 (가짜 BULL 방어) — v1.2: warmup_hours 24→12
 # ==========================================================================
 class _BullMD(AuditFakeMD):
     def tickers(self, markets):
@@ -414,13 +414,13 @@ class WarmupSlotTest(unittest.TestCase):
         crash = E.apply_warmup_table(cfg, state, T0 + timedelta(hours=1),
                                      cfg["btc_regime"]["table"]["CRASH"])
         self.assertEqual((crash["max_positions"], crash["slot_pct"], crash["max_exposure_pct"]), (0, 0.0, 0.0))
-        # 24시간 경계: +24h 직전까지 워밍업, +24h 부터 해제
-        self.assertTrue(E.warmup_active(cfg, state, T0 + timedelta(hours=24) - timedelta(seconds=1)))
-        self.assertFalse(E.warmup_active(cfg, state, T0 + timedelta(hours=24)))
-        after = E.apply_warmup_table(cfg, state, T0 + timedelta(hours=24), bull)
-        self.assertEqual(after, bull, "+24h 부터 기존 국면별 표(BULL 4×24%·94%)로 자동 복귀")
+        # 12시간 경계(v1.2): +12h 직전까지 워밍업, +12h 부터 해제
+        self.assertTrue(E.warmup_active(cfg, state, T0 + timedelta(hours=12) - timedelta(seconds=1)))
+        self.assertFalse(E.warmup_active(cfg, state, T0 + timedelta(hours=12)))
+        after = E.apply_warmup_table(cfg, state, T0 + timedelta(hours=12), bull)
+        self.assertEqual(after, bull, "+12h 부터 기존 국면별 표(BULL 4×24%·94%)로 자동 복귀")
 
-    def test_3b_run_cycle_bull_warmup_2slots_then_24h_4slots(self):
+    def test_3b_run_cycle_bull_warmup_2slots_then_12h_4slots(self):
         with tempfile.TemporaryDirectory() as d:
             cfg = E.load_config()
             paths = E.round_paths(cfg, 1, d)
@@ -446,13 +446,13 @@ class WarmupSlotTest(unittest.TestCase):
             invested = sum(float(p["qty"]) * float(p["entry_price"]) for p in st["spot_positions"])
             self.assertLessEqual(invested, 5_000_000 * 0.40 + 1.0, "최대 노출 40%")
 
-            # round_start + 24h + 1m — 워밍업 해제: 남은 2종목이 24% 슬롯(1.2M)으로 채워져 4슬롯
-            t2 = T0 + timedelta(hours=24, minutes=1)
+            # round_start + 12h + 1m — 워밍업 해제: 남은 2종목이 24% 슬롯(1.2M)으로 채워져 4슬롯
+            t2 = T0 + timedelta(hours=12, minutes=1)
             self._set_t(md, t2)
             self.assertEqual(_run_cycle_locked_clock(cfg, t2, d, md, candidates=[CAND_Z, CAND_W]), 0)
             rows = _ledger(paths)
             buys = [r for r in rows if r.get("trade_kind") == "spot_buy"]
-            self.assertEqual(len(buys), 4, "24시간 뒤 BULL 4슬롯 개방")
+            self.assertEqual(len(buys), 4, "12시간 뒤 BULL 4슬롯 개방")
             new_buys = {r["symbol"]: r for r in buys if r["symbol"] in ("KRW-Z", "KRW-W")}
             self.assertEqual(sorted(new_buys), ["KRW-W", "KRW-Z"])
             for r in new_buys.values():
