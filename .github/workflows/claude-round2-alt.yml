@@ -274,3 +274,16 @@ jobs:
           mkdir -p data; for r in ${{ needs.plan.outputs.runs }} "$GITHUB_RUN_ID"; do gh run download "$r" -R "$GITHUB_REPOSITORY" -D "data/$r" || exit 1; done
           python3 -m pip install -q numpy numba && python3 claude_round2/research/alt/whale_an.py data
         env: {GH_TOKEN: '${{ github.token }}'}
+  domh:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'domh')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: {s: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/dom_h.py ${{ matrix.s }} 12 domh_${{ matrix.s }}.npz
+      - uses: actions/upload-artifact@v4
+        with: {name: 'domh_${{ matrix.s }}', path: 'dom*_*.*', retention-days: 30}
