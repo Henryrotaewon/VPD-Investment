@@ -4,7 +4,7 @@
 """
 from pathlib import Path
 s = (Path(__file__).parent / "contest11.py").read_text(encoding="utf-8").split('NO = 9999.')[0]
-BLOCK = '''        if q == 0 and X[7] < 900. and b >= busy and S[b, 4] >= 0 and b % 12 >= 1 and b % 12 + X[9] <= 12 and (b - last) >= X[7] * 12:
+BLOCK = '''        if q == 0 and X[7] < 900. and b >= busy and S[b, 4] >= 0 and b % 12 >= 1 and b % 12 + X[9] < 12 and (b - last) >= X[7] * 12:
             j2 = int(S[b, 4]); d2 = 1. if S[b, 5] > 0 else -1.; o2 = O[b, j2]
             if np.isfinite(o2) and w > .01:
                 s2 = slip(w * X[8] * W0, Q24[h, j2]); e2 = o2 * (1 + d2 * s2); l2 = o2 * (1 - d2 * X[10] * DV[h, j2] / 9.8); f2 = 0.; c2 = float(o2)
