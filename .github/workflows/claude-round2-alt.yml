@@ -210,3 +210,31 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {path: data}
       - run: python3 -m pip install -q numpy numba && python3 claude_round2/research/alt/spot_an.py data
+  wstats:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'whale')
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix: {s: [0, 1, 2, 3, 4]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/whale_stats.py ${{ matrix.s }} 5 wstats_${{ matrix.s }}.npz BTC XRP SOL DOGE ETH ZEC PEPE HYPE SUI WLD PUMP BNB ADA TRUMP NEAR UNI FIL BCH LIT ENA LINK TAO STRK ONDO XPL AAVE LTC ARB KAITO ENSO MMT DASH XLM SAND AVAX ASTER PENGU ZAMA JTO SHIB DOT ICP INJ MON OP POL CHZ TIA WIF ALGO HBAR TRX CRV VIRTUAL ETC
+      - uses: actions/upload-artifact@v4
+        with: {name: 'wstats_${{ matrix.s }}', path: 'wstats_${{ matrix.s }}.npz', retention-days: 30}
+  wtrades:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'whale')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 13
+      matrix: {g: ["BTC", "ETH", "SOL", "XRP ALGO", "DOGE ETC", "HYPE HBAR", "ZEC LINK AVAX WIF", "PEPE TAO ASTER TRX", "SUI STRK PENGU CRV", "WLD ONDO ZAMA VIRTUAL", "PUMP XPL JTO", "BNB AAVE SHIB", "ADA LTC DOT", "TRUMP ARB ICP", "NEAR KAITO INJ", "UNI ENSO MON", "FIL MMT OP", "BCH DASH POL", "LIT XLM CHZ", "ENA SAND TIA"]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m pip install -q numpy pyarrow; k=$(echo '${{ matrix.g }}' | cut -d' ' -f1); echo "k=$k" >> "$GITHUB_ENV"; python3 claude_round2/research/alt/whale_trades.py wtrades ${{ matrix.g }}
+      - uses: actions/upload-artifact@v4
+        with: {name: 'wtrades_${{ env.k }}', path: wtrades, retention-days: 30}
