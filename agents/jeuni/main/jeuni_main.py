@@ -45,7 +45,7 @@ INV_BUY_FRACTION = {"upbit": 0.60, "okx": 0.60, "binance_spot": 0.50,
                     "gate": 0.30, "bithumb": 0.20}
 INV_ASSETS = ["BTC", "ETH", "XRP", "SOL", "DOGE"]  # 시작 시 호가 확인 후 조정
 LEV_MAX = 20.0               # 자체 위험한도 (거래소 허용 최대 이내)
-LEV_MARGIN_BUDGET = 0.30     # 평가금액 대비 증거금 상한 (공격안 v2)
+LEV_MARGIN_BUDGET = 0.50     # 평가금액 대비 증거금 상한 (공격안 v2)
 
 
 def now():
@@ -439,7 +439,7 @@ def buy_initial_inventory(st, fx):
 
 
 # ---------- 차익거래 (종목별 재고 제약) ----------
-def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=600_000.0):
+def try_arb_pair(st, asset, buy_v, sell_v, fx, max_krw=1_000_000.0):
     if now() >= datetime.fromisoformat(st["ends_at"]):
         return False
     """양쪽 실제 호가, 수신 차이 2초 이내, 재고·현금·잔량 10% 상한 안에서만."""
@@ -800,7 +800,7 @@ def maybe_open_lev(st, eq, fx):
             continue
         if best is None or abs(chg) > abs(best[1]):
             best = (asset, chg)
-    if not best or abs(best[1]) < 0.025:
+    if not best or abs(best[1]) < 0.015:
         return
     asset, chg = best
     margin = min(eq * LEV_MARGIN_BUDGET, st["cash"]["okx"] * 0.80)
@@ -859,8 +859,8 @@ ARB_PAIRS = [("bithumb", "upbit"), ("upbit", "bithumb"),
              ("bithumb", "binance_spot"), ("binance_spot", "bithumb"),
              ("okx", "gate"), ("gate", "okx"),
              ("okx", "binance_spot"), ("binance_spot", "okx")]
-ARB_ASSETS = INV_ASSETS + ["ZRX", "MANA", "TIA", "IMX", "CFX", "ATOM",
-                           "ONT", "FIL", "HIVE", "CHZ", "ENJ"]
+ARB_ASSETS = ["ZRX", "MANA", "TIA", "IMX", "CFX", "ATOM", "ONT", "FIL",
+              "HIVE", "CHZ", "ENJ"] + INV_ASSETS
 ALT_INVENTORY = {"upbit": ["MANA", "ATOM", "HIVE", "CHZ", "ENJ"],
                  "okx": ["IMX"], "gate": ["CFX", "ONT", "FIL"],
                  "binance_spot": ["ZRX", "TIA"]}
@@ -894,7 +894,7 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v4":
+    if st.get("strategy_version") != "aggressive-v5":
         st["strategy_version"] = "aggressive-v3"
         log_event({"type": "strategy_change", "version": "aggressive-v3",
                    "reason": "major spreads below costs; alt spreads about 1%; net 0.01% target",
@@ -902,8 +902,8 @@ def step(st):
                                "alt_inventory": ALT_INVENTORY,
                                "spread_sanity_cap": 0.03,
                                "net_buffer": 0.0001, "arb_min_krw": 50000,
-                               "arb_max_fills_per_step": 20,
-                               "arb_scan_cycles": 3}})
+                               "arb_max_fills_per_step": 50,
+                               "arb_scan_cycles": 5}})
         for venue, assets in ALT_INVENTORY.items():
             for asset in assets:
                 if st["coins"][venue].get(asset, 0.0) <= 0:
@@ -943,10 +943,10 @@ def step(st):
         buy_initial_inventory(st, fx)
     manage_lev(st, fx)
     fills = 0
-    for _cycle in range(3):
+    for _cycle in range(5):
         for asset in ARB_ASSETS:
             for buy_v, sell_v in ARB_PAIRS:
-                if fills >= 20:
+                if fills >= 50:
                     break
                 try:
                     if try_arb_pair(st, asset, buy_v, sell_v, fx):
