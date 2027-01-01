@@ -269,3 +269,99 @@
 {"ts": "2027-01-01T22:11:31.531691+09:00", "event_id": "c70f3ff0cac74ae786634db673880657", "type": "lev_partial_close", "asset": "DOGE", "side": "short", "leverage": 20.0, "entry": 0.04611026378975991, "exit_mark": 0.04663, "exit_book_vwap": 0.04664956728067437, "pnl_pct_margin": -0.2246457633314601, "closed_fraction": 0.5, "closed_margin": 99966.30301430497, "margin_left": 99966.30301430497, "value": 76663.82430623226, "fee": 2015.6564283599998, "reason": "lev_de_risk_half", "liquidation_fee": 0, "settlement_basis": "okx_position_tiers_tier_mmr+liquidation_fee_0.05pct_mark_notional_tier1", "mmr": 0.0065, "maintenance_margin": 26192.5424293, "book_ts": "1798809092358", "price_source": "okx_swap_book_vwap", "balances_after": {"cash": {"upbit": 48119.83, "bithumb": 14392.91, "okx": 158141.34, "gate": 12861.55, "binance_spot": 25627.98}, "coins": {"upbit": {"BTC": 0.0026967504157490224, "ETH": 0.08321898956911697, "XRP": 179.82017982017982, "SOL": 2.2249690976514214, "DOGE": 2884.6153846153848, "ATOM": 84.61538461538461, "HIVE": 2835.0515463917527, "CHZ": 12731.48148148148, "LINK": 10.773751224289912, "MANA": 1845.6375838926174}, "bithumb": {"BTC": 0.0008986697419461128, "ETH": 0.027739251040221916, "XRP": 59.94005994005994, "SOL": 0.7421150278293135, "DOGE": 962.4487206206896, "ZRX": 2489.6277589093597, "TIA": 305.05625222512816, "IMX": 1136.4248337400084, "CFX": 2750.3003155964693, "ATOM": 335.16604651191653, "FIL": 177.24313233267674, "ONT": 2572.23712735626}, "okx": {"BTC": 0.0017979327935089065, "ETH": 0.05549570395269169, "XRP": 120.03120811410967, "SOL": 1.4858329542395643, "DOGE": 1926.3303839609882, "IMX": 1159.3281443008711}, "gate": {"BTC": 0.00044965340131277397, "ETH": 0.013875226351770686, "XRP": 30.019972287562915, "SOL": 0.37139611140843437, "DOGE": 481.16518962319157, "CFX": 2808.132382560853, "ONT": 2648.2280548068516, "FIL": 180.4425374420318}, "binance_spot": {"BTC": 0.000749212670909694, "ETH": 0.023121476454619018, "XRP": 50.006245780097935, "SOL": 0.6187865323833887, "DOGE": 802.1157889434434, "ZRX": 1259.4200901307668, "TIA": 311.59906379175317}}}}
 {"ts": "2027-01-01T22:12:19.632352+09:00", "event_id": "d76f8cedcf034bc696f34e0f3b6f3c78", "type": "eval_missing", "missing": ["okx_swap"]}
 {"ts": "2027-01-01T22:14:52.554498+09:00", "event_id": "93cac9dda0b840b28aeee29fb7f2456b", "type": "correction", "corrects_event_ids": ["838fd3e9ee04497bbd0e92e094f7acce"], "note": "futures margin valued at entry price due to undefined frac in lev_margin_value; listed equity_snapshot(s) after 2027-01-01T22:08 are invalid/provisional and must not be used as clean equity; original lines preserved"}
+{"ts": "2027-01-01T22:18:22.297020+09:00", "event_id": "877f6520e32c4ec5ac7b772b6a5cffc0", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-01T22:19:31.747671+09:00", "event_id": "a179d1474e6e432ba626bae6105ba245", "type": "eval_missing", "missing": ["gate:SOL", "okx_swap"]}
+{"ts": "2027-01-01T22:25:23.807975+09:00", "event_id": "a87c92e304d045f6bba0dc19159d1866", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-01T22:35:34.348394+09:00", "event_id": "969605236b1241a693e0e69e0c5ed3ac", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-01T22:36:43.310910+09:00", "event_id": "c8a593452a084847a36daf972d75b5ce", "type": "eval_missing", "missing": ["bithumb:DOGE", "gate:CFX"]}
+{"ts": "2027-01-01T22:45:11.884923+09:00", "event_id": "d8d85e0c2802463a8b1cc9b7ca3cba6f", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-01T22:46:03.188962+09:00", "event_id": "35fc261b3575444c8d121dcdc0be7ba6", "type": "eval_missing", "missing": ["bithumb:IMX"]}
+{"ts": "2027-01-01T22:56:31.587926+09:00", "event_id": "3029d8e4ddfb4323918a8ec8cbcc313f", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-01T22:57:30.021174+09:00", "event_id": "f147b34499d449fb9d6fa855fe316039", "type": "eval_missing", "missing": ["bithumb:TIA"]}
+{"ts": "2027-01-01T23:00:07.500029+09:00", "event_id": "6e3788cbb43b44ce9d629aa811a93987", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-01T23:01:12.172379+09:00", "event_id": "ae0bccf4dfb14ac4ad0305c040873f2d", "type": "eval_missing", "missing": ["bithumb:ZRX"]}
+{"ts": "2027-01-01T23:06:48.633256+09:00", "event_id": "cac79147d75144d1b5777ddd4c1e4a65", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-01T23:07:45.964602+09:00", "event_id": "e8b3608ea4e54f7ebbab5354a26c2660", "type": "eval_missing", "missing": ["hourly"]}
+{"ts": "2027-01-01T23:07:45.974105+09:00", "event_id": "42de05ff7f774b339533ac489a3ccab2", "type": "equity_snapshot", "kind": "late", "equity": 4936943.350147366, "mdd_pct": 1.261132997052688, "fx_usdt_krw": 1349.0, "peak_equity": 5000000.0, "drawdown_pct": 1.261132997052688}
+{"ts": "2027-01-01T23:15:59.060750+09:00", "event_id": "f6cc133cd6e34c9b9ce74838ed2cb6c9", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-01T23:16:59.321355+09:00", "event_id": "6442792b57e949d69017dd523662c04a", "type": "eval_missing", "missing": ["gate:FIL"]}
+{"ts": "2027-01-01T23:26:10.842373+09:00", "event_id": "52429cd2eab548389f26944537d77ba1", "type": "fx_eval", "rate": 1348.0, "source": "original"}
+{"ts": "2027-01-01T23:33:15.872464+09:00", "event_id": "9260492e9522454099e173b0b5d473d3", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-01T23:43:12.693905+09:00", "event_id": "c545b820f01c48fdb59ca39650409cb2", "type": "fx_eval", "rate": 1351.0, "source": "original"}
+{"ts": "2027-01-01T23:56:51.240529+09:00", "event_id": "e8bb74c6560d4526b6b0899577071864", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-01T23:58:06.441289+09:00", "event_id": "f46e0c3ab8f34e639d209e61d811eb95", "type": "eval_missing", "missing": ["gate:CFX", "binance_spot:SOL"]}
+{"ts": "2027-01-02T00:00:05.913707+09:00", "event_id": "9458b3525bef4df0bbe86662a91df075", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T00:01:03.484351+09:00", "event_id": "1deea63e5fa24112aea8dbc78f25634e", "type": "eval_missing", "missing": ["bithumb:FIL", "binance_spot:TIA"]}
+{"ts": "2027-01-02T00:07:57.653056+09:00", "event_id": "92348b203212447aadb81368ef0fe900", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T00:08:57.466347+09:00", "event_id": "d9d429b0b6994147b2ef06916fe01ecb", "type": "eval_missing", "missing": ["bithumb:FIL"]}
+{"ts": "2027-01-02T00:16:06.633583+09:00", "event_id": "8d4cfe374ac14220b2965762f3207002", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T00:17:18.834673+09:00", "event_id": "84861acf801649e6b22a5de06c35c3c4", "type": "eval_missing", "missing": ["bithumb:ETH", "gate:DOGE"]}
+{"ts": "2027-01-02T00:26:41.912033+09:00", "event_id": "fa12aeb88e554862895552ea5dc81d31", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T00:27:27.081630+09:00", "event_id": "1d828900720d40e18e5be235158b6e67", "type": "eval_missing", "missing": ["hourly"]}
+{"ts": "2027-01-02T00:27:27.094261+09:00", "event_id": "39267b9d62e64145a48b51f95cb84f38", "type": "equity_snapshot", "kind": "late", "equity": 4921588.857088143, "mdd_pct": 1.5682228582371398, "fx_usdt_krw": 1349.0, "peak_equity": 5000000.0, "drawdown_pct": 1.5682228582371398}
+{"ts": "2027-01-02T00:36:19.193909+09:00", "event_id": "a7c75479d4a7410cb32b79d1b964c3fe", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-02T00:37:18.017271+09:00", "event_id": "1e82c91ebc044f7bbbaa6e92e896b48f", "type": "eval_missing", "missing": ["binance_spot:ETH"]}
+{"ts": "2027-01-02T00:46:30.142308+09:00", "event_id": "5a0996c38f3c48b9a53848900652f771", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-02T00:47:58.938622+09:00", "event_id": "4ac376269ef24008885793b13ccf59fe", "type": "eval_missing", "missing": ["bithumb:DOGE", "bithumb:ATOM", "gate:BTC", "gate:XRP"]}
+{"ts": "2027-01-02T00:56:04.023012+09:00", "event_id": "30a9e8b0b2314599b9aa8e9225dad7e3", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-02T00:57:19.225780+09:00", "event_id": "598bca2c1d85429e815c43648d9b5c8f", "type": "eval_missing", "missing": ["bithumb:BTC", "bithumb:ATOM", "binance_spot:TIA"]}
+{"ts": "2027-01-02T01:00:20.116811+09:00", "event_id": "32b55b25219d4bf6bedb3a66e6777092", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-02T01:01:15.604287+09:00", "event_id": "7107eb9bdee14420b378d6cf2b2d1d23", "type": "eval_missing", "missing": ["gate:ETH", "gate:XRP"]}
+{"ts": "2027-01-02T01:01:17.042397+09:00", "event_id": "28e893abea92437496a2d63a79d1a9b4", "type": "funding", "asset": "DOGE", "rate": -4.68026672689e-05, "funding_time": "2027-01-02T01:00:00+09:00", "krw": -93.4779702053478, "mark_price": 0.04619, "fx_usdt_krw": 1350.0, "price_source": "okx_funding_rate_history"}
+{"ts": "2027-01-02T01:06:59.801408+09:00", "event_id": "c4b64135f60c4e75b057beb23844df27", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-02T01:07:56.874338+09:00", "event_id": "a4efd64bb6c44a4e9394415367257260", "type": "eval_missing", "missing": ["hourly"]}
+{"ts": "2027-01-02T01:07:56.885985+09:00", "event_id": "7903e99c2f074be0b88b38f3a787b64e", "type": "equity_snapshot", "kind": "late", "equity": 4925698.770891906, "mdd_pct": 1.5682228582371398, "fx_usdt_krw": 1350.0, "peak_equity": 5000000.0, "drawdown_pct": 1.4860245821618847}
+{"ts": "2027-01-02T01:16:16.428199+09:00", "event_id": "92a2127bf6ee4ec0917fccd579393ae4", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T01:26:28.407863+09:00", "event_id": "5a198e811412498e9ffeca0ccb32c477", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T01:36:09.203827+09:00", "event_id": "0456eaaca5264f9f88f010caa6c7fbf5", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T01:37:16.584122+09:00", "event_id": "1c77d11fe5484a0eb6a15692df073eea", "type": "eval_missing", "missing": ["upbit:LINK", "gate:DOGE", "binance_spot:ZRX"]}
+{"ts": "2027-01-02T01:46:25.296644+09:00", "event_id": "4cc99ab9e1af4a6594e62ef52b0bd9d8", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-02T01:47:21.911457+09:00", "event_id": "b671accf3d134dee9be18ad7efa9a888", "type": "eval_missing", "missing": ["bithumb:ATOM"]}
+{"ts": "2027-01-02T01:56:59.857564+09:00", "event_id": "9c54cc381b0a4be9a47667c98a8a6cc4", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T01:58:30.033336+09:00", "event_id": "2e94599ad2604c6e85b94d94a9494c78", "type": "eval_missing", "missing": ["upbit:CHZ", "bithumb:BTC", "bithumb:IMX"]}
+{"ts": "2027-01-02T02:00:05.846038+09:00", "event_id": "5eedf342eeea44d4a925469aee21e557", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-02T02:01:07.075421+09:00", "event_id": "b4d614f2c6454c79a694e6f392a11a75", "type": "eval_missing", "missing": ["bithumb:FIL"]}
+{"ts": "2027-01-02T02:06:49.448365+09:00", "event_id": "745eb4f5cbcc417383f8671912f30509", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T02:07:35.515731+09:00", "event_id": "1c5dedd3b5484ac9bb515c16699b52ce", "type": "eval_missing", "missing": ["hourly"]}
+{"ts": "2027-01-02T02:07:35.526448+09:00", "event_id": "fd26f4e1e11441239a739b2613e0acf5", "type": "equity_snapshot", "kind": "late", "equity": 4933679.628131274, "mdd_pct": 1.5682228582371398, "fx_usdt_krw": 1349.0, "peak_equity": 5000000.0, "drawdown_pct": 1.3264074373745172}
+{"ts": "2027-01-02T02:16:54.620931+09:00", "event_id": "27e1dba5e7814518b08f4386149f29df", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-02T02:18:08.500591+09:00", "event_id": "bea8a2d995fa44d78dba21f80b78a6dc", "type": "eval_missing", "missing": ["gate:DOGE", "binance_spot:ETH", "binance_spot:XRP", "binance_spot:SOL"]}
+{"ts": "2027-01-02T02:25:52.779033+09:00", "event_id": "a9dd455538534d66a7b4d9f6a137f89c", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T02:26:49.633708+09:00", "event_id": "2fb29f0b659b4a02ba92007a091acd9b", "type": "eval_missing", "missing": ["gate:DOGE"]}
+{"ts": "2027-01-02T02:35:58.654561+09:00", "event_id": "781a2a9f24c64848b9426303ec0e6e3d", "type": "fx_eval", "rate": 1350.0, "source": "original"}
+{"ts": "2027-01-02T02:36:44.487096+09:00", "event_id": "f6546eaecc20402787bd1b2c13b0ef7a", "type": "eval_missing", "missing": ["upbit:LINK"]}
+{"ts": "2027-01-02T02:45:37.535606+09:00", "event_id": "6301cfd4a0324ee1867c7d6c84ef36c2", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T02:46:41.305712+09:00", "event_id": "3a4991d6349249d5b07983a849dcf0ae", "type": "eval_missing", "missing": ["bithumb:SOL"]}
+{"ts": "2027-01-02T02:56:07.099802+09:00", "event_id": "066c8286e88646e49828a697e1b5a248", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T02:57:14.923484+09:00", "event_id": "b8592480b0a1475a8f4e997868ece3d9", "type": "eval_missing", "missing": ["bithumb:CFX", "binance_spot:ZRX"]}
+{"ts": "2027-01-02T03:00:10.528590+09:00", "event_id": "182c827129e34011a4b9784104e3beda", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T03:01:24.838660+09:00", "event_id": "bb1d4fef6e584c2bbd63ee2a841f7df1", "type": "eval_missing", "missing": ["bithumb:ETH", "gate:CFX", "binance_spot:SOL", "binance_spot:ZRX"]}
+{"ts": "2027-01-02T03:07:44.272534+09:00", "event_id": "0fa8be46b0504c64ab9f824a76ec9664", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T03:08:45.450674+09:00", "event_id": "8631b0d4cc52477ca1159b37fbbf6d71", "type": "eval_missing", "missing": ["bithumb:DOGE", "binance_spot:BTC"]}
+{"ts": "2027-01-02T03:15:57.306678+09:00", "event_id": "49504b207df0426fae5f59dead52219f", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T03:16:49.560591+09:00", "event_id": "fc7ccadfb98441278da07fc46cc54f7a", "type": "eval_missing", "missing": ["bithumb:ATOM", "binance_spot:BTC"]}
+{"ts": "2027-01-02T03:27:07.781147+09:00", "event_id": "d871f9ff525a4025a0bde3e5eb99226e", "type": "fx_eval", "rate": 1348.0, "source": "original"}
+{"ts": "2027-01-02T03:28:16.890076+09:00", "event_id": "dbbeb2c7571a4b4f915ae6a19b806db7", "type": "eval_missing", "missing": ["bithumb:FIL", "gate:BTC"]}
+{"ts": "2027-01-02T03:36:19.229654+09:00", "event_id": "67d465360a814d9cbc280fb5c4cbc20c", "type": "fx_eval", "rate": 1348.0, "source": "original"}
+{"ts": "2027-01-02T03:37:15.197043+09:00", "event_id": "ce6e5d74f6ff46c9816db8616b4baa14", "type": "eval_missing", "missing": ["hourly"]}
+{"ts": "2027-01-02T03:37:15.207673+09:00", "event_id": "54f4acfbb995423188c44a1161295ab3", "type": "equity_snapshot", "kind": "late", "equity": 4917062.625357513, "mdd_pct": 1.6587474928497337, "fx_usdt_krw": 1348.0, "peak_equity": 5000000.0, "drawdown_pct": 1.6587474928497337}
+{"ts": "2027-01-02T03:46:50.577539+09:00", "event_id": "4a942eeb7c664044b61e676f282d19cd", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T03:54:48.212184+09:00", "event_id": "751b61e6fca246a5a1c827af314b253b", "type": "fx_eval", "rate": 1348.0, "source": "original"}
+{"ts": "2027-01-02T03:55:45.450411+09:00", "event_id": "6f8d97b39a7941388fe95a88297dd9e7", "type": "eval_missing", "missing": ["binance_spot:SOL"]}
+{"ts": "2027-01-02T04:02:40.838248+09:00", "event_id": "51c52e5f670f463099faa80cc1fed91b", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T04:03:38.458309+09:00", "event_id": "3bec57adb3044ded870ba52b8320a49b", "type": "eval_missing", "missing": ["bithumb:ATOM", "binance_spot:ETH"]}
+{"ts": "2027-01-02T04:10:27.583315+09:00", "event_id": "373b4f78d63b428c921cb51628292b1a", "type": "fx_eval", "rate": 1348.0, "source": "original"}
+{"ts": "2027-01-02T04:11:25.821521+09:00", "event_id": "f0852103bb86428ead63da1327568384", "type": "eval_missing", "missing": ["bithumb:ZRX", "bithumb:IMX"]}
+{"ts": "2027-01-02T04:17:16.831568+09:00", "event_id": "478b60a90c374bcf8c0f6b3d70b35a62", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T04:18:19.236509+09:00", "event_id": "ce9514068b9d4d46a814016edee77eab", "type": "eval_missing", "missing": ["bithumb:ATOM"]}
+{"ts": "2027-01-02T04:21:02.237871+09:00", "event_id": "641f6d74b51b486186a1f9ec645c6ec8", "type": "fx_prior_candle", "candle_end": "2027-01-02T04:19:00", "rate": 1349.0}
+{"ts": "2027-01-02T04:27:46.269257+09:00", "event_id": "73a9c20553b14970b2d4c966b0e618a9", "type": "fx_eval", "rate": 1348.0, "source": "original"}
+{"ts": "2027-01-02T04:28:47.590267+09:00", "event_id": "088927891c704eefa7f8e2e16616addc", "type": "eval_missing", "missing": ["gate:DOGE", "binance_spot:DOGE"]}
+{"ts": "2027-01-02T04:36:13.221655+09:00", "event_id": "d959113704534987834766fa0fd06811", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T04:37:07.223045+09:00", "event_id": "8f0c7348516d48d19be75ce561124065", "type": "eval_missing", "missing": ["bithumb:ONT"]}
+{"ts": "2027-01-02T04:46:46.232594+09:00", "event_id": "7eb3470cdb314d018817c82601f2f998", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T04:47:47.505539+09:00", "event_id": "e2f6b5ebd2044edca8efbd22df9d2441", "type": "eval_missing", "missing": ["gate:FIL", "binance_spot:TIA"]}
+{"ts": "2027-01-02T04:56:09.831158+09:00", "event_id": "e7a30c489a814c0a8c897bc95ace0db4", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T04:57:21.135293+09:00", "event_id": "ce7b14b8b0f441f589261633ed30469a", "type": "eval_missing", "missing": ["bithumb:ETH", "binance_spot:XRP"]}
+{"ts": "2027-01-02T05:00:04.588910+09:00", "event_id": "7fa32541016a4a898afee3640b70b8e5", "type": "fx_eval", "rate": 1349.0, "source": "original"}
+{"ts": "2027-01-02T05:01:11.302849+09:00", "event_id": "1255d2b04a0a4f0492d4f8b881f97c84", "type": "equity_snapshot", "kind": "hourly", "equity": 4916525.757390986, "mdd_pct": 1.6694848521802759, "fx_usdt_krw": 1349.0, "peak_equity": 5000000.0, "drawdown_pct": 1.6694848521802759}
