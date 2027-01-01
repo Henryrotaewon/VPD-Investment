@@ -889,6 +889,51 @@ ALT_INVENTORY = {"upbit": ["MANA", "ATOM", "HIVE", "CHZ", "LINK"],
                  "binance_spot": ["ZRX", "TIA"]}
 
 
+def mean_reversion_sleeve(st, fx):
+    """전일 시장 대비 -5%p 이상 과매도 종목 소액 매수, 다음날 01-09시 또는 44시간 후 매도."""
+    positions = st.setdefault("mr_positions", [])
+    for pos in list(positions):
+        held_h = (now() - datetime.fromisoformat(pos["opened_at"])).total_seconds() / 3600
+        if (held_h >= 20 and 1 <= now().hour < 9) or held_h >= 44:
+            qty = min(pos["qty"], st["coins"][pos["venue"]].get(pos["asset"], 0.0))
+            if qty > 0 and spot_sell(st, pos["venue"], pos["asset"], qty,
+                                     "mean_reversion_exit", fx, fill_eval=False) is not None:
+                positions.remove(pos)
+    today = now().date().isoformat()
+    if st.get("mr_last_scan") == today or not (9 <= now().hour < 10):
+        return
+    st["mr_last_scan"] = today
+    if st["cash"]["bithumb"] < 110_000 or len(positions) >= 2:
+        return
+    try:
+        btc = get("https://api.upbit.com/v1/candles/days?market=KRW-BTC&count=3")
+        btc = sorted(btc, key=lambda r: r["candle_date_time_kst"])[-2]
+        btc_chg = btc["trade_price"] / btc["opening_price"] - 1
+    except Exception:
+        return
+    candidates = []
+    for asset in ARB_ASSETS:
+        if asset == "BTC":
+            continue
+        try:
+            rows = get(f"https://api.upbit.com/v1/candles/days?market=KRW-{asset}&count=3")
+            row = sorted(rows, key=lambda r: r["candle_date_time_kst"])[-2]
+            excess = row["trade_price"] / row["opening_price"] - 1 - btc_chg
+            candidates.append((excess, asset))
+        except Exception:
+            continue
+    candidates.sort()
+    if candidates and candidates[0][0] < -0.05:
+        excess, asset = candidates[0]
+        qty = spot_buy(st, "bithumb", asset, 100_000.0,
+                       "mean_reversion_entry", fx, fill_eval=False)
+        if qty:
+            positions.append({"venue": "bithumb", "asset": asset, "qty": qty,
+                              "opened_at": now().isoformat(), "excess_prev_day": excess})
+            log_event({"type": "mean_reversion_entry", "asset": asset,
+                       "excess_prev_day": excess, "btc_change_prev_day": btc_chg})
+
+
 def step(st):
     try:
         fx = usdt_krw(on_wait=lambda: manage_lev(st, None))
@@ -917,9 +962,9 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v8":
-        st["strategy_version"] = "aggressive-v8"
-        log_event({"type": "strategy_change", "version": "aggressive-v3",
+    if st.get("strategy_version") != "aggressive-v9":
+        st["strategy_version"] = "aggressive-v9"
+        log_event({"type": "strategy_change", "version": "aggressive-v9",
                    "reason": "alt arbitrage with inventory replenishment",
                    "changes": {"arb_assets": ARB_ASSETS,
                                "alt_inventory": ALT_INVENTORY,
@@ -966,6 +1011,7 @@ def step(st):
     if not st["inventory_bought"]:
         buy_initial_inventory(st, fx)
     manage_lev(st, fx)
+    mean_reversion_sleeve(st, fx)
     for venue, assets in ALT_INVENTORY.items():
         for asset in assets:
             if (st["coin_cost"][venue].get(asset, 0.0) < 50_000
