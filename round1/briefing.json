@@ -5,21 +5,21 @@
  "mode": "paper",
  "dry_run": false,
  "note": null,
- "updated_at": "2027-01-01T22:23:33.818+09:00",
+ "updated_at": "2027-01-01T22:33:34.217+09:00",
  "started_at": "2027-01-01T09:00:00.000+09:00",
  "ends_at": "2027-01-08T09:00:00.000+09:00",
  "status": "running",
  "goal_reached_kst": null,
  "start_krw": 5000000,
- "equity_krw": 4522843,
- "return_pct": -9.54,
+ "equity_krw": 4519898,
+ "return_pct": -9.6,
  "max_drawdown_pct": 7.33,
  "max_drawdown_live_pct": 16.4,
  "marks_waiting_fx": 0,
  "funding_waiting": 0,
  "by_place_krw": {
   "upbit": 0,
-  "binance": 4522843
+  "binance": 4519898
  },
  "positions": [
   {
@@ -46,29 +46,29 @@
  "ledger_lines": 10,
  "ledger_hash": "4b94441ab47c1fef4149968a737f191d55a1c99e99959da327adf729fff4edb1",
  "usdtkrw": {
-  "rate": 1350.0,
+  "rate": 1349.0,
   "source": "upbit KRW-USDT 1분봉 종가",
   "used": "원래 분봉",
-  "fixed_close_kst": "2027-01-01T22:23:00.000+09:00",
-  "candle_start_kst": "2027-01-01T22:22:00.000+09:00",
-  "candle_close_kst": "2027-01-01T22:23:00.000+09:00",
-  "received_kst": "2027-01-01T22:23:02.985+09:00",
-  "received_ms": 1798809782985,
+  "fixed_close_kst": "2027-01-01T22:33:00.000+09:00",
+  "candle_start_kst": "2027-01-01T22:32:00.000+09:00",
+  "candle_close_kst": "2027-01-01T22:33:00.000+09:00",
+  "received_kst": "2027-01-01T22:33:03.524+09:00",
+  "received_ms": 1798810383524,
   "raw": {
    "market": "KRW-USDT",
-   "candle_date_time_utc": "2027-01-01T13:22:00",
-   "candle_date_time_kst": "2027-01-01T22:22:00",
+   "candle_date_time_utc": "2027-01-01T13:32:00",
+   "candle_date_time_kst": "2027-01-01T22:32:00",
    "opening_price": 1350.0,
    "high_price": 1350.0,
    "low_price": 1349.0,
-   "trade_price": 1350.0,
-   "timestamp": 1798809776627,
-   "candle_acc_trade_price": 64656296.16905464,
-   "candle_acc_trade_volume": 47896.26873169,
+   "trade_price": 1349.0,
+   "timestamp": 1798810373288,
+   "candle_acc_trade_price": 7491023.55921048,
+   "candle_acc_trade_volume": 5549.29001423,
    "unit": 1
   },
   "status": "확정",
-  "basis_kst": "2027-01-01T22:23:34.116+09:00"
+  "basis_kst": "2027-01-01T22:33:34.527+09:00"
  },
  "last_scan": {
   "time_kst": "2027-01-01T21:00:10.854+09:00",
