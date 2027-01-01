@@ -2,7 +2,7 @@ name: Claude Round 2 Research
 on:
   push:
     branches: [claude-round2]
-    paths: ['claude_round2/research/contest*.py', 'claude_round2/research/wait.py', 'claude_round2/research/data_run.txt', '.github/workflows/claude-round2-research.yml']
+    paths: ['claude_round2/research/contest*.py', 'claude_round2/research/wait.py', 'claude_round2/research/fastlib.py', 'claude_round2/research/data_run.txt', '.github/workflows/claude-round2-research.yml']
 permissions:
   contents: read
   actions: read
