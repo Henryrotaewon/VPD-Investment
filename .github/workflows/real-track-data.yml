@@ -1,0 +1,20 @@
+name: Real Track Data
+# 실전용 매매법 시험 자료(claude-real-track 브랜치에서만). 공개 시세만 읽고 거래하지 않는다.
+on:
+  push:
+    branches: [claude-real-track]
+    paths: ['real_track/data_run.txt']
+permissions:
+  contents: read
+jobs:
+  get:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: {k: [up, bt, uph, bn, fu, bs, ob]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q numpy && python3 real_track/fetch.py ${{ matrix.k }} ${{ matrix.k }}.npz
+      - uses: actions/upload-artifact@v4
+        with: {name: '${{ matrix.k }}', path: '${{ matrix.k }}.npz', retention-days: 30}
