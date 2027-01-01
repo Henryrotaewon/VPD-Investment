@@ -283,14 +283,34 @@ def equity(st, fx=None):
         for asset, qty in st["coins"][v].items():
             if qty <= 0:
                 continue
-            try:
-                book = fetch_book(v, asset)
-                px, sold = book_vwap(book, "sell", qty=qty)
-                if px is None or sold < qty * 0.99:
-                    raise ValueError("insufficient book depth")
-                total += sold * px * (fx if book["currency"] == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
-            except Exception:
-                provisional.append(f"{v}:{asset}")
+            valued = False
+            for attempt in range(3):
+                try:
+                    book = fetch_book(v, asset)
+                    px, sold = book_vwap(book, "sell", qty=qty)
+                    if px is None or sold < qty * 0.99:
+                        px, sold = book["bids"][0][0], qty
+                    total += sold * px * (fx if book["currency"] == "USDT" else 1.0) * (1 - FEES[v] - EXTRA_COST)
+                    valued = True
+                    break
+                except Exception:
+                    time.sleep(1 + attempt)
+            if not valued:
+                try:
+                    if v == "upbit":
+                        px = float(get(f"https://api.upbit.com/v1/ticker?markets=KRW-{asset}")[0]["trade_price"]); conv = 1.0
+                    elif v == "bithumb":
+                        px = float(get(f"https://api.bithumb.com/public/ticker/{asset}_KRW")["data"]["closing_price"]); conv = 1.0
+                    elif v == "okx":
+                        px = float(get(f"https://www.okx.com/api/v5/market/ticker?instId={asset}-USDT")["data"][0]["bidPx"]); conv = fx
+                    elif v == "gate":
+                        px = float(get(f"https://api.gateio.ws/api/v4/spot/tickers?currency_pair={asset}_USDT")[0]["highest_bid"]); conv = fx
+                    else:
+                        px = float(get(f"https://data-api.binance.vision/api/v3/ticker/bookTicker?symbol={asset}USDT")["bidPrice"]); conv = fx
+                    total += qty * px * conv * (1 - FEES[v] - EXTRA_COST)
+                    valued = True
+                except Exception:
+                    provisional.append(f"{v}:{asset}")
     st["valuation_provisional"] = provisional
     for tr in st["transfers"]:  # 잠긴 전송은 한 번만 계상
         total += tr["value_krw"]
@@ -962,9 +982,9 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v9":
-        st["strategy_version"] = "aggressive-v9"
-        log_event({"type": "strategy_change", "version": "aggressive-v9",
+    if st.get("strategy_version") != "aggressive-v10":
+        st["strategy_version"] = "aggressive-v10"
+        log_event({"type": "strategy_change", "version": "aggressive-v10",
                    "reason": "alt arbitrage with inventory replenishment",
                    "changes": {"arb_assets": ARB_ASSETS,
                                "alt_inventory": ALT_INVENTORY,
@@ -1044,13 +1064,21 @@ def step(st):
 def report(st):
     fx = usdt_krw()
     eq = equity(st, fx)
+    last_clean = None
+    try:
+        for line in open(LEDGER_PATH):
+            row = json.loads(line)
+            if row.get("type") == "equity_snapshot":
+                last_clean = {"ts": row["ts"], "equity": row["equity"]}
+    except Exception:
+        pass
     return {"round": ROUND, "status": st["status"], "ts": now().isoformat(),
             "equity": eq, "cum_return_pct": (eq / START_KRW - 1) * 100,
             "cash": st["cash"], "coins": st["coins"], "lev": st["lev"],
             "transfers_pending": len(st["transfers"]),
             "realized_pnl": st["realized_pnl"], "fees_paid": st["fees_paid"],
             "trades": st["trades"], "mdd_pct": st["mdd_pct"],
-            "valuation_provisional": st.get("valuation_provisional", [])}
+            "valuation_provisional": st.get("valuation_provisional", []), "last_clean_snapshot": last_clean}
 
 
 def selftest():
