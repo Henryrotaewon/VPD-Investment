@@ -277,6 +277,20 @@
 
 ---
 
+### 2-17. 전략 v1.3 (2027-01-01) — OKX BTC·ETH·SOL 메이저 무기한선물 모멘텀 슬리브
+
+`config.json`의 `perp.major` 블록 · `strategy.py` 신규 순수 함수(`major_inst_ids`·`is_major_inst`·`sleeve_cfg_for`·`hard_stop_for`·`major_leverage_for`·`major_indicators`·`build_major_candidates`) · `engine.py` 최소 분기(`_enter_perps`·`_manage_perps`·`_reconcile_book_balances`·`_briefing`)만 추가했다. `market.py`·`core.py`·`audit.py`·5분 손절 감시 `check.sh`는 변경하지 않았고, 기존 config 값과 안전장치(`entry_guards`·`depth_check`·`ctVal`·5초 호가 재조회·펀딩 정산)는 1줄도 완화하지 않았다.
+
+1. **OKX 일봉 롤오버 01:00 KST**: 메이저 신호는 OKX `1D` **완료 봉(`confirm=True`)만** 사용한다(업비트 09:00 롤오버·BTC 국면 계산과 다름). 미확정 봉은 제외하고 완료 봉이 51개 미만이면 그 종목을 건너뛴다. 원장 `signal.daily_bar_ts_ms`에 쓴 마지막 완료 봉 시각을 남긴다.
+2. `signal.chg24_pct`는 OKX 완료 일봉의 **마지막 완료 봉 종가 ÷ 직전 완료 봉 종가 − 1**이다(OKX 스왑 티커 응답에 24h 변동 필드가 없어 완료 봉만으로 계산). `trend7d_pct`는 7개 완료 봉 전 종가 대비 수익률.
+3. 슬롯은 기존 30% 선물 증거금 풀을 공유하되 메이저는 최대 1슬롯 15%다. 같은 회차에 둘 다 가능하면 메이저를 먼저 처리하고, 알트 선물 후보에서는 BTC·ETH·SOL을 제외한다. OKX USDT가 모자라면 기존 `_ensure_okx_usdt`(업비트 KRW-USDT 매수·15분 잠금 전송) → 다음 회차 체결 경로를 그대로 탄다.
+4. 청산 임계값은 `sleeve_cfg_for(cfg, inst)`가 `perp.major.exit`를 기존 `perp` 청산 키 이름으로 덮어써 기존 청산기(`evaluate_perp_intrabar_sequence`·`update_perp_risk`·`plan_perp_exit`)를 그대로 쓴다(판별은 inst_id 정적 — `enabled:false`로 롤백해도 보유 메이저 포지션은 슬리브 규칙으로 청산). `_reconcile_book_balances`의 재구성 `stop_px_usdt`도 `hard_stop_for`로 같은 값을 복원하고 `sleeve="major_momentum"`을 붙인다.
+5. 초기 `stop_px_usdt`는 반올림으로 하드스톱보다 느슨해지지 않게 롱은 내림·숏은 올림해 10자리로 맞춘다(정확히 −5.0% 종가에서 `HARD_STOP` 판정).
+6. 미구현(2단계 후보): 완료 일봉 종가가 MA20을 되돌리면 청산하는 `TREND_BREAK`, `leverage_boost` 3배 활성화, `major_cooldowns`의 원장 재구성.
+7. **시험**: 신규 `tests/test_strategy_v13_major_20270101.py` 23건 — **단위 180/180 · 자체 공통 11/11 · 공식 v3 13/13(`--no-write`) · 공식 v4 15/15(`--no-write`) · 고정 fixture·결과 파일 SHA256 불변 · `audit.py` 1R 원장 ok=true 오류 0**.
+
+---
+
 ## 3. 외부 협의·확정이 필요한 항목
 
 | # | 항목 | 상태 | 필요 조치 |
@@ -316,6 +330,7 @@
 - [x] 2026-12-30 Claude 재감사 2·3번 + 문서 동기화(§2-13): (Fix A) `engine._settle_round_end_funding` — 라운드 종료 09:00 KST(`round_end_ms`) 경계 펀딩을 END 평가에 반영, 미게시·조회 실패 시 `pending_funding_settlements` 큐 → ENDED 이후 backfill(이중 부과 금지) (Fix B) 업비트 전역 `v1/ticker` 예외 격리(`TICKER_FETCH_FAILED`) — 후보 스캔·신규 진입만 생략, 선물 손절·강제청산·펀딩·현물 청산·환율 보류 정산·상태 저장 계속 (Fix C) §3 5번 자동 실행 현황 동기화 — `tests/test_claude_reaudit_fix23_20261230.py` 4건 포함 **단위 128/128 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 2026-12-31 전략 v1.1 고도화 3가지(§2-14): ① 이익 락 트레일(+22% PROFIT_TRAIL · 고점 −4.0%p · 하한 18.0%) ② 1/8 22:00~23:00 KST 신규 진입 쿨다운(`ENTRY_COOLDOWN`) ③ 개막 24시간 워밍업(2슬롯×20% · 40%) — `tests/test_strategy_v11_20261231.py` 10건 포함 **단위 138/138 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 2027-01-01 전략 v1.2(§2-16): 스프레드 0.35→0.50% · 선물 롱 65점/WPI5 10 · 워밍업 24→12h(1/1 21:00 KST 해제) — `tests/test_strategy_v12_20270101.py` 16건 포함 **단위 157/157 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
+- [x] 2027-01-01 전략 v1.3(§2-17): OKX BTC·ETH·SOL 메이저 무기한선물 모멘텀 슬리브(1슬롯 15% 공유 풀 · 2배 고정 · 하드스톱 −5.0% · TP1 +10% 40% · 72h/+2%) — `tests/test_strategy_v13_major_20270101.py` 23건 포함 **단위 180/180 · 자체 공통 11/11 · v3 13/13 · v4 15/15(`--no-write`, 결과 파일 SHA256 불변)**
 - [x] 미구현·가정 공개(이 문서)
 - [x] 공식 공통시험 v3(고정 커밋·SHA256) 독립 실행 13/13 통과
 - [x] 1/3 09:00 개막 예약 실행 등록 — `🏆 본선 1라운드 개막`(once, 2027-01-03 09:00 KST, `flexible: false`, 등록 2026-12-29 10:17 KST) + 30분 무거래 예행 증거 `🧪 본선 30분 자동실행 증거`(every 30m, `flexible: false`, 첫 실행 2026-12-30 22:53:27 KST, 저장소 기록 2회 이상 후 자동 정지 — 2회차 ≈23:23 KST). 라운드 중 30분 실거래 점검 예약은 개막 작업이 2027-01-03 09:00 KST 에 생성(§3 5번)

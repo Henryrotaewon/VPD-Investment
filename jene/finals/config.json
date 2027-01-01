@@ -248,6 +248,65 @@
       "max_funding_pct": 0.03,
       "min_funding_pct": -0.05,
       "note": "본선 신규: BTC BULL 국면에서만 강한 현물 후보를 OKX 무기한 롱으로(2배, 확신 시 3배). 펀딩 8h 요율 0.03% 초과(롱이 너무 많이 내는 자리)는 제외. 전략 v1.2 (2027-01-01): 진입 점수 70→65, WPI5 15→10."
+    },
+    "major": {
+      "enabled": true,
+      "venue": "okx",
+      "inst_ids": [
+        "BTC-USDT-SWAP",
+        "ETH-USDT-SWAP",
+        "SOL-USDT-SWAP"
+      ],
+      "max_positions": 1,
+      "margin_pct_per_slot": 15.0,
+      "leverage": 2.0,
+      "max_leverage_cap": 3.0,
+      "leverage_boost": {
+        "enabled": false,
+        "leverage": 3.0,
+        "min_trend_7d_pct": 6.0,
+        "regime_match": true
+      },
+      "entry": {
+        "ma_fast_days": 20,
+        "ma_slow_days": 50,
+        "breakout_days": 20,
+        "rsi_days": 14,
+        "rsi_long_min": 50.0,
+        "rsi_long_max": 75.0,
+        "rsi_short_min": 25.0,
+        "rsi_short_max": 50.0,
+        "max_abs_chg24_pct": 15.0,
+        "max_funding_8h_pct_long": 0.05,
+        "min_funding_8h_pct_short": -0.05,
+        "min_oi_usd": 50000000,
+        "min_swap_vol24_usd": 100000000,
+        "max_spread_pct": 0.05,
+        "depth_min_fill_ratio": 0.99,
+        "depth_max_impact_pct": 0.05,
+        "long_regimes": [
+          "BULL",
+          "NEUTRAL"
+        ],
+        "short_regimes": [
+          "NEUTRAL",
+          "BEAR"
+        ],
+        "reentry_cooldown_hours": 24.0
+      },
+      "exit": {
+        "hard_stop_pct": 5.0,
+        "profit_lock_trigger_pct": 6.0,
+        "profit_lock_floor_pct": 1.0,
+        "trail_start_gain_pct": 8.0,
+        "trail_pct": 4.0,
+        "tp1_pct": 10.0,
+        "tp1_sell_fraction": 0.4,
+        "max_hold_hours": 72.0,
+        "time_stop_min_gain_pct": 2.0
+      },
+      "version": "f2.1.0-preflight",
+      "note": "전략 v1.3 (2027-01-01): OKX BTC·ETH·SOL 메이저 무기한선물 모멘텀 슬리브. 기존 perp 2슬롯×15%=30% 풀을 공유하되 메이저는 최대 1슬롯(15%)·기본 2배(leverage_boost 는 1R 첫 적용 false = 2배 고정). OKX 1D 완료 봉(confirm=True, 01:00 KST 롤오버)만 사용. 하드스톱 −5.0% 등 청산 임계값은 exit(기존 perp 청산기 키 이름 그대로). 구현: strategy.major_*·sleeve_cfg_for·hard_stop_for, engine._enter_perps·_manage_perps·_reconcile_book_balances. 시험: tests/test_strategy_v13_major_20270101.py"
     }
   },
   "entry_guards": {

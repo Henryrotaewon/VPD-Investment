@@ -17,6 +17,7 @@ plan_perp_exit·evaluate_perp_intrabar_sequence)를 **읽기 전용으로 import
 """
 from __future__ import annotations
 
+import copy
 import importlib.util
 import math
 from pathlib import Path
@@ -308,3 +309,258 @@ def perp_leverage_for(cfg: dict, confidence_score: float, regime: str, spec_tier
         if regime == want:
             lev = min(float(hi.get("leverage", 3.0)), cap)
     return lev
+
+
+# --------------------------------------------------------------------------
+# 전략 v1.3 (2027-01-01): OKX BTC·ETH·SOL 메이저 무기한선물 모멘텀 슬리브
+#   - 기존 함수는 하나도 바꾸지 않고, 메이저 슬리브 전용 순수 함수만 아래에 새로 둔다.
+#   - config: perp.major (진입 entry · 청산 exit · 1슬롯 15% 증거금 · 2배 기본 · 하드스톱 -5.0%)
+#   - OKX 1D 완료 봉(confirm=True, 01:00 KST 롤오버)만 사용한다. 미확정 봉 제외.
+# --------------------------------------------------------------------------
+MAJOR_SLEEVE = "major_momentum"
+
+
+def major_inst_ids(cfg: dict) -> list[str]:
+    """perp.major.inst_ids (기본 3종목: BTC/ETH/SOL-USDT-SWAP)."""
+    mj = (cfg.get("perp") or {}).get("major") or {}
+    return [str(x) for x in (mj.get("inst_ids") or [])]
+
+
+def is_major_inst(cfg: dict, inst_id) -> bool:
+    """inst_id 가 메이저 슬리브 종목인지 — inst_id 정적 판별(슬리브 on/off 와 무관, 보유분 청산 규칙 유지)."""
+    return str(inst_id) in set(major_inst_ids(cfg))
+
+
+def hard_stop_for(cfg: dict, inst_id) -> float:
+    """종목별 하드 스톱(%) — 메이저 슬리브는 perp.major.exit.hard_stop_pct, 그 외는 perp.hard_stop_pct."""
+    if is_major_inst(cfg, inst_id):
+        ex = (((cfg.get("perp") or {}).get("major") or {}).get("exit") or {})
+        if ex.get("hard_stop_pct") is not None:
+            return float(ex["hard_stop_pct"])
+    return float(cfg["perp"]["hard_stop_pct"])
+
+
+def sleeve_cfg_for(cfg: dict, inst_id) -> dict:
+    """포지션별 슬리브 config — 메이저 종목이면 perp 청산 키들을 perp.major.exit 값으로 덮어쓴 깊은 사본.
+    기존 청산기(prelim.evaluate_perp_intrabar_sequence·update_perp_risk·plan_perp_exit)가 cfg["perp"] 의
+    같은 키 이름을 읽으므로, 청산 로직 재작성 없이 슬리브 임계값만 바꿔 끼운다. 그 외 종목은 cfg 그대로."""
+    if not is_major_inst(cfg, inst_id):
+        return cfg
+    out = copy.deepcopy(cfg)
+    ex = (((cfg.get("perp") or {}).get("major") or {}).get("exit") or {})
+    pk = out.setdefault("perp", {})
+    for k, v in ex.items():
+        pk[k] = v
+    return out
+
+
+def major_leverage_for(cfg: dict, cand: dict | None, regime) -> float:
+    """메이저 슬리브 배율 — 기본 perp.major.leverage(2배). leverage_boost 가 켜져 있고
+    방향 일치 국면(롱=BULL·숏=BEAR, regime_match)과 방향 7일 수익률 ≥ min_trend_7d_pct 일 때만 boost.leverage(3배).
+    알트용 점수 부스트(perp_leverage_for)는 쓰지 않는다."""
+    mj = (cfg.get("perp") or {}).get("major") or {}
+    base = float(mj.get("leverage", 2.0))
+    cap = float(mj.get("max_leverage_cap", base))
+    lev = min(base, cap)
+    boost = mj.get("leverage_boost") or {}
+    if boost.get("enabled", False):
+        reg = regime if isinstance(regime, str) else str((regime or {}).get("regime") or "")
+        side = str((cand or {}).get("side") or "long")
+        trend = (cand or {}).get("trend7d_pct")
+        if trend is None:
+            trend = (((cand or {}).get("signal") or {}).get("trend7d_pct"))
+        trend = float(trend or 0.0)
+        dir_trend = trend if side == "long" else -trend
+        regime_ok = True
+        if boost.get("regime_match", True):
+            regime_ok = (reg == "BULL" and side == "long") or (reg == "BEAR" and side == "short")
+        if regime_ok and dir_trend >= float(boost.get("min_trend_7d_pct", 6.0)):
+            lev = min(float(boost.get("leverage", 3.0)), cap)
+    return lev
+
+
+def _major_rsi(closes: list[float], period: int = 14) -> float | None:
+    """Wilder RSI — 완료 일봉 종가 배열(오래된 순)의 마지막 값 기준."""
+    if len(closes) <= period:
+        return None
+    gains: list[float] = []
+    losses: list[float] = []
+    for i in range(1, len(closes)):
+        d = closes[i] - closes[i - 1]
+        gains.append(d if d > 0 else 0.0)
+        losses.append(-d if d < 0 else 0.0)
+    ag = sum(gains[:period]) / period
+    al = sum(losses[:period]) / period
+    for i in range(period, len(gains)):
+        ag = (ag * (period - 1) + gains[i]) / period
+        al = (al * (period - 1) + losses[i]) / period
+    if al <= 0:
+        return 100.0 if ag > 0 else 50.0
+    rs = ag / al
+    return 100.0 - 100.0 / (1.0 + rs)
+
+
+def major_indicators(daily_candles, cfg: dict) -> dict | None:
+    """OKX 1D 완료 봉(confirm=True)만으로 MA·RSI14·20일 돌파/이탈선·24h 변동·7일 추세를 계산한다.
+    - 미확정 봉(confirm != True)은 제외. 완료 봉이 max(ma_slow, breakout, rsi)+1 (기본 51)개 미만이면 None.
+    - chg24_pct = 직전 완료 일봉 종가 대비 마지막 완료 일봉 종가 변동(%).
+    - trend7d_pct = 7개 완료 일봉 전 종가 대비 마지막 완료 종가 수익률(%).
+    """
+    en = (((cfg.get("perp") or {}).get("major") or {}).get("entry") or {})
+    fast = int(en.get("ma_fast_days", 20))
+    slow = int(en.get("ma_slow_days", 50))
+    brk = int(en.get("breakout_days", 20))
+    rsi_days = int(en.get("rsi_days", 14))
+    rows = [c for c in (daily_candles or []) if c.get("confirm", True)]
+    rows = sorted(rows, key=lambda c: int(c["ts"]))
+    need = max(slow, brk, rsi_days) + 1
+    if len(rows) < need:
+        return None
+    closes = [float(c["c"]) for c in rows]
+    close = closes[-1]
+    ma_fast = sum(closes[-fast:]) / fast
+    ma_slow = sum(closes[-slow:]) / slow
+    prev_break_window = closes[-(brk + 1):-1]
+    breakout = max(prev_break_window)
+    breakdown = min(prev_break_window)
+    rsi = _major_rsi(closes, rsi_days)
+    prev_close = closes[-2]
+    chg24 = (close / prev_close - 1.0) * 100.0 if prev_close > 0 else None
+    trend7 = (close / closes[-8] - 1.0) * 100.0 if len(closes) >= 8 and closes[-8] > 0 else None
+    return {"n": len(rows), "daily_bar_ts_ms": int(rows[-1]["ts"]), "close": close,
+            "ma20": ma_fast, "ma50": ma_slow, "breakout20": breakout, "breakdown20": breakdown,
+            "rsi14": rsi, "chg24_pct": chg24, "trend7d_pct": trend7}
+
+
+def build_major_candidates(md, cfg, regime, okx_swaps, okx_tickers, okx_oi, okx_quotes,
+                           now_ms: int, slot_margin_krw: float, fx_krw: float,
+                           cooldowns: dict | None = None) -> list[dict]:
+    """OKX BTC·ETH·SOL 무기한선물 모멘텀 슬리브 후보(30분 회차마다 평가, 전 조건 AND).
+
+    롱: 국면 ∈ long_regimes · 종가 > MA20 > MA50 · 종가 ≥ 직전 20 완료일봉 최고 종가 · RSI 50~75 ·
+        24h 변동 ≤ +15% · 펀딩 ≤ +0.05%/8h
+    숏: 국면 ∈ short_regimes · 종가 < MA20 < MA50 · 종가 ≤ 직전 20 완료일봉 최저 종가 · RSI 25~50 ·
+        24h 변동 ≥ −15% · 펀딩 ≥ −0.05%/8h
+    공통: OI ≥ $50M · 스왑 24h ≥ $100M · 스프레드 ≤ 0.05% · 10% 잔량 규칙으로 명목 전량 체결(≥99%)·충격 ≤ 0.05% ·
+          같은 inst 청산 후 reentry_cooldown_hours(24h) 재진입 금지 · CRASH 국면 없음.
+    정렬: 방향 7일 수익률 큰 순 → 동률 시 롱은 낮은 펀딩, 숏은 높은 펀딩.
+    """
+    mj = (cfg.get("perp") or {}).get("major") or {}
+    if not mj.get("enabled", False):
+        return []
+    en = mj.get("entry") or {}
+    dc = (cfg.get("perp") or {}).get("depth_check", {}) or {}
+    reg = regime if isinstance(regime, str) else str((regime or {}).get("regime") or "")
+    long_regimes = {str(x) for x in (en.get("long_regimes") or ["BULL", "NEUTRAL"])}
+    short_regimes = {str(x) for x in (en.get("short_regimes") or ["NEUTRAL", "BEAR"])}
+    fx = float(fx_krw or 0.0)
+    if float(slot_margin_krw or 0.0) <= 0 or fx <= 0:
+        return []
+    margin_usd = float(slot_margin_krw) / fx
+    cd = cooldowns or {}
+    from core import KST as _KST, to_kst
+    from datetime import datetime as _dt
+    now_dt = _dt.fromtimestamp(int(now_ms) / 1000.0, _KST)
+    min_oi = float(en.get("min_oi_usd", 50_000_000))
+    min_vol = float(en.get("min_swap_vol24_usd", 100_000_000))
+    max_spread = float(en.get("max_spread_pct", 0.05))
+    min_fill = float(en.get("depth_min_fill_ratio", 0.99))
+    max_impact = float(en.get("depth_max_impact_pct", 0.05))
+    max_chg = float(en.get("max_abs_chg24_pct", 15.0))
+    f_long_max = float(en.get("max_funding_8h_pct_long", 0.05))
+    f_short_min = float(en.get("min_funding_8h_pct_short", -0.05))
+    rl_min, rl_max = float(en.get("rsi_long_min", 50.0)), float(en.get("rsi_long_max", 75.0))
+    rs_min, rs_max = float(en.get("rsi_short_min", 25.0)), float(en.get("rsi_short_max", 50.0))
+    out: list[dict] = []
+    for inst in major_inst_ids(cfg):
+        if reg not in long_regimes and reg not in short_regimes:
+            continue
+        if inst in cd:
+            try:
+                if to_kst(cd[inst]) > now_dt:
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+        coin = inst.split("-")[0].upper()
+        sw = (okx_swaps or {}).get(coin)
+        tk = (okx_tickers or {}).get(inst)
+        oi = (okx_oi or {}).get(inst)
+        q = (okx_quotes or {}).get(inst)
+        if not sw or str(sw.get("inst_id") or inst) != inst:
+            continue
+        if float(sw.get("ct_val") or 0) <= 0:
+            continue
+        if not tk or not oi or not q or not q.get("asks") or not q.get("bids"):
+            continue
+        last = float(tk.get("last") or 0.0)
+        if last <= 0:
+            continue
+        if float((oi or {}).get("oi_usd") or 0.0) < min_oi:
+            continue
+        vol24 = float(tk.get("vol_ccy24h") or 0.0) * last
+        if vol24 < min_vol:
+            continue
+        try:
+            candles = md.okx_candles(inst, "1D", 120)
+        except Exception:  # noqa: BLE001
+            candles = None
+        if not candles:
+            continue
+        ind = major_indicators(candles, cfg)
+        if ind is None or ind.get("rsi14") is None or ind.get("chg24_pct") is None \
+                or ind.get("trend7d_pct") is None:
+            continue
+        close, ma20, ma50 = ind["close"], ind["ma20"], ind["ma50"]
+        rsi, chg, trend = ind["rsi14"], ind["chg24_pct"], ind["trend7d_pct"]
+        ask1, bid1 = float(q["asks"][0][0]), float(q["bids"][0][0])
+        mid = (ask1 + bid1) / 2.0
+        spread = (ask1 - bid1) / mid * 100.0 if mid > 0 else None
+        if spread is None or spread > max_spread:
+            continue
+        fr = _funding_pct_8h(md, inst)
+        if fr is None:
+            continue
+        funding = float(fr["funding_pct_8h"])
+        side = None
+        if (reg in long_regimes and close > ma20 and ma20 > ma50
+                and close >= ind["breakout20"] and rl_min <= rsi <= rl_max
+                and chg <= max_chg and funding <= f_long_max):
+            side = "long"
+        elif (reg in short_regimes and close < ma20 and ma20 < ma50
+              and close <= ind["breakdown20"] and rs_min <= rsi <= rs_max
+              and chg >= -max_chg and funding >= f_short_min):
+            side = "short"
+        if side is None:
+            continue
+        signal = {"daily_bar_ts_ms": int(ind["daily_bar_ts_ms"]), "close": close,
+                  "ma20": ma20, "ma50": ma50, "rsi14": rsi, "breakout20": ind["breakout20"],
+                  "chg24_pct": chg, "trend7d_pct": trend, "funding_pct_8h": funding}
+        lev = major_leverage_for(cfg, {"side": side, "trend7d_pct": trend}, reg)
+        notional_usd = margin_usd * lev
+        top_px = ask1 if side == "long" else bid1
+        qty_coin = notional_usd / top_px if top_px > 0 else 0.0
+        if qty_coin <= 0:
+            continue
+        d = book_depth_check(q, "okx", "buy" if side == "long" else "sell", qty_coin, now_ms,
+                             max_age_ms=int(dc.get("max_age_ms", 5000)))
+        if not d.get("ok") or float(d.get("fill_ratio") or 0.0) < min_fill:
+            continue
+        if d.get("impact_pct") is None or float(d["impact_pct"]) > max_impact:
+            continue
+        out.append({
+            "coin": coin, "okx_inst": inst, "sleeve": MAJOR_SLEEVE, "side": side,
+            "okx_ct_val": float(sw.get("ct_val") or 0.0), "okx_lot_sz": float(sw.get("lot_sz") or 0.0),
+            "okx_min_sz": float(sw.get("min_sz") or 0.0), "okx_last": last,
+            "okx_oi_usd": float(oi.get("oi_usd") or 0.0), "okx_vol24_usd": vol24,
+            "funding_pct_8h": round(funding, 5), "funding_pct_day": round(funding * 3.0, 5),
+            "funding_time_ms": fr.get("funding_time_ms"),
+            "next_funding_time_ms": fr.get("next_funding_time_ms"),
+            "spread_pct": round(spread, 4),
+            "book_impact_pct": round(float(d["impact_pct"]), 4),
+            "depth_fill_ratio": round(float(d["fill_ratio"]), 4),
+            "signal": signal, "rejects": [], "passed": True,
+        })
+    out.sort(key=lambda c: (-float(c["signal"]["trend7d_pct"]) * (1.0 if c["side"] == "long" else -1.0),
+                            float(c["signal"]["funding_pct_8h"]) if c["side"] == "long"
+                            else -float(c["signal"]["funding_pct_8h"])))
+    return out
