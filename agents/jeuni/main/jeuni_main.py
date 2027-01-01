@@ -580,7 +580,7 @@ def lev_margin_value(st):
     try:
         book = get(f"https://www.okx.com/api/v5/market/books?instId={lev['asset']}-USDT-SWAP&sz=50")["data"][0]
         levels = book["bids"] if lev["side"] == "long" else book["asks"]
-        qty = lev_qty(lev) * frac
+        qty = lev_qty(lev)
         ct_val = lev.get("ctVal", 0)
         remaining, spent, got = qty, 0.0, 0.0
         for bpx, sz, *_ in levels:
@@ -738,7 +738,7 @@ def manage_lev(st, fx):
                 _, _, ct_val, lot_sz, _ = okx_swap_max_leverage(lev["asset"])
                 close_book = get(f"https://www.okx.com/api/v5/market/books?instId={lev['asset']}-USDT-SWAP&sz=50")["data"][0]
                 levels = close_book["bids"] if lev["side"] == "long" else close_book["asks"]
-                qty = lev_qty(lev)
+                qty = lev_qty(lev) * frac
                 remaining, spent, got = qty, 0.0, 0.0
                 for bpx, sz, *_ in levels:
                     bpx, sz = float(bpx), float(sz)
