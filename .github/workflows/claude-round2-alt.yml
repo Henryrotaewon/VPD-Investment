@@ -130,9 +130,33 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {pattern: 'tick_*', path: data}
       - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/tick_an.py data
+  tick2:
+    needs: plan
+    if: contains(needs.plan.outputs.what, 'more')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: {g: ["BCH LTC LINK AVAX", "AAVE FIL BNB TON", "DOT TRX CRV ORDI", "PNUT WIF BONK SHIB", "PENGU FARTCOIN MOODENG ENA", "ONDO TAO OP ARB", "APT TIA SEI LDO", "ETC XLM HBAR INJ", "RENDER VIRTUAL WLFI PUMP", "ASTER RIVER HOME KAITO", "IP S BERA LAYER", "ETHFI JUP PYTH EIGEN"]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m pip install -q numpy numba pyarrow; for c in ${{ matrix.g }}; do python3 claude_round2/research/alt/tick.py $c more_$c.npz || true; done; echo "k=$(echo '${{ matrix.g }}' | tr ' ' _)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with: {name: 'more_${{ env.k }}', path: 'more_*.npz', retention-days: 30}
+  tickan2:
+    needs: tick2
+    if: ${{ !cancelled() && needs.tick2.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'more_*', path: data}
+      - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/tick_an.py data more_
   spread:
     needs: plan
-    if: contains(needs.plan.outputs.what, 'short')
+    if: contains(needs.plan.outputs.what, 'spot1m')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -141,15 +165,24 @@ jobs:
         with: {name: spread3, path: spread3.json, retention-days: 30}
   spot1m:
     needs: plan
-    if: contains(needs.plan.outputs.what, 'short')
+    if: contains(needs.plan.outputs.what, 'spot1m')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 7
       matrix: {c: [BTC, ETH, XRP, SOL, DOGE, WLD, ADA, XLM, SUI, ENA, TRX, LINK, ONDO, NEAR]}
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -q numpy && python3 claude_round2/research/alt/spot1m.py ${{ matrix.c }} spot_${{ matrix.c }}.npz
       - uses: actions/upload-artifact@v4
         with: {name: 'spot_${{ matrix.c }}', path: 'spot_${{ matrix.c }}.npz', retention-days: 30}
+  spotan:
+    needs: [spot1m, spread]
+    if: ${{ !cancelled() && needs.spot1m.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {path: data}
+      - run: python3 -m pip install -q numpy numba && python3 claude_round2/research/alt/spot_an.py data

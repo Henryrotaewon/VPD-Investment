@@ -19,7 +19,7 @@ def trip(a, b, krw, lim):
         k = min(r, z * lim); got += k * p; r -= k
         if r <= 1e-12: break
     return None if r > 1e-9 else 1 - got / krw
-end = time.time() + float(os.environ.get("SEC", "1500"))
+end = time.time() + float(os.environ.get("SEC", "900"))
 while time.time() < end:
     t = time.time()
     for v in "bcx":
