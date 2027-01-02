@@ -37,7 +37,7 @@ def solid(path, text, mode="w"):
 class Bot:
     m, route_at = None, 0
 
-    def __init__(self, cfg, mk, out, dry=False, git=None, sleep=time.sleep, pool=None):
+    def __init__(self, cfg, mk, out, dry=False, git=None, sleep=time.sleep, pool=None, looker=None, looker_mk=None):
         self.cfg, self.mk, self.out, self.dry, self.git, self.sleep = cfg, mk, Path(out), dry, git, sleep
         self.p = S.params(cfg); self.out.mkdir(parents=True, exist_ok=True); self.round = cfg.get("round") or dict(id=0, name="예행")
         self.box, self.lines = {}, {}; self.recover(); f = self.out / "state.json"
@@ -53,6 +53,7 @@ class Bot:
         else:
             self.b, self.m = Book(cfg), None                      # 새 원장은 언제나 빈 계좌에서 시작한다. 다른 라운드의 폴더는 읽지 않는다
         c = cfg.get("clarify", {}); self.fixed, self.with_0730 = c.get("fx_fixed_60s"), c.get("mdd_include_0730")      # 추가 회람 ②③
+        self.looker, self.looker_mk, self.look_job, self.look_hour, self.rest = looker, looker_mk, None, None, time.sleep
         self.desk = Desk(mk, pool, cfg.get("own_limits"), c.get("fx_eval_next_candles", 0)) if self.fixed else None
         self.fx = self.m and self.m["fx"]; self.fx_min = None; self.pub = 0.0; self.sent = None; self.notes = []
         if self.desk and self.m:
@@ -661,6 +662,30 @@ class Bot:
             return True
         return now - self.route_at >= MIN and self.route(now)["ok"]
 
+    def scan_held(self, mk, hour, held):
+        """들고 있는 동안의 후보 표. 따로 도는 실에서 읽기만 하고, 장부와 상태를 건드리지 않는다."""
+        names = [n for n, v in mk.volumes() if v >= self.p["min_volume"] and n.split("-")[0] not in S.STABLE][:self.p["universe"]]; hours = {}
+        for n in dict.fromkeys(["BTC-USDT-SWAP", held] + names):
+            rows = mk.candles(n, "1H", limit=self.p["slow"] + 5)
+            if rows and rows[-1][0] == (hour - 1) * HOUR:
+                hours[n] = rows
+            self.rest(.2)
+        cands, btc = S.rank(hours, self.p); own = S.signal(hours[held], self.p)[0] if held in hours else None
+        return dict(time_kst=iso(mk.now()), holding=held, held_score=own and round(own, 2), coins=len(hours), btc_24h_pct=round((2.718281828459045 ** btc - 1) * 100, 2), others=[[n, round(z, 2)] for n, z, _ in cands if n != held][:5])
+
+    def watch(self, now):
+        """들고 있는 동안에도 매시 다른 코인의 점수를 기록한다. 기록만 하고 매매에는 쓰지 않는다. 정각 일이 끝난 3분 뒤에, 2초마다 도는 손절 점검과 따로 돈다. 실패하면 그 시간은 건너뛴다."""
+        job = self.look_job
+        if job and job.done():
+            self.look_job = None
+            try:
+                self.m["watch"] = job.result(); self.log("scans.jsonl", dict(self.m["watch"], dry_run=self.dry))
+            except Exception as e:
+                self.note(f"들고 있는 동안의 후보 기록을 건너뜀: {type(e).__name__}")
+        t, hour = self.m["trade"], now // HOUR
+        if self.p["watch"] and self.looker and t and not self.look_job and hour != self.look_hour and 3 * MIN <= now % HOUR < 50 * MIN:
+            self.look_hour = hour; self.look_job = self.looker.submit(self.scan_held, self.looker_mk, hour, t["sym"])
+
     def aside(self, f, now):
         """평가나 펀딩 조회가 끊겨도 손절과 청산 점검은 이어 간다."""
         try:
@@ -689,6 +714,7 @@ class Bot:
                     self.quick(self.mk.now())
         finally:
             self.aside(self.collect, self.mk.now())                  # 펀딩비 조회는 언제나 손절과 청산 점검 뒤에
+            self.watch(self.mk.now())
         if not m["trade"] or m.get("closed"):
             live = self.rate(); fx = (m["end_fx"] or live) if self.fixed else live
             if not self.b.s["pos"]:
@@ -727,7 +753,7 @@ class Bot:
         notes, self.notes = sorted(set(self.notes))[-10:], []; open_ = m.get("unconfirmed"); final = dict(final_confirmed=False, final_note=open_, last_observed_krw=m["equity"], last_observed_kst=iso(m["equity_at"])) if open_ else {}
         return dict(agent="claude", round=self.round["id"], round_name=self.round["name"], mode="paper", dry_run=self.dry, note="예행 기록이며 대회 성적이 아님" if self.dry else None, updated_at=iso(now), started_at=iso(m["started"]), ends_at=iso(m["end"]),
                     status=m["status"], goal_reached_kst=m["goal_at"] and iso(m["goal_at"]), start_krw=self.cfg["start_krw"], equity_krw=None if open_ else m["equity"], return_pct=None if open_ else round((m["equity"] / self.cfg["start_krw"] - 1) * 100, 2), **final, max_drawdown_pct=round(m["mdd"] * 100, 2), max_drawdown_live_pct=round(m["live_mdd"] * 100, 2), marks_waiting_fx=len(m["wait"]), funding_waiting=len(m["due"]),
-                    by_place_krw=m["by"], positions=pos, orders=m["orders"], ledger_lines=self.b.s["n"], ledger_hash=self.b.s["prev"], usdtkrw=m["fx"], last_scan=m["scan"], strategy=self.p, notes=notes)
+                    by_place_krw=m["by"], positions=pos, orders=m["orders"], ledger_lines=self.b.s["n"], ledger_hash=self.b.s["prev"], usdtkrw=m["fx"], last_scan=m["scan"], last_watch=m.get("watch"), strategy=self.p, notes=notes)
 
     def loop(self, seconds, stop_file=None):
         stop = time.time() + seconds; bad = 0; asked = None
@@ -783,7 +809,7 @@ def main():
         cfg = dict(cfg, funding_in=dict(cfg["funding_in"], minutes=a.lock))
     elif a.drill:
         cfg = dict(cfg, funding_in=dict(cfg["funding_in"], minutes=.2))        # 예행에서는 전송 잠금을 12초로 줄여 시험한다
-    bot = Bot(cfg, mk, a.out, dry, a.git, sleep=time.sleep, pool=ThreadPoolExecutor(1))
+    bot = Bot(cfg, mk, a.out, dry, a.git, sleep=time.sleep, pool=ThreadPoolExecutor(1), looker=ThreadPoolExecutor(1), looker_mk=type(mk)())
     if bot.m is None:
         bot.start(ms(cfg["start_kst"]) if r else now, ms(cfg["end_kst"]) if r else now + a.seconds * 1000 + (0 if a.drill else 7 * 86_400_000))
     if a.drill:

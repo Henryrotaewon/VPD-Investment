@@ -7,7 +7,8 @@ DEFAULT = dict(name="r2-v1", fast=24, slow=72, min_score=1.5, btc_filter=True, u
                reinvest_below=0.75, entry_band=0.001, exit_band=0.002, entry_seconds=90, max_impact=0.005,
                ease_after_h=0, ease_score=0.0, free_after_h=0,                                                                        # 오래 현금이면 문턱 낮추기. 0이면 끔
                guard=None, guard_goal=1.02,                                                                                           # 지키는 2안. [[원금의 배수, 남은 시간], ...]. None이면 끔
-               quick=False, quick_after_h=24, quick_size=0.5, quick_hold_min=15, quick_stop=3.0, quick_volume=3.0)                    # 예비용 초단타. quick 하나로 켜고 끔
+               quick=False, quick_after_h=24, quick_size=0.5, quick_hold_min=15, quick_stop=3.0, quick_volume=3.0,                   # 예비용 초단타. quick 하나로 켜고 끔
+               watch=False)                                                                                                           # 들고 있는 동안에도 매시 다른 코인의 점수를 기록. 매매에는 쓰지 않음
 
 
 def params(settings):
