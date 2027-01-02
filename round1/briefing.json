@@ -5,21 +5,21 @@
  "mode": "paper",
  "dry_run": false,
  "note": null,
- "updated_at": "2027-01-02T08:55:06.645+09:00",
+ "updated_at": "2027-01-02T09:05:08.497+09:00",
  "started_at": "2027-01-01T09:00:00.000+09:00",
  "ends_at": "2027-01-08T09:00:00.000+09:00",
  "status": "running",
  "goal_reached_kst": null,
  "start_krw": 5000000,
- "equity_krw": 7463189,
- "return_pct": 49.26,
+ "equity_krw": 7769030,
+ "return_pct": 55.38,
  "max_drawdown_pct": 8.54,
  "max_drawdown_live_pct": 16.4,
  "marks_waiting_fx": 0,
  "funding_waiting": 0,
  "by_place_krw": {
   "upbit": 0,
-  "binance": 7463189
+  "binance": 7769030
  },
  "positions": [
   {
@@ -29,13 +29,13 @@
    "side": "short",
    "qty": -136197.0,
    "entry": 0.23006848234542618,
-   "price": 0.2159,
-   "notional_usdt": 29404.93,
+   "price": 0.2142,
+   "notional_usdt": 29173.4,
    "leverage": 6.15,
    "exchange_max_leverage": 50.0,
    "position_tier": 1,
    "maintenance_margin_rate": 0.0065,
-   "liquidation_price": 0.2551489993458002,
+   "liquidation_price": 0.2550701396811268,
    "stop": 0.23211934386780653,
    "take_profit": null,
    "profit_taken": false,
@@ -43,32 +43,32 @@
   }
  ],
  "orders": 1,
- "ledger_lines": 15,
- "ledger_hash": "0862ce69e5f67949a8a9724f9f7f51b23d27ecc0866724f39158623595b88c6a",
+ "ledger_lines": 16,
+ "ledger_hash": "6b954f676a78927ffb0ffd0b49c910359bf01c41bc9e372b56837bdb4ba38c23",
  "usdtkrw": {
-  "rate": 1358.0,
+  "rate": 1359.0,
   "source": "upbit KRW-USDT 1분봉 종가",
   "used": "원래 분봉",
-  "fixed_close_kst": "2027-01-02T08:55:00.000+09:00",
-  "candle_start_kst": "2027-01-02T08:54:00.000+09:00",
-  "candle_close_kst": "2027-01-02T08:55:00.000+09:00",
-  "received_kst": "2027-01-02T08:55:02.886+09:00",
-  "received_ms": 1798847702886,
+  "fixed_close_kst": "2027-01-02T09:05:00.000+09:00",
+  "candle_start_kst": "2027-01-02T09:04:00.000+09:00",
+  "candle_close_kst": "2027-01-02T09:05:00.000+09:00",
+  "received_kst": "2027-01-02T09:05:02.680+09:00",
+  "received_ms": 1798848302680,
   "raw": {
    "market": "KRW-USDT",
-   "candle_date_time_utc": "2027-01-01T23:54:00",
-   "candle_date_time_kst": "2027-01-02T08:54:00",
-   "opening_price": 1358.0,
-   "high_price": 1358.0,
+   "candle_date_time_utc": "2027-01-02T00:04:00",
+   "candle_date_time_kst": "2027-01-02T09:04:00",
+   "opening_price": 1357.0,
+   "high_price": 1359.0,
    "low_price": 1357.0,
-   "trade_price": 1358.0,
-   "timestamp": 1798847697144,
-   "candle_acc_trade_price": 37460233.02043064,
-   "candle_acc_trade_volume": 27587.48662528,
+   "trade_price": 1359.0,
+   "timestamp": 1798848298977,
+   "candle_acc_trade_price": 93748188.59306604,
+   "candle_acc_trade_volume": 69000.30846445,
    "unit": 1
   },
   "status": "확정",
-  "basis_kst": "2027-01-02T08:55:06.929+09:00"
+  "basis_kst": "2027-01-02T09:05:08.823+09:00"
  },
  "last_scan": {
   "time_kst": "2027-01-01T21:00:10.854+09:00",
@@ -184,5 +184,7 @@
   "quick_stop": 3.0,
   "quick_volume": 3.0
  },
- "notes": []
+ "notes": [
+  "WLD-USDT-SWAP 2027-01-02T09:00 정산 시각의 표시가격 봉을 기다림"
+ ]
 }
