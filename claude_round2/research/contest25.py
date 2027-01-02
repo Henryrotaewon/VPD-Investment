@@ -58,7 +58,7 @@ def sw(b0, b1, w, pos, i, s, p, st0, le, lx, back, X, S, TS, O, H, L, C, Q24, DV
             if j >= 0 and abs(y) >= th and np.isfinite(O[b, j]):
                 s = 1. if y > 0 else -1.; st = min(.18, max(.01, DV[h, j] * 1.5 * SM)); want = risk / (st + .004)
                 for _ in range(4): ml, mm = tier2(TI, j, want * w * W0 / O[b, j], want * w * W0); want = min(want, ml)
-                if want >= 1:
+                if want >= .05:
                     vol = Q24[h, j]; n = w / (1 / want + FEE); e = O[b, j] * (1 + s * cm * slip(n * W0, vol)); q = s * n / e; w -= n * FEE; best = O[b, j]; en = best; stop = st; i = j; lmax = want; n1 += 1; be = b; tg = X[8] if X[8] > 0 else X[7] * PM[h, j]
         if q == 0: continue
         last = b; s = 1. if q > 0 else -1.; o = O[b, i]; c = C[b, i]
