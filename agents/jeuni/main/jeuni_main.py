@@ -1123,6 +1123,8 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
+    if st.get("strategy_version") in ("aggressive-v14", "aggressive-v15"):
+        st["breakthrough_done"] = True
     if st.get("strategy_version") != "aggressive-v15":
         st["strategy_version"] = "aggressive-v15"
         log_event({"type": "strategy_change", "version": "aggressive-v15",
