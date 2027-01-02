@@ -45,7 +45,7 @@ INV_BUY_FRACTION = {"upbit": 0.60, "okx": 0.60, "binance_spot": 0.50,
                     "gate": 0.30, "bithumb": 0.20}
 INV_ASSETS = ["BTC", "ETH", "XRP", "SOL", "DOGE"]  # 시작 시 호가 확인 후 조정
 LEV_MAX = 20.0               # 자체 위험한도 (거래소 허용 최대 이내)
-LEV_MARGIN_BUDGET = 0.50     # 평가금액 대비 증거금 상한 (공격안 v2)
+LEV_MARGIN_BUDGET = 0.80     # 평가금액 대비 증거금 상한 (공격안 v2)
 
 
 def now():
@@ -882,7 +882,7 @@ def maybe_open_lev(st, eq, fx):
             continue
         if best is None or abs(chg) > abs(best[1]):
             best = (asset, chg)
-    if not best or abs(best[1]) < 0.015:
+    if not best or abs(best[1]) < 0.010:
         return
     asset, chg = best
     if st["cash"]["okx"] < 200_000:
@@ -894,7 +894,7 @@ def maybe_open_lev(st, eq, fx):
                               "free_cash_for_futures", fx, fill_eval=False)
                 except Exception:
                     pass
-    margin = min(eq * LEV_MARGIN_BUDGET, st["cash"]["okx"] * 0.80)
+    margin = min(eq * LEV_MARGIN_BUDGET, st["cash"]["okx"] * 0.95)
     if margin < 100_000:
         return
     try:
@@ -1123,9 +1123,9 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v13":
-        st["strategy_version"] = "aggressive-v13"
-        log_event({"type": "strategy_change", "version": "aggressive-v13",
+    if st.get("strategy_version") != "aggressive-v14":
+        st["strategy_version"] = "aggressive-v14"
+        log_event({"type": "strategy_change", "version": "aggressive-v14",
                    "reason": "alt arbitrage with inventory replenishment",
                    "changes": {"arb_assets": ARB_ASSETS,
                                "alt_inventory": ALT_INVENTORY,
@@ -1134,6 +1134,14 @@ def step(st):
                                "arb_max_fills_per_step": 50,
                                "arb_scan_cycles": 5}})
         st["spot_only"] = False
+        for venue in ("upbit", "bithumb"):
+            for asset in INV_ASSETS:
+                qty = st["coins"][venue].get(asset, 0.0) * 0.5
+                if qty > 0:
+                    try:
+                        spot_sell(st, venue, asset, qty, "breakthrough_free_cash", fx, fill_eval=False)
+                    except Exception:
+                        pass
         for venue, assets in ALT_INVENTORY.items():
             for asset in assets:
                 if st["coins"][venue].get(asset, 0.0) <= 0:
