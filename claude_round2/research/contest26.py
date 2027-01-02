@@ -16,6 +16,6 @@ for ti, w0, hrs in (("[1] 라운드 처음부터", W[1]["START"], 168), ("[2] �
         print(f"\n{ti}{'' if cm else ', 비용이 하나도 없다면'}\n  칸: 1천만% 탈락% 시작보다 줄어듦% 중간값 평균(배) | 거래 수", flush=True); base = None; good = []
         for nm, r, X in RR:
             x = run(starts, w0, hrs, np.array(tuple(X) + (0,) * (14 - len(X)), float), P0, TS, O, H, L, C, q24, DV, TI, r, cm, PM, BT); w = x[:, 0]; g = (w >= 2 - 1e-9) * 1.; base = g if base is None else base; d = g - base
-            c = lambda m: "%4.1f %4.1f %4.1f %.2f %.2f" % (g[m].mean() * 100, (w[m] < .05).mean() * 100, (w[m] < w0).mean() * 100, np.median(w[m]), w[m].mean()); e = [(d[m].mean() * 100, bse(d, ts, m)) for m in (A, B)]; good += [nm] * (e[0][0] > 2 * e[0][1] and e[1][0] > 2 * e[1][1])
+            c = lambda m: "%4.1f %4.1f %4.1f %.2f %.2f" % (g[m].mean() * 100, (w[m] < .05).mean() * 100, (w[m] < w0).mean() * 100, np.median(w[m]), w[m].mean()); e = [(d[m].mean() * 100, bse(d, ts, m)) for m in (A, B)]; good += [nm] * int(e[0][0] > 2 * e[0][1] and e[1][0] > 2 * e[1][1])
             print(f"  {nm:40s} | 앞 {c(A)} | 뒤 {c(B)} | {x[:, 1].mean():4.1f} | 1천만 " + " ".join("%+5.1f±%.1f" % z for z in e), flush=True)
         print("  두 기간 모두 오차의 두 배 넘게 오른 것:", good, flush=True)
