@@ -1,14 +1,14 @@
-# ⚔️ Jene 본선 1라운드 브리핑 — 2027-01-02T15:08:12+09:00
+# ⚔️ Jene 본선 1라운드 브리핑 — 2027-01-02T15:38:21+09:00
 
-**누적수익률 -5.49% · 평가금액 4,725,481원 (시작 5,000,000원)**
+**누적수익률 -5.50% · 평가금액 4,724,832원 (시작 5,000,000원)**
 
-- MDD -5.52% · 현재 낙폭 -5.49% · 최고 평가 5,000,000원
+- MDD -5.52% · 현재 낙폭 -5.50% · 최고 평가 5,000,000원
 - MDD 기준: 공식(FINAL) 스냅샷·FINAL 정산과 잠정(PROVISIONAL)·구버전 보류(PENDING_HOLD) 평가금액을 모두 포함(주최자 확정 2026-12-30 00:16 KST) · 2026-12-30 12:51 KST 변경: 잠정은 보류 없이 원래 분봉 → 이어지는 5개 → 업비트 기록의 앞선 분봉으로 확정 · 잠정/미정산 0건은 원장에 잠정 표시를 유지한 채 아래에 명시 공개(순위용 MDD 포함)
-- BTC 국면 BEAR (24h -0.84%, 3일 -5.04%, 20일선 대비 -0.31%)
-- USDT/KRW 1359.0 (upbit_krw_usdt_1m_close, 봉 2027-01-02T15:07:00+09:00, 상태 FINAL, 수신 1798870093034)
+- BTC 국면 BEAR (24h -0.91%, 3일 -5.11%, 20일선 대비 -0.39%)
+- USDT/KRW 1359.0 (upbit_krw_usdt_1m_close, 봉 2027-01-02T15:37:00+09:00, 상태 FINAL, 수신 1798871901497)
 - 원장 83줄 · 누적 수수료 7,116원 · 추가 비용 8,017원
-- 상태 ACTIVE · 실행 63회 · 이익락 None
-- 수급(v1.6 whale_flow): 기록 12종목 · 분배차단 3 [TAO, TRUMP, SOL] · 롱과열차단 0 · 매집신호(shadow) 1 [BTC]
+- 상태 ACTIVE · 실행 64회 · 이익락 None
+- 수급(v1.6 whale_flow): 기록 12종목 · 분배차단 2 [TAO, BTC] · 롱과열차단 0 · 매집신호(shadow) 2 [DOGE, WLD]
 
 ## 거래소별 잔고
 - upbit: KRW 1,131,394.76 · USDT 0.0000 · 코인 —
@@ -20,7 +20,7 @@
 - 없음
 
 ## 선물 포지션
-- short DOGE-USDT-SWAP 23.89계약(ctVal 1000.0) · 진입 0.04373 · 표시 0.04377 · 배율 2.0x(한도 50.0, 확인 1798862878170) · mmr 0.0065 · 청산가 0.0651390268 · 펀딩누계 +0.000000 USDT · 손절 0.04526055
+- short DOGE-USDT-SWAP 23.89계약(ctVal 1000.0) · 진입 0.04373 · 표시 0.04379 · 배율 2.0x(한도 50.0, 확인 1798862878170) · mmr 0.0065 · 청산가 0.0651390268 · 펀딩누계 +0.000000 USDT · 손절 0.04526055
 
 ## 최근 스냅샷(원장 마지막 5줄)
 - seq 79 2027-01-02T13:07:58+09:00 trade swap_open DOGE-USDT-SWAP BEAR_SHORT_ENTRY
@@ -33,14 +33,14 @@
 | 종목 | 점수 | 통과 | 사유 |
 | --- | ---: | --- | --- |
 | KAVA | 75.2 | — | CHG24_HIGH |
-| AVNT | 61.5 | — | WPI5_LOW |
-| DATA | 52.6 | — | SCORE_LOW |
-| ORBS | 51.5 | — | WPI5_LOW |
-| CTC | 50.9 | — | WPI5_LOW |
-| TAO | 49.5 | — | SCORE_LOW,WHALE_DISTRIBUTION |
+| CTC | 56.3 | — | WPI5_LOW |
+| AVNT | 56.2 | — | CHG24_HIGH,WPI5_LOW |
+| ORBS | 50.9 | — | WPI5_LOW |
+| TAO | 49.7 | — | SCORE_LOW,WHALE_DISTRIBUTION |
+| DATA | 49.7 | — | SCORE_LOW |
 | ON | 48.3 | — | WPI5_LOW |
-| RITUAL | 45.7 | — | SCORE_LOW |
-| CVC | 45.2 | — | WPI5_LOW |
-| 0G | 45.1 | — | SPREAD_WIDE |
-| WAVES | 43.8 | — | WPI5_LOW |
-| TRX | 40.8 | — | SCORE_LOW |
+| 0G | 47.6 | — | SPREAD_WIDE |
+| RITUAL | 44.5 | — | SCORE_LOW |
+| ATH | 42.2 | — | WPI5_LOW |
+| TRX | 40.9 | — | SCORE_LOW |
+| CVC | 40.5 | — | WPI5_LOW |
