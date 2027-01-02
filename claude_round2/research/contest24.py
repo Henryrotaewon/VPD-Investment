@@ -78,7 +78,7 @@ def week(h0, hrs, w, mode, a, T, fb, sm, sa, sT, sx, risk, cm, mk, dl, S, O, H, 
             f = 0.; fee = FEE
             if s * (lo - wx) <= 0: f = (min(wx, o) if s > 0 else max(wx, o)) * (1 - s * (2 * sl + .0005 * cm))
             elif s * (hi * (1 - s * sl) - wl) >= 0: f = wl
-            elif b - wt >= sT or b == b1 - 1: f = c * (1 - s * sl)
+            elif b - wt >= sT or b == b1 - 1: f = c * (1 - s * (2 * sl + .0005 * cm))
             if f > 0:
                 w += q * (f - e) - abs(q) * f * FEE; q = 0.; wt = -1
                 if w < .003: return 0., n1, n2
@@ -88,7 +88,11 @@ def week(h0, hrs, w, mode, a, T, fb, sm, sa, sT, sx, risk, cm, mk, dl, S, O, H, 
             if sm == 0:
                 f = x * (1 - s * (2 * sl + .0005 * cm)); w += q * (f - e) - abs(q) * f * FEE; q = 0.
                 if w < .003: return 0., n1, n2
-            else: wt = b; wl = x + s * (sa * TK[i] if sa > 0 else -sa * x); wx = x * (1 - s * sx)
+            else:
+                wt = b; wl = x + s * (sa * TK[i] if sa > 0 else -sa * x); wx = x * (1 - s * sx)
+                if s * (lo - wx) <= 0:                                                     # 손절선에 닿은 봉 안에서 이미 더 밀림
+                    f = wx * (1 - s * (2 * sl + .0005 * cm)); w += q * (f - e) - abs(q) * f * FEE; q = 0.; wt = -1
+                    if w < .003: return 0., n1, n2
             continue
         g = ((2. - w) / q + e) / (1 - s * FEE) / (1 - s * sl)
         if g > 0 and s * (hi - g) >= 0: return 2., n1, n2
@@ -117,7 +121,7 @@ def one24(mode=0, a=0., T=12, fb=1, sm=0, sa=0., sT=1, sx=.01, cm=1., mk=0, S=No
 PL = [(f"{k}틱", 1, k) for k in (1, 2, 3, 5)] + [(f"{x:.1%}", 2, x) for x in (.001, .0025, .005, .01, .02)] + [(f"20이평 {n}", 3, k) for n, k in (("5분봉", 1), ("15분봉", 3), ("1시간봉", 12))] + [("두꺼운 매물대 아래", 4, 0)]
 TM = [("5분", 1), ("15분", 3), ("1시간", 12), ("4시간", 48)]
 E0 = [("지금 (바로 시장가)", {})]; EN = E0 + [(f"{nm}, {t} 뒤 {'시장가' if fb else '포기'}", dict(mode=m, a=a, T=T, fb=fb)) for nm, m, a in PL for t, T in TM for fb in (1, 0)]
-ST = E0 + [(f"손절 {nm} 위, {t} 대기, {x:.1%} 더 밀리면 시장가", dict(sm=1, sa=a, sT=T, sx=x)) for nm, a in (("1틱", 1), ("3틱", 3), ("0.3%", -.003), ("1%", -.01)) for t, T in (("5분", 1), ("30분", 6), ("2시간", 24)) for x in (.005, .02)]
+ST = E0 + [("손절 5분 늦게 시장가 (기준)", dict(sm=1, sa=-9., sT=1, sx=.9))] + [(f"손절 {nm} 위, {t} 대기, {x:.1%} 더 밀리면 시장가", dict(sm=1, sa=a, sT=T, sx=x)) for nm, a in (("1틱", 1), ("3틱", 3), ("0.3%", -.003), ("1%", -.01)) for t, T in (("5분", 1), ("30분", 6), ("2시간", 24)) for x in (.005, .02)]
 def table(title, runs, **q):
     print(f"\n{title}\n  칸: 1천만% 탈락% 중간값 평균(배) | 건 것 중 그 값에 산 비율. 차이는 지금과 같은 시작점끼리 %p", flush=True); base = None; out = []
     for nm, kw in runs:
@@ -131,8 +135,8 @@ h_ = np.arange(1452, N - 600, 12); j_ = P0[h_, 0].astype(int); y_ = P0[h_, 1]; m
 print(f"\n[놓친 거래] 신호 {len(h_)}번, 뒤 24시간 평균 움직임 {r_.mean():+.2f}%. 칸: 그 값이 온 비율 | 온 것의 24시간 (신호가 기준) | 안 온 것의 24시간 | 온 것을 그 값에 샀을 때 | 모두 바로 샀을 때")
 for nm, m, a in PL:
     lm = np.array([spot(b, j, s, p, m, float(a), C, QV, TK) for b, j, s, p in zip(h_, j_, s_, p_)])
-    for t, T in TM[:3]:
-        ex = np.array([np.nanmin(s * np.array([L[x, j] if s > 0 else H[x, j] for x in range(b, b + T)])) for b, j, s in zip(h_, j_, s_)]); g = lm > 0; hit = g & (ex <= s_ * lm * (1 - s_ * 6e-4)); ms = g & ~hit; gain = s_ * (C[h_ + 287, j_] / np.where(g, lm, 1) - 1) * 100
+    for t, T_ in TM[:3]:
+        ex = np.array([np.nanmin(s * np.array([L[x, j] if s > 0 else H[x, j] for x in range(b, b + T_)])) for b, j, s in zip(h_, j_, s_)]); g = lm > 0; hit = g & (ex <= s_ * lm * (1 - s_ * 6e-4)); ms = g & ~hit; gain = s_ * (C[h_ + 287, j_] / np.where(g, lm, 1) - 1) * 100
         print(f"  {nm:14s} {t:4s} | {hit.sum() / max(g.sum(), 1) * 100:3.0f}% | {r_[hit].mean():+5.2f}% | {r_[ms].mean():+5.2f}% | {gain[hit].mean():+5.2f}% | {r_[g].mean() - .06:+5.2f}%", flush=True)
 print("\n시험한 설정", len(EN) - 1, "+ 손절", len(ST) - 1); o1 = table("[1] 살 때 기다리기", EN); o2 = table("[2] 손절할 때 기다리기", ST)
 top = E0 + [(z[5], z[6]) for z in sorted(o1[1:], key=lambda z: -z[1])[:6]] + [(nm, kw) for nm, kw in EN[1:] if nm in ("1틱, 5분 뒤 시장가", "3틱, 15분 뒤 시장가", "0.2%, 15분 뒤 시장가")]; print("\n앞 기간에서 가장 높은 것:", top[1][0])
