@@ -453,3 +453,38 @@
 {"ts": "2027-01-02T11:53:36.299652+09:00", "event_id": "d503864d2cf047fc8bee91c518ce8a82", "type": "fx_eval", "rate": 1358.0, "source": "original"}
 {"ts": "2027-01-02T12:00:07.723133+09:00", "event_id": "e6b11dff04d54adab71f9fabaf71e076", "type": "fx_eval", "rate": 1357.0, "source": "original"}
 {"ts": "2027-01-02T12:00:11.290292+09:00", "event_id": "4c5ef6c140b14e538ab58766896016c3", "type": "equity_snapshot", "kind": "hourly", "equity": 4809083.021081117, "mdd_pct": 3.9172747113871207, "fx_usdt_krw": 1357.0, "peak_equity": 5000000.0, "drawdown_pct": 3.81833957837766}
+{"ts": "2027-01-02T12:01:43.955533+09:00", "event_id": "39ef1ed921e0497784877e069d8d415e", "type": "fx_eval", "rate": 1358.0, "source": "original"}
+{"ts": "2027-01-02T12:11:53.743247+09:00", "event_id": "7305c111f71a4f2f9fc888a77cb5cc02", "type": "fx_eval", "rate": 1357.0, "source": "original"}
+{"ts": "2027-01-02T12:21:40.265641+09:00", "event_id": "1cbe415d5def4abeb5179b037263e5dd", "type": "fx_eval", "rate": 1357.0, "source": "original"}
+{"ts": "2027-01-02T12:31:47.137707+09:00", "event_id": "25ac0cb5cdd34be99ea5b31a1bf27740", "type": "fx_eval", "rate": 1357.0, "source": "original"}
+{"ts": "2027-01-02T12:41:41.597663+09:00", "event_id": "a31dab570fd2478c830dae7c34388f54", "type": "fx_eval", "rate": 1356.0, "source": "original"}
+{"ts": "2027-01-02T12:51:41.258565+09:00", "event_id": "12a934c29ff34040955042916f43a840", "type": "fx_eval", "rate": 1357.0, "source": "original"}
+{"ts": "2027-01-02T13:00:13.192130+09:00", "event_id": "2cc515539166414b96a101a5cf275c42", "type": "fx_eval", "rate": 1357.0, "source": "original"}
+{"ts": "2027-01-02T13:00:28.031206+09:00", "event_id": "4957334baee64927bd803a770f5ccd59", "type": "equity_snapshot", "kind": "hourly", "equity": 4768819.973591301, "mdd_pct": 4.623600528173987, "fx_usdt_krw": 1357.0, "peak_equity": 5000000.0, "drawdown_pct": 4.623600528173987}
+{"ts": "2027-01-02T13:03:57.945787+09:00", "event_id": "5f0a0aec04474c40a8ffd0ae5ee41adf", "type": "fx_eval", "rate": 1357.0, "source": "original"}
+{"ts": "2027-01-02T13:11:47.892783+09:00", "event_id": "65e5d01bbd7f42d693e9819449edb193", "type": "fx_eval", "rate": 1358.0, "source": "original"}
+{"ts": "2027-01-02T13:23:23.232317+09:00", "event_id": "e1d6e5e2eaad491eb4b756723e767bec", "type": "fx_eval", "rate": 1358.0, "source": "original"}
+{"ts": "2027-01-02T13:33:13.604663+09:00", "event_id": "c2e472846d6a41bc927f726a209014c6", "type": "fx_eval", "rate": 1357.0, "source": "original"}
+{"ts": "2027-01-02T13:43:06.269601+09:00", "event_id": "d8ab33387f2c4393823544bd6c634e0f", "type": "fx_eval", "rate": 1358.0, "source": "original"}
+{"ts": "2027-01-02T13:51:41.904212+09:00", "event_id": "ed07ef613aa0433daef2a64cbc50e2e0", "type": "fx_eval", "rate": 1357.0, "source": "original"}
+{"ts": "2027-01-02T14:00:22.038130+09:00", "event_id": "e6ef166a24c742ba9a0ec78fd0547032", "type": "fx_eval", "rate": 1358.0, "source": "original"}
+{"ts": "2027-01-02T14:00:37.375187+09:00", "event_id": "e71554afa3fe446a84e0b7137bfd91b2", "type": "equity_snapshot", "kind": "hourly", "equity": 4780203.856515026, "mdd_pct": 4.623600528173987, "fx_usdt_krw": 1358.0, "peak_equity": 5000000.0, "drawdown_pct": 4.395922869699485}
+{"ts": "2027-01-02T14:04:10.268892+09:00", "event_id": "7b46dd7babe64396ab5eff16e7a4ef5c", "type": "fx_eval", "rate": 1358.0, "source": "original"}
+{"ts": "2027-01-02T14:11:44.527042+09:00", "event_id": "71ad0e7a8284464fb0ef18b9c007f9b4", "type": "fx_eval", "rate": 1357.0, "source": "original"}
+{"ts": "2027-01-02T14:21:39.621267+09:00", "event_id": "f8253483ebd34df68af2f71c07f97e20", "type": "fx_eval", "rate": 1358.0, "source": "original"}
+{"ts": "2027-01-02T14:33:22.904204+09:00", "event_id": "5302bbf0e87742cc922039e63a296f89", "type": "fx_eval", "rate": 1358.0, "source": "original"}
+{"ts": "2027-01-02T14:41:45.174794+09:00", "event_id": "1ee07df79cb0470e8d7c24f880badf15", "type": "fx_eval", "rate": 1359.0, "source": "original"}
+{"ts": "2027-01-02T14:51:55.418203+09:00", "event_id": "9450bd7b291345cda4b0ed96a1a8af36", "type": "fx_eval", "rate": 1359.0, "source": "original"}
+{"ts": "2027-01-02T15:00:09.401565+09:00", "event_id": "02faf6324ea74595b43dee757f440e33", "type": "fx_eval", "rate": 1359.0, "source": "original"}
+{"ts": "2027-01-02T15:00:27.003651+09:00", "event_id": "7fca68673b2242afa74748fc3b4fccb9", "type": "equity_snapshot", "kind": "hourly", "equity": 4781683.872075317, "mdd_pct": 4.623600528173987, "fx_usdt_krw": 1359.0, "peak_equity": 5000000.0, "drawdown_pct": 4.366322558493652}
+{"ts": "2027-01-02T15:04:00.354063+09:00", "event_id": "95ad2cde9b774c9c83248aa421211579", "type": "fx_eval", "rate": 1359.0, "source": "original"}
+{"ts": "2027-01-02T15:11:39.492826+09:00", "event_id": "a680a00199ab4867a087c63a561dc93f", "type": "fx_eval", "rate": 1359.0, "source": "original"}
+{"ts": "2027-01-02T15:21:56.296524+09:00", "event_id": "7e795244af8548f48e63df93a0aa0dc1", "type": "fx_eval", "rate": 1359.0, "source": "original"}
+{"ts": "2027-01-02T15:31:43.007690+09:00", "event_id": "72f85ac8450f448db5f11775cbffe67e", "type": "fx_eval", "rate": 1358.0, "source": "original"}
+{"ts": "2027-01-02T15:41:48.492792+09:00", "event_id": "b7c32d1b792b481e96887c8111c7a960", "type": "fx_eval", "rate": 1360.0, "source": "original"}
+{"ts": "2027-01-02T15:51:38.613791+09:00", "event_id": "b7daf791b2fe4668995f48938bb03faf", "type": "fx_eval", "rate": 1358.0, "source": "original"}
+{"ts": "2027-01-02T16:00:07.603198+09:00", "event_id": "63de77cc12744ead95921e692bd097bb", "type": "fx_eval", "rate": 1359.0, "source": "original"}
+{"ts": "2027-01-02T16:00:15.043498+09:00", "event_id": "21200784074648558c1039824d109132", "type": "equity_snapshot", "kind": "hourly", "equity": 4788836.02230282, "mdd_pct": 4.623600528173987, "fx_usdt_krw": 1359.0, "peak_equity": 5000000.0, "drawdown_pct": 4.223279553943593}
+{"ts": "2027-01-02T16:03:14.188831+09:00", "event_id": "3445093066604ed9b346c16edf0118e0", "type": "fx_eval", "rate": 1359.0, "source": "original"}
+{"ts": "2027-01-02T16:13:50.940799+09:00", "event_id": "620738d177d447bca2e539f3f9fcdc2b", "type": "fx_eval", "rate": 1359.0, "source": "original"}
+{"ts": "2027-01-02T16:23:20.810921+09:00", "event_id": "9ecfc63aec0b4561b940561fc05a02a7", "type": "fx_eval", "rate": 1358.0, "source": "original"}
