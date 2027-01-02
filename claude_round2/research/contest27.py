@@ -13,13 +13,13 @@ R("        h = b // 12 - 1; fj = -1\n", "        h = b // 12 - 1; fj = -1; left 
 R("n1 += 1; be = b;", "n1 += 1; first = False; FL = X[15] if w > X[15] * 1.1 else 0.; be = b;")
 R("want = risk / (st + .004)", "want = (X[16] if X[16] > 0 else risk) / (st + .004)")
 R("        if hs:\n", "        if hs and X[17] > 0 and first:\n            f = (min(line, o) if s > 0 else max(line, o)) * (1 - s * (2 * sl + .0005 * cm)); return max(w + q * (f - e) - abs(q) * f * FEE, 0.), n1, n2 + 1\n        if hs:\n")
-R("        if s * (c - line) <= 0:", "        if s * (c - line) <= 0 and X[17] > 0 and first: f = c * (1 - s * sl); return max(w + q * (f - e) - abs(q) * f * FEE, 0.), n1, n2 + 1\n        if s * (c - line) <= 0:")
 R("liq = (q * e - w)", "fp = e + (FL + abs(q) * o * (FEE + sl) - w) / q if FL > 0 else 0.; line = (max(line, fp) if s > 0 else min(line, fp)) if FL > 0 else line; liq = (q * e - w)")
 R("        line = (en if fix else best) * (1 - s * stop)\n        if s * (c - line) <= 0:", """        line = (en if fix else best) * (1 - s * stop)
         if not first:
             v = w + q * (c - e) - abs(q) * c * (FEE + sl)
             if v >= 1.018 and left <= np.interp(v, GX, GH): return v, n1, n2
         if s * (c - line) <= 0:""")
+R("        if s * (c - line) <= 0:", "        if s * (c - line) <= 0 and X[17] > 0 and first: f = c * (1 - s * sl); return max(w + q * (f - e) - abs(q) * f * FEE, 0.), n1, n2 + 1\n        if s * (c - line) <= 0:")
 R("GN = .92; ZR", "GN = .588; GX = np.array([.3, .4, .5, .6, .7, .8, .9, 1., 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.8, 2.]); GH = np.array([168, 88, 53, 37, 30, 23, 18, 14, 10, 7.5, 5.5, 3.8, 3, 2, 1, 0.]); ZR")
 exec(compile(s, "contest25", "exec")); PM = np.ones((DV.shape[0], C.shape[1])); BT = np.zeros((4, 45))
 @njit
