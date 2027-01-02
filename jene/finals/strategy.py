@@ -1673,3 +1673,87 @@ def apply_whale_flow_layer(rows: list[dict], md, cfg: dict, now_ms: int, state: 
 
     summary["n_coins"] = len(summary["coins"])
     return summary
+
+
+# --------------------------------------------------------------------------
+# 전략 v1.8 (2027-01-02): 국면별 수익보호 잠금 profit_lock_by_regime — 백테스트 정제안 D
+# --------------------------------------------------------------------------
+# 근거: /workspace/scratch/regime-profit-lock-test/REPORT.md
+#   같은 진입 57건 paired 비교 +73.4bp (t 2.20, p 0.032) · 포트폴리오 +2.03% / MDD −9.02%
+#   (현행 −1.49% / −12.08%). D안: BULL 8.0→2.0 유지 · NEUTRAL 4.0→2.0 · BEAR 5.0→2.0 ·
+#   트레일 14%/8% 유지. 원안 A·B·C 는 보류/비추천.
+# 적용 원칙: 이미 보유 중인 포지션(KRW-DATA 등, profit_lock_* 키 없음)에는 소급하지 않고
+#   다음 신규 진입부터 적용한다. 신규 진입은 _enter_spots 가 포지션에 진입 시점의
+#   profit_lock_trigger_pct·profit_lock_floor_pct·entry_regime 을 저장하고, 여기서 그 값을
+#   우선 읽는다. enabled=false(롤백)이면 저장값과 무관하게 전 국면이 기존 8.0→2.0 으로 돌아간다.
+#   기존 risk.profit_lock_trigger_pct(8.0)·profit_lock_floor_pct(2.0)·trail_* 값은 그대로 둔다.
+# 선물(OKX) 청산 로직은 건드리지 않는다(update_perp_risk·plan_perp_exit 그대로).
+
+def profit_lock_params(cfg: dict | None, regime: str | None) -> tuple[float, float]:
+    """신규 현물 진입의 (수익보호 트리거 %, 하한 %) — v1.8 국면별 표.
+
+    profit_lock_by_regime.enabled 가 false 거나 해당 국면 항목이 없으면 기존
+    risk.profit_lock_trigger_pct / profit_lock_floor_pct (8.0 / 2.0)를 돌려준다.
+    """
+    rk = (cfg or {}).get("risk") or {}
+    d_trig = float(rk.get("profit_lock_trigger_pct", 8.0))
+    d_floor = float(rk.get("profit_lock_floor_pct", 2.0))
+    rule = rk.get("profit_lock_by_regime") or {}
+    if not rule.get("enabled", False):
+        return d_trig, d_floor
+    row = rule.get(str(regime or "").upper())
+    if not isinstance(row, dict):
+        return d_trig, d_floor
+    return float(row.get("trigger_pct", d_trig)), float(row.get("floor_pct", d_floor))
+
+
+def profit_lock_params_for_position(pos: dict, cfg: dict | None) -> tuple[float, float]:
+    """보유 포지션에 적용할 (트리거 %, 하한 %) — v1.8.
+
+    우선순위:
+      1) profit_lock_by_regime.enabled false → 기존 기본값(8.0 / 2.0). (롤백 시 전 포지션 복귀)
+      2) 포지션에 진입 시점에 저장한 profit_lock_trigger_pct / profit_lock_floor_pct → 그 값.
+      3) 둘 다 없으면(소급 전 기존 보유 포지션: KRW-DATA 등) → 기존 기본값(8.0 / 2.0).
+    """
+    rk = (cfg or {}).get("risk") or {}
+    d_trig = float(rk.get("profit_lock_trigger_pct", 8.0))
+    d_floor = float(rk.get("profit_lock_floor_pct", 2.0))
+    rule = rk.get("profit_lock_by_regime") or {}
+    if not rule.get("enabled", False):
+        return d_trig, d_floor
+    t = pos.get("profit_lock_trigger_pct")
+    f = pos.get("profit_lock_floor_pct")
+    if t is None and f is None:
+        return d_trig, d_floor
+    return (float(t) if t is not None else d_trig), (float(f) if f is not None else d_floor)
+
+
+def update_risk_levels(p: dict, price: float, cfg: dict) -> None:
+    """고점 갱신 + 수익보호/트레일링 손절선 상향 (v1.8: 포지션별 국면 잠금값 우선).
+
+    예비 v1.3.2 update_risk_levels 와 같은 식이며, 수익보호 트리거·하한만
+    cfg["risk"] 고정값 대신 profit_lock_params_for_position(p, cfg) 에서 읽는다.
+    """
+    rk = cfg["risk"]
+    trig, floor_pct = profit_lock_params_for_position(p, cfg)
+    entry = p["entry_price"]
+    p["peak_price"] = max(float(p.get("peak_price", entry)), price)
+    gain = (price / entry - 1.0) * 100.0
+    peak = p["peak_price"]
+
+    if gain >= trig:
+        floor = entry * (1.0 + floor_pct / 100.0)
+        p["stop_price"] = max(float(p.get("stop_price", 0.0)), floor)
+
+    if gain >= rk["trail_start_gain_pct"] and peak > entry:
+        trail = rk["trail_pct"]
+        if (peak / entry - 1.0) * 100.0 >= rk["trail_tight_gain_pct"]:
+            trail = rk["trail_tight_pct"]
+        p["stop_price"] = max(float(p.get("stop_price", 0.0)), peak * (1.0 - trail / 100.0))
+    p["stop_price"] = round(float(p.get("stop_price", entry * (1 - rk["hard_stop_pct"] / 100.0))), 8)
+
+
+# 본선 프로세스의 prelim 인스턴스에서만 교체한다(jene/engine.py 예비 엔진 파일은 읽기 전용, 수정 안 함).
+# prelim.evaluate_intrabar 가 1분봉 고가로 부르는 update_risk_levels 도 이 함수를 쓰게 된다.
+# prelim.plan_exit 는 pos["stop_price"] 를 그대로 읽으므로 추가 변경이 필요 없다.
+prelim.update_risk_levels = update_risk_levels

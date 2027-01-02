@@ -2748,6 +2748,9 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             continue
         done.append(row)
         hard = float(rk["hard_stop_pct"]) / 100.0
+        # 전략 v1.8 (2027-01-02): 국면별 수익보호 잠금 — 이 신규 진입의 트리거·하한을 포지션에 고정한다.
+        # 다음 신규 진입부터 적용(소급 없음): 이 키가 없는 기존 보유 포지션은 기본 8.0→2.0 을 쓴다.
+        pl_trig, pl_floor = st.profit_lock_params(cfg, regime.get("regime"))
         pos = {
             "venue": venue, "market": m, "coin": cand["coin"], "qty": float(row["qty"]),
             "entry_price": float(row["price"]), "entry_price_eff": float(row["price"]) * (1.0 + fee_r),
@@ -2758,7 +2761,10 @@ def _enter_spots(cfg: dict, md, book: Book, state: dict, now: datetime, fx_info:
             "vol_ratio": cand.get("vol_ratio"), "chg24": cand.get("chg24"), "rs_pct": cand.get("rs_pct"),
             "spread_pct": cand.get("spread_pct") if venue == "upbit" else (route or {}).get("coinone_spread_pct"),
             "book_impact_pct": cand.get("book_impact_pct"),
-            "regime_at_entry": regime.get("regime"), "last_price": float(row["price"]),
+            "regime_at_entry": regime.get("regime"),
+            "entry_regime": regime.get("regime"),
+            "profit_lock_trigger_pct": pl_trig, "profit_lock_floor_pct": pl_floor,
+            "last_price": float(row["price"]),
             "entry_quote_id": row.get("quote_id"),
         }
         if venue == "coinone" and route is not None:

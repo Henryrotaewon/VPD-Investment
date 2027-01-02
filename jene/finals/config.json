@@ -166,6 +166,14 @@
     "hard_stop_pct": 5.0,
     "profit_lock_trigger_pct": 8.0,
     "profit_lock_floor_pct": 2.0,
+    "profit_lock_by_regime": {
+      "enabled": true,
+      "apply_from": "new_entries_only",
+      "BULL": {"trigger_pct": 8.0, "floor_pct": 2.0},
+      "NEUTRAL": {"trigger_pct": 4.0, "floor_pct": 2.0},
+      "BEAR": {"trigger_pct": 5.0, "floor_pct": 2.0},
+      "note": "전략 v1.8 (2027-01-02): 국면별 수익보호 잠금 — 백테스트 정제안 D. 같은 진입 57건 paired +73.4bp(t 2.20, p 0.032), 포트폴리오 +2.03%/MDD −9.02%(현행 −1.49%/−12.08%). BULL 8.0→2.0 유지 · NEUTRAL 4.0→2.0 · BEAR 5.0→2.0, 트레일 14%/8% 유지. apply_from=new_entries_only: 신규 현물 진입 시 포지션에 profit_lock_trigger_pct·profit_lock_floor_pct·entry_regime 을 저장하고 그 값만 쓰며, 키가 없는 기존 보유 포지션(KRW-DATA 등)은 위 profit_lock_trigger_pct 8.0 → profit_lock_floor_pct 2.0 기본값 유지(소급 없음). enabled=false 롤백 시 전 국면·전 포지션 8.0→2.0 복귀. 근거 /workspace/scratch/regime-profit-lock-test/REPORT.md · 시험 tests/test_strategy_v18_regime_profit_lock_20270102.py"
+    },
     "tp1_pct": 20.0,
     "tp1_sell_fraction": 0.35,
     "tp2_pct": 50.0,
