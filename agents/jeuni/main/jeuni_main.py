@@ -45,7 +45,7 @@ INV_BUY_FRACTION = {"upbit": 0.60, "okx": 0.60, "binance_spot": 0.50,
                     "gate": 0.30, "bithumb": 0.20}
 INV_ASSETS = ["BTC", "ETH", "XRP", "SOL", "DOGE"]  # 시작 시 호가 확인 후 조정
 LEV_MAX = 20.0               # 자체 위험한도 (거래소 허용 최대 이내)
-LEV_MARGIN_BUDGET = 0.80     # 평가금액 대비 증거금 상한 (공격안 v2)
+LEV_MARGIN_BUDGET = 0.25     # 평가금액 대비 증거금 상한 (공격안 v2)
 
 
 def now():
@@ -1123,9 +1123,9 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v14":
-        st["strategy_version"] = "aggressive-v14"
-        log_event({"type": "strategy_change", "version": "aggressive-v14",
+    if st.get("strategy_version") != "aggressive-v15":
+        st["strategy_version"] = "aggressive-v15"
+        log_event({"type": "strategy_change", "version": "aggressive-v15",
                    "reason": "alt arbitrage with inventory replenishment",
                    "changes": {"arb_assets": ARB_ASSETS,
                                "alt_inventory": ALT_INVENTORY,
