@@ -380,6 +380,38 @@
       },
       "version": "f2.2.0-preflight",
       "note": "전략 v1.4 (2027-01-01): BULL 과열 반전 숏 슬리브 — 상승장 무지성 숏 대신 24h +15%↑ 급등 후 윗꼬리 꺾임(WPI5 ≤ −15) + 고펀딩(8h ≥ +0.03%) 자리만 소액으로 짧게 잡는 역추세 숏. 기존 perp 2슬롯·30% 공유 풀 안에서 최대 1슬롯 × 10% 증거금 · 2배 고정(부스트 없음) · 하드스톱 −3.0% · 수익보호 +3.5%→+0.5% · 트레일 +5% 후 2.0% · TP1 +7% 50% · 12h 시간손절(+1.5% 미달). 진입 reason=OVERHEAT_SHORT_ENTRY · sleeve=overheat_short · BTC/ETH/SOL 메이저 및 기존 숏과 중복 금지 · 청산 후 24h 재진입 금지(state.overheat_short_cooldowns). 구현: strategy.OVERHEAT_SHORT_SLEEVE·overheat_short_prelist·build_overheat_short_candidates·sleeve_cfg_for(cfg, inst, sleeve)·hard_stop_for(cfg, inst, sleeve), engine._enter_perps·_manage_perps·_reconcile_book_balances. 시험: tests/test_strategy_v14_20270101.py"
+    },
+    "bear_short": {
+      "enabled": true,
+      "venue": "okx",
+      "require_btc_regime": "BEAR",
+      "max_positions": 1,
+      "margin_pct_per_slot": 15.0,
+      "leverage": 2.0,
+      "max_leverage_cap": 2.0,
+      "entry": {
+        "min_chg24_pct": -20.0,
+        "max_chg24_pct": -4.0,
+        "min_chg3_pct": -40.0,
+        "max_chg3_pct": -4.0,
+        "max_wpi5": -15.0,
+        "min_vol_ratio": 0.9,
+        "min_completed_days": 12,
+        "min_funding_8h_pct": -0.02,
+        "max_funding_8h_pct": 0.2,
+        "min_retail_long_ratio": 1.5,
+        "max_top_pos_ratio": 1.0,
+        "rsi_min": 25.0,
+        "rsi_max": 50.0,
+        "min_oi_usd": 5000000,
+        "min_swap_vol24_usd": 10000000,
+        "max_spread_pct": 0.05,
+        "depth_min_fill_ratio": 0.99,
+        "depth_max_impact_pct": 0.25,
+        "reentry_cooldown_hours": 24.0
+      },
+      "version": "f2.3.0-preflight",
+      "note": "전략 v1.7 (2027-01-02): BEAR 네이티브 OKX 숏 슬리브 — 기존 알트 숏은 업비트 현물 스캔 행(KST 09:00 롤오버 chg24·rs_pct)을 거울처럼 써서 BEAR 롤오버 직후 사실상 후보가 0(2027-01-02 09:37 실측 0/80)이고 펀딩 하한 −0.01%/8h 가 BEAR 매도 쏠림 대표 숏(DOGE·SUI·PEPE)을 거른다. 이 슬리브는 OKX USDT 스왑(암호자산 instCategory=1)을 직접 스캔: rolling 24h ≤ −4% · 3일 ≤ −4% · WPI5 ≤ −15 · 거래량비 ≥ 0.9 · 현재가 < MA20 < MA50 · RSI 25~50 · 펀딩 8h ∈ [−0.02%, +0.20%] · 개인 롱숏 비율 ≥ 1.5 & 탑트레이더 비율 ≤ 1.0 · OI ≥ $5M · 스왑 24h ≥ $10M · 스프레드 ≤ 0.05% · 깊이 99%/|0.25%| · 메이저 제외 · 1슬롯 15% 증거금 · 2배 고정 · 하드스톱 −3.5%·TP1 +11% 50%·수익보호 +4.5%→+0.5%·트레일 +7%→2.5%·24h 시간손절(+3% 미달)은 기존 알트 선물 기본값 그대로 · 청산 후 24h 재진입 금지(state.bear_short_cooldowns) · 진입 reason=BEAR_SHORT_ENTRY · sleeve=bear_short. 구현: strategy.BEAR_SHORT_SLEEVE·bear_short_prelist·bear_score·build_bear_short_candidates, engine._enter_perps·_manage_perps, market.okx_swap_tickers(open24h)·okx_candles(volq)·okx_swaps(inst_category). 시험: tests/test_strategy_v17_bear_short_20270102.py"
     }
   },
   "entry_guards": {

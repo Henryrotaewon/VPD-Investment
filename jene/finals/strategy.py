@@ -755,6 +755,263 @@ def build_overheat_short_candidates(md, cfg, regime, scan_rows, okx_swaps, okx_t
 
 
 # --------------------------------------------------------------------------
+# 전략 v1.7 (2027-01-02): BEAR 네이티브 OKX 숏 슬리브 (perp.bear_short)
+#   - 기존 알트 숏은 업비트 현물 스캔 행(chg24 = KST 09:00 일봉 롤오버 기준)을 거울처럼 쓰므로
+#     BEAR + 롤오버 직후에는 rs_pct ≤ −2.5 · score ≥ 65 를 통과하는 종목이 사실상 0이 된다
+#     (2027-01-02 09:37 실측 0/80 · 09:47 재현 0/80). 또 펀딩 하한 −0.01%/8h 는 BEAR 매도 쏠림
+#     구간의 대표 숏 후보(DOGE·SUI·PEPE 등)를 거른다.
+#   - 이 슬리브는 OKX USDT 무기한선물(암호자산 instCategory=1)을 직접 스캔한다:
+#     OKX 티커 rolling 24h(open24h) · OKX 1D 완료봉 MA20·MA50·RSI14·WPI5·거래량비 ·
+#     펀딩 8h · OI · 스프레드 · 10% 잔량 깊이 · OKX 루비크 개인/탑트레이더 롱숏 비율.
+#   - 진입: BTC 국면 == BEAR · 메이저(BTC/ETH/SOL) 제외 · 24h ≤ −4% · 3일 ≤ −4% · WPI5 ≤ −15 ·
+#     거래량비 ≥ 0.9 · 현재가 < MA20 & MA50, MA20 < MA50 · RSI 14 25~50 · 펀딩 8h ∈ [−0.02%, +0.20%] ·
+#     개인 롱숏 비율 ≥ 1.5 & 탑트레이더 포지션 비율 ≤ 1.0 · OI ≥ $5M · 스왑 24h ≥ $10M ·
+#     스프레드 ≤ 0.05% · 깊이(체결률 ≥ 99% · |충격| ≤ 0.25%) · 청산 후 24h 재진입 금지.
+#   - 청산은 기존 알트 선물 기본값(perp.hard_stop_pct −3.5% · TP1 +11% 50% · 수익보호 +4.5%→+0.5% ·
+#     트레일 +7%→2.5% · 24h 시간손절 +3% 미달)을 그대로 쓴다(sleeve_cfg_for 기본 경로).
+# --------------------------------------------------------------------------
+BEAR_SHORT_SLEEVE = "bear_short"
+
+
+def bear_short_cfg(cfg: dict) -> dict:
+    """perp.bear_short 블록(없으면 빈 dict)."""
+    return ((cfg.get("perp") or {}).get("bear_short") or {})
+
+
+def bear_short_leverage(cfg: dict) -> float:
+    """BEAR 숏 슬리브 배율 — leverage 와 max_leverage_cap 중 작은 값(2배 고정, 부스트 없음)."""
+    b = bear_short_cfg(cfg)
+    base = float(b.get("leverage", 2.0))
+    cap = float(b.get("max_leverage_cap", base))
+    return min(base, cap)
+
+
+def bear_short_prelist(cfg: dict, regime, okx_swaps, okx_tickers, okx_oi, held_insts=None) -> list[dict]:
+    """BEAR 숏 1차 게이트(호가 조회 전, 네트워크 호출 없음).
+    슬리브 on · 국면 == require_btc_regime(BEAR) · 암호자산(inst_category 1 또는 미표기) ·
+    메이저(BTC/ETH/SOL) 제외 · 이미 보유 중인 inst 제외 · OKX 티커 rolling 24h ∈ [min_chg24, max_chg24] ·
+    스왑 24h ≥ min_swap_vol24_usd · OI ≥ min_oi_usd. 반환: [{"coin","okx_inst","chg24_roll_pct"}] (하락 큰 순).
+    """
+    b = bear_short_cfg(cfg)
+    if not b.get("enabled", False):
+        return []
+    reg = regime if isinstance(regime, str) else str((regime or {}).get("regime") or "")
+    if reg != str(b.get("require_btc_regime", "BEAR")):
+        return []
+    en = b.get("entry") or {}
+    major_set = set(major_inst_ids(cfg))
+    held = set(held_insts or [])
+    min_oi = float(en.get("min_oi_usd", 5_000_000))
+    min_vol = float(en.get("min_swap_vol24_usd", 10_000_000))
+    max_chg = float(en.get("max_chg24_pct", -4.0))
+    min_chg = float(en.get("min_chg24_pct", -20.0))
+    out: list[dict] = []
+    for coin, sw in (okx_swaps or {}).items():
+        inst = str((sw or {}).get("inst_id") or "")
+        if not inst or inst in major_set or inst in held:
+            continue
+        cat = str((sw or {}).get("inst_category") or "")
+        if cat and cat != "1":      # 주식·원자재 등 비암호자산 스왑 제외(키 없으면 시험 호환으로 통과)
+            continue
+        tk = (okx_tickers or {}).get(inst)
+        oi = (okx_oi or {}).get(inst)
+        if not tk or not oi:
+            continue
+        last = float(tk.get("last") or 0.0)
+        open24 = float(tk.get("open24h") or 0.0)
+        if last <= 0 or open24 <= 0:
+            continue
+        chg24 = (last / open24 - 1.0) * 100.0
+        if chg24 > max_chg or chg24 < min_chg:
+            continue
+        if float(tk.get("vol_ccy24h") or 0.0) * last < min_vol:
+            continue
+        if float(oi.get("oi_usd") or 0.0) < min_oi:
+            continue
+        out.append({"coin": str(coin).upper(), "okx_inst": inst, "chg24_roll_pct": round(chg24, 3)})
+    out.sort(key=lambda r: r["chg24_roll_pct"])
+    return out
+
+
+def bear_score(entry: dict, *, f_chg24: float = -4.0, f_chg3: float = -4.0, f_retail: float = 1.5,
+               f_top: float = 1.0, f_volr: float = 0.9) -> tuple[float, dict]:
+    """BEAR 숏 순위 점수(0~100): 하락 모멘텀 35 · 3일 추세 25 · 롱 쏠림(개인↑·탑트레이더↓) 20 · 거래량비 20.
+    - momentum: (24h 하락 + f_chg24) / 8 → −4% 0점, −12% 만점
+    - trend: (3일 하락 + f_chg3) / 12 → −4% 0점, −16% 만점
+    - crowd: 개인 롱숏 비율(1.5→0, 3.5→1) × 탑트레이더 비율(1.0→0, 0.7→1)
+    - volume: 거래량비(0.9→0, 2.0→1)
+    """
+    def clamp(v, a=0.0, b=1.0):
+        return max(a, min(b, v))
+    mom_n = clamp((-float(entry.get("chg24", 0.0)) + f_chg24) / 8.0)
+    trend_n = clamp((-float(entry.get("chg3", 0.0)) + f_chg3) / 12.0)
+    retail = float(entry.get("retail_ls") or 0.0)
+    top = float(entry.get("top_ls") or 1.0)
+    crowd_n = clamp((retail - f_retail) / 2.0) * clamp((f_top - top) / 0.3)
+    vol_n = clamp((float(entry.get("vol_ratio", 0.0)) - f_volr) / 1.1)
+    parts = {"momentum": round(mom_n, 3), "trend": round(trend_n, 3), "crowd": round(crowd_n, 3),
+             "volume": round(vol_n, 3)}
+    score = 100.0 * (0.35 * mom_n + 0.25 * trend_n + 0.20 * crowd_n + 0.20 * vol_n)
+    return round(score, 1), parts
+
+
+def build_bear_short_candidates(md, cfg, regime, okx_swaps, okx_tickers, okx_oi, okx_quotes,
+                                now_ms: int, slot_margin_krw: float, fx_krw: float,
+                                cooldowns: dict | None = None, held_insts=None) -> list[dict]:
+    """BEAR 네이티브 OKX 숏 슬리브 후보 (30분 회차마다 평가, 전 조건 AND). 정렬: score_bear 내림차순."""
+    b = bear_short_cfg(cfg)
+    if not b.get("enabled", False):
+        return []
+    en = b.get("entry") or {}
+    dc = (cfg.get("perp") or {}).get("depth_check", {}) or {}
+    fx = float(fx_krw or 0.0)
+    if float(slot_margin_krw or 0.0) <= 0 or fx <= 0:
+        return []
+    margin_usd = float(slot_margin_krw) / fx
+    lev = bear_short_leverage(cfg)
+    cd = cooldowns or {}
+    from datetime import datetime as _dt
+    from core import KST as _KST, to_kst
+    now_dt = _dt.fromtimestamp(int(now_ms) / 1000.0, _KST)
+    min_days = int(en.get("min_completed_days", 12))
+    max_spread = float(en.get("max_spread_pct", 0.05))
+    min_fill = float(en.get("depth_min_fill_ratio", 0.99))
+    max_impact = float(en.get("depth_max_impact_pct", 0.25))
+    min_funding = float(en.get("min_funding_8h_pct", -0.02))
+    max_funding = float(en.get("max_funding_8h_pct", 0.20))
+    max_age_ms = int(dc.get("max_age_ms", 5000))
+    max_chg3 = float(en.get("max_chg3_pct", -4.0))
+    min_chg3 = float(en.get("min_chg3_pct", -40.0))
+    max_wpi5 = float(en.get("max_wpi5", -15.0))
+    min_volr = float(en.get("min_vol_ratio", 0.9))
+    rsi_min = float(en.get("rsi_min", 25.0))
+    rsi_max = float(en.get("rsi_max", 50.0))
+    min_retail = float(en.get("min_retail_long_ratio", 1.5))
+    max_top = float(en.get("max_top_pos_ratio", 1.0))
+    out: list[dict] = []
+    for pre in bear_short_prelist(cfg, regime, okx_swaps, okx_tickers, okx_oi, held_insts=held_insts):
+        coin, inst = pre["coin"], pre["okx_inst"]
+        if inst in cd:
+            try:
+                if to_kst(cd[inst]) > now_dt:
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+        sw = (okx_swaps or {}).get(coin) or {}
+        if str(sw.get("inst_id") or inst) != inst:
+            continue
+        ct_val = float(sw.get("ct_val") or 0.0)
+        if ct_val <= 0:
+            continue
+        tk = (okx_tickers or {}).get(inst)
+        oi = (okx_oi or {}).get(inst)
+        q = (okx_quotes or {}).get(inst)
+        if not tk or not oi or not q or not q.get("asks") or not q.get("bids"):
+            continue
+        last = float(tk.get("last") or 0.0)
+        open24 = float(tk.get("open24h") or 0.0)
+        if last <= 0 or open24 <= 0:
+            continue
+        oi_usd = float(oi.get("oi_usd") or 0.0)
+        vol24 = float(tk.get("vol_ccy24h") or 0.0) * last
+        ask1, bid1 = float(q["asks"][0][0]), float(q["bids"][0][0])
+        mid = (ask1 + bid1) / 2.0
+        spread = (ask1 - bid1) / mid * 100.0 if mid > 0 else None
+        if spread is None or spread > max_spread:
+            continue
+        # OKX 1D 완료봉만 — MA20·MA50·RSI14·WPI5·거래량비
+        try:
+            candles = md.okx_candles(inst, "1D", 120)
+        except Exception:  # noqa: BLE001
+            candles = None
+        rows = [c for c in (candles or []) if c.get("confirm", True)]
+        rows = sorted(rows, key=lambda c: int(c["ts"]))
+        if len(rows) < max(min_days, 51):
+            continue
+        closes = [float(c["c"]) for c in rows]
+        ma20 = sum(closes[-20:]) / 20.0
+        ma50 = sum(closes[-50:]) / 50.0
+        if not (last < ma20 and last < ma50 and ma20 < ma50):
+            continue
+        rsi = _major_rsi(closes, 14)
+        if rsi is None or not (rsi_min <= rsi <= rsi_max):
+            continue
+        chg3 = (last / closes[-3] - 1.0) * 100.0
+        if chg3 > max_chg3 or chg3 < min_chg3:
+            continue
+        wm_candles = [{"opening_price": float(c["o"]), "high_price": float(c["h"]), "low_price": float(c["l"]),
+                       "trade_price": float(c["c"]), "candle_acc_trade_price": float(c.get("volq") or 0.0)}
+                      for c in rows[-5:]]
+        wm = prelim.wick_metrics(wm_candles)
+        wpi5 = float(wm["wpi5"])
+        if wpi5 > max_wpi5:
+            continue
+        past = [float(c.get("volq") or 0.0) for c in rows[-8:-1]]
+        avg7 = sum(past) / len(past) if past else 0.0
+        vol_ratio = (vol24 / avg7) if avg7 > 0 else 0.0
+        if vol_ratio < min_volr:
+            continue
+        fr = _funding_pct_8h(md, inst)
+        if fr is None:
+            continue
+        funding = float(fr["funding_pct_8h"])
+        if funding < min_funding or funding > max_funding:
+            continue
+        # 롱 쏠림: 개인 계좌 롱숏 비율(≥ min_retail) · 탑트레이더 포지션 비율(≤ max_top = 순숏)
+        retail = top = None
+        try:
+            a_ser = md.okx_long_short_ratio(inst, "all_acct", "5m", 13)
+            if a_ser:
+                retail = float(a_ser[0][1])
+        except Exception:  # noqa: BLE001
+            retail = None
+        try:
+            t_ser = md.okx_long_short_ratio(inst, "top_pos", "5m", 13)
+            if t_ser:
+                top = float(t_ser[0][1])
+        except Exception:  # noqa: BLE001
+            top = None
+        if retail is None or top is None or retail < min_retail or top > max_top:
+            continue
+        notional_usd = margin_usd * lev
+        qty_coin = notional_usd / bid1 if bid1 > 0 else 0.0
+        if qty_coin <= 0:
+            continue
+        # 숏 진입 = 매수호가(bids) 소화. 깊이 점검·5초 신선도·10% 잔량 상한은 기존 경로 그대로.
+        # (매도 측 impact_pct 는 vwap < bid1 이라 음수 — 절댓값으로 충격 한도를 본다.)
+        d = book_depth_check(q, "okx", "sell", qty_coin, now_ms, max_age_ms=max_age_ms)
+        if not d.get("ok") or float(d.get("fill_ratio") or 0.0) < min_fill:
+            continue
+        if d.get("impact_pct") is None or abs(float(d["impact_pct"])) > max_impact:
+            continue
+        chg24 = (last / open24 - 1.0) * 100.0
+        entry = {"chg24": round(chg24, 2), "chg3": round(chg3, 2), "retail_ls": round(retail, 3),
+                 "top_ls": round(top, 3), "vol_ratio": round(vol_ratio, 2)}
+        score_b, parts = bear_score(entry, f_chg24=float(en.get("max_chg24_pct", -4.0)), f_chg3=max_chg3,
+                                    f_retail=min_retail, f_top=max_top, f_volr=min_volr)
+        signal = {"chg24_roll": entry["chg24"], "chg3": entry["chg3"], "wpi5": round(wpi5, 2),
+                  "vol_ratio": entry["vol_ratio"], "rsi14": round(rsi, 2), "ma20": ma20, "ma50": ma50,
+                  "funding_pct_8h": round(funding, 5), "retail_ls": entry["retail_ls"],
+                  "top_ls": entry["top_ls"], "oi_usd": round(oi_usd, 2), "vol24_usd": round(vol24, 2),
+                  "spread_pct": round(spread, 4), "score_parts": parts}
+        out.append({
+            "coin": coin, "okx_inst": inst, "sleeve": BEAR_SHORT_SLEEVE, "side": "short", "leverage": lev,
+            "okx_ct_val": ct_val, "okx_lot_sz": float(sw.get("lot_sz") or 0.0),
+            "okx_min_sz": float(sw.get("min_sz") or 0.0), "okx_last": last,
+            "okx_oi_usd": oi_usd, "okx_vol24_usd": vol24,
+            "funding_pct_8h": round(funding, 5), "funding_pct_day": round(funding * 3.0, 5),
+            "funding_time_ms": fr.get("funding_time_ms"),
+            "next_funding_time_ms": fr.get("next_funding_time_ms"),
+            "spread_pct": round(spread, 4), "book_impact_pct": round(float(d["impact_pct"]), 4),
+            "depth_fill_ratio": round(float(d["fill_ratio"]), 4),
+            "score_bear": score_b, "score_bear_parts": parts, "signal": signal,
+            "rejects": [], "passed": True,
+        })
+    out.sort(key=lambda c: (-float(c["score_bear"]), float(c["signal"]["chg24_roll"])))
+    return out
+
+
+# --------------------------------------------------------------------------
 # 전략 v1.5 (2027-01-01): 코인원 0% KRW 현물 스마트 라우팅 — 순수 비교 함수
 #   - allowlist 종목에 한해 업비트 vs 코인원의 실효 매수 총비용
 #     (10% 잔량 상한으로 밟은 ask VWAP × (1 + 거래소 수수료 + 편도 추가비용 0.05%))을 비교한다.

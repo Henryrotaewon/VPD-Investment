@@ -539,6 +539,8 @@ class FinalsMarket:
                     "inst_id": inst, "ct_val": ct_val, "lot_sz": float(x.get("lotSz") or 0),
                     "min_sz": float(x.get("minSz") or 0), "tick_sz": float(x.get("tickSz") or 0),
                     "max_lever": float(x.get("lever") or 0),
+                    # v1.7: OKX 상품 분류(1=암호자산, 3=주식, 4=원자재) — BEAR 숏 슬리브는 암호자산만 본다.
+                    "inst_category": str(x.get("instCategory") or ""),
                 }
             except (TypeError, ValueError):
                 continue
@@ -554,7 +556,9 @@ class FinalsMarket:
             try:
                 out[str(x["instId"])] = {
                     "last": float(x["last"]), "ask": float(x.get("askPx") or 0), "bid": float(x.get("bidPx") or 0),
-                    "vol_ccy24h": float(x.get("volCcy24h") or 0), "ts": int(x.get("ts") or 0)}
+                    "vol_ccy24h": float(x.get("volCcy24h") or 0), "ts": int(x.get("ts") or 0),
+                    # v1.7: 롤링 24h 기준가(open24h) — OKX 스왑 티커의 24시간 전 가격.
+                    "open24h": float(x.get("open24h") or 0)}
             except (KeyError, TypeError, ValueError):
                 continue
         return out
@@ -710,7 +714,9 @@ class FinalsMarket:
         for r in rows or []:
             try:
                 out.append({"ts": int(r[0]), "o": float(r[1]), "h": float(r[2]), "l": float(r[3]),
-                            "c": float(r[4]), "confirm": str(r[8]) == "1"})
+                            "c": float(r[4]), "confirm": str(r[8]) == "1",
+                            # v1.7: 거래대금(견적 통화, USDT 스왑은 USDT) — OKX 캔들 volCcyQuote(r[7]).
+                            "volq": float(r[7] or 0)})
             except (IndexError, TypeError, ValueError):
                 continue
         out.sort(key=lambda x: x["ts"])
