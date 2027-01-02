@@ -983,7 +983,7 @@ def limit_price(book, side, ticks=2):
     return cand
 
 
-def place_limit_order(st, venue, asset, side, krw_amount, qty, purpose, fx, timeout_min=60):
+def place_limit_order(st, venue, asset, side, krw_amount, qty, purpose, fx, timeout_min=30):
     book = fetch_book(venue, asset)
     px = limit_price(book, side)
     order = {"venue": venue, "asset": asset, "side": side, "krw_amount": krw_amount,
@@ -1060,7 +1060,7 @@ def mean_reversion_sleeve(st, fx):
             if qty > 0 and not any(o.get("purpose") == "mean_reversion_exit" and o["asset"] == pos["asset"]
                                    for o in st.get("pending_limit_orders", [])):
                 place_limit_order(st, pos["venue"], pos["asset"], "sell", None, qty,
-                                  "mean_reversion_exit", fx, timeout_min=60)
+                                  "mean_reversion_exit", fx, timeout_min=30)
                 positions.remove(pos)
     today = now().date().isoformat()
     if st.get("mr_last_scan") == today or not (9 <= now().hour < 10):
@@ -1089,7 +1089,7 @@ def mean_reversion_sleeve(st, fx):
     if candidates and candidates[0][0] < -0.05:
         excess, asset = candidates[0]
         place_limit_order(st, "bithumb", asset, "buy", 100_000.0, None,
-                          "mean_reversion_entry", fx, timeout_min=120)
+                          "mean_reversion_entry", fx, timeout_min=30)
         log_event({"type": "mean_reversion_signal", "asset": asset,
                    "excess_prev_day": excess, "btc_change_prev_day": btc_chg,
                    "note": "limit order placed 2 ticks favorable; fill only if book touches"})
