@@ -1,14 +1,14 @@
-# ⚔️ Jene 본선 1라운드 브리핑 — 2027-01-02T18:08:13+09:00
+# ⚔️ Jene 본선 1라운드 브리핑 — 2027-01-02T18:38:06+09:00
 
-**누적수익률 -5.32% · 평가금액 4,734,096원 (시작 5,000,000원)**
+**누적수익률 -5.25% · 평가금액 4,737,653원 (시작 5,000,000원)**
 
-- MDD -5.52% · 현재 낙폭 -5.32% · 최고 평가 5,000,000원
+- MDD -5.52% · 현재 낙폭 -5.25% · 최고 평가 5,000,000원
 - MDD 기준: 공식(FINAL) 스냅샷·FINAL 정산과 잠정(PROVISIONAL)·구버전 보류(PENDING_HOLD) 평가금액을 모두 포함(주최자 확정 2026-12-30 00:16 KST) · 2026-12-30 12:51 KST 변경: 잠정은 보류 없이 원래 분봉 → 이어지는 5개 → 업비트 기록의 앞선 분봉으로 확정 · 잠정/미정산 0건은 원장에 잠정 표시를 유지한 채 아래에 명시 공개(순위용 MDD 포함)
-- BTC 국면 BEAR (24h -0.87%, 3일 -5.07%, 20일선 대비 -0.34%)
-- USDT/KRW 1359.0 (upbit_krw_usdt_1m_close, 봉 2027-01-02T18:07:00+09:00, 상태 FINAL, 수신 1798880893947)
+- BTC 국면 BEAR (24h -0.69%, 3일 -4.90%, 20일선 대비 -0.17%)
+- USDT/KRW 1358.0 (upbit_krw_usdt_1m_close, 봉 2027-01-02T18:37:00+09:00, 상태 FINAL, 수신 1798882686278)
 - 원장 89줄 · 누적 수수료 7,365원 · 추가 비용 8,266원
-- 상태 ACTIVE · 실행 69회 · 이익락 None
-- 수급(v1.6 whale_flow): 기록 12종목 · 분배차단 2 [WLD, PIEVERSE] · 롱과열차단 0 · 매집신호(shadow) 4 [DATA, BTC, DOGE, TRUMP]
+- 상태 ACTIVE · 실행 70회 · 이익락 None
+- 수급(v1.6 whale_flow): 기록 13종목 · 분배차단 3 [TRX, RITUAL, SOL] · 롱과열차단 0 · 매집신호(shadow) 2 [BTC, DOGE]
 
 ## 거래소별 잔고
 - upbit: KRW 632,323.17 · USDT 0.0000 · 코인 DATA 6,505.856697
@@ -17,10 +17,10 @@
 - coinone: KRW 1,801,360.21 · USDT 0.0000 · 코인 —
 
 ## 현물 포지션
-- DATA (upbit KRW-DATA) qty 6,505.856697 · 진입 76.6345 · 현재 78.5 · 손절선 72.80276551 · 점수 58.2 · 진입 2027-01-02T16:38:05+09:00
+- DATA (upbit KRW-DATA) qty 6,505.856697 · 진입 76.6345 · 현재 79.3 · 손절선 72.80276551 · 점수 58.2 · 진입 2027-01-02T16:38:05+09:00
 
 ## 선물 포지션
-- short DOGE-USDT-SWAP 23.89계약(ctVal 1000.0) · 진입 0.04373 · 표시 0.04385 · 배율 2.0x(한도 50.0, 확인 1798862878170) · mmr 0.0065 · 청산가 0.0651390268 · 펀딩누계 +0.063915 USDT · 손절 0.04526055
+- short DOGE-USDT-SWAP 23.89계약(ctVal 1000.0) · 진입 0.04373 · 표시 0.04386 · 배율 2.0x(한도 50.0, 확인 1798862878170) · mmr 0.0065 · 청산가 0.0651390268 · 펀딩누계 +0.063915 USDT · 손절 0.04526055
 
 ## 최근 스냅샷(원장 마지막 5줄)
 - seq 85 2027-01-02T16:38:05+09:00 trade spot_buy KRW-DATA ENTRY_SIGNAL
@@ -32,15 +32,15 @@
 ## 후보 상위 (이번 회차 스캔)
 | 종목 | 점수 | 통과 | 사유 |
 | --- | ---: | --- | --- |
-| KAVA | 81.1 | — | COOLDOWN,IMPACT_HIGH |
-| PRL | 65.9 | — | WPI5_LOW |
-| DATA | 65.1 | OK | — |
-| CTC | 59.7 | — | WPI5_LOW |
+| KAVA | 86.7 | — | COOLDOWN,IMPACT_HIGH |
+| DATA | 73.1 | — | IMPACT_HIGH |
+| PRL | 68.1 | — | WPI5_LOW |
 | AVNT | 57.5 | — | CHG24_HIGH,WPI5_LOW |
-| ORBS | 51.3 | — | WPI5_LOW |
-| 0G | 46.8 | — | SPREAD_WIDE |
-| RITUAL | 42.8 | — | SPREAD_WIDE |
-| ATH | 42.6 | — | WPI5_LOW |
-| TAO | 42.0 | — | SCORE_LOW |
-| TRX | 40.7 | — | SPREAD_WIDE |
-| CVC | 39.9 | — | WPI5_LOW |
+| CTC | 56.6 | — | WPI5_LOW |
+| ORBS | 49.6 | — | WPI5_LOW |
+| 0G | 46.9 | — | SPREAD_WIDE |
+| TAO | 42.4 | — | SPREAD_WIDE |
+| ATH | 41.6 | — | WPI5_LOW |
+| TRX | 40.6 | — | SCORE_LOW,WHALE_DISTRIBUTION |
+| CVC | 39.7 | — | WPI5_LOW |
+| RITUAL | 39.3 | — | SCORE_LOW,WHALE_DISTRIBUTION |
