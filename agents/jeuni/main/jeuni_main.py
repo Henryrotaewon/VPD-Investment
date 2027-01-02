@@ -1057,10 +1057,8 @@ def mean_reversion_sleeve(st, fx):
         held_h = (now() - datetime.fromisoformat(pos["opened_at"])).total_seconds() / 3600
         if (held_h >= 20 and 1 <= now().hour < 9) or held_h >= 44:
             qty = min(pos["qty"], st["coins"][pos["venue"]].get(pos["asset"], 0.0))
-            if qty > 0 and not any(o.get("purpose") == "mean_reversion_exit" and o["asset"] == pos["asset"]
-                                   for o in st.get("pending_limit_orders", [])):
-                place_limit_order(st, pos["venue"], pos["asset"], "sell", None, qty,
-                                  "mean_reversion_exit", fx, timeout_min=30)
+            if qty > 0 and spot_sell(st, pos["venue"], pos["asset"], qty,
+                                     "mean_reversion_exit", fx, fill_eval=False) is not None:
                 positions.remove(pos)
     today = now().date().isoformat()
     if st.get("mr_last_scan") == today or not (9 <= now().hour < 10):
@@ -1088,11 +1086,13 @@ def mean_reversion_sleeve(st, fx):
     candidates.sort()
     if candidates and candidates[0][0] < -0.05:
         excess, asset = candidates[0]
-        place_limit_order(st, "bithumb", asset, "buy", 100_000.0, None,
-                          "mean_reversion_entry", fx, timeout_min=30)
-        log_event({"type": "mean_reversion_signal", "asset": asset,
-                   "excess_prev_day": excess, "btc_change_prev_day": btc_chg,
-                   "note": "limit order placed 2 ticks favorable; fill only if book touches"})
+        qty = spot_buy(st, "bithumb", asset, 100_000.0,
+                       "mean_reversion_entry", fx, fill_eval=False)
+        if qty:
+            positions.append({"venue": "bithumb", "asset": asset, "qty": qty,
+                              "opened_at": now().isoformat(), "excess_prev_day": excess})
+            log_event({"type": "mean_reversion_entry", "asset": asset,
+                       "excess_prev_day": excess, "btc_change_prev_day": btc_chg})
 
 
 def step(st):
@@ -1172,7 +1172,7 @@ def step(st):
     if not st["inventory_bought"]:
         buy_initial_inventory(st, fx)
     manage_lev(st, fx)
-    process_limit_orders(st, fx)
+    # 지정가 대기주문은 본선 원칙 2-1/3-1/4-3에 따라 1R 중 비활성 (시장가 유지)
     mean_reversion_sleeve(st, fx)
     for venue, assets in ALT_INVENTORY.items():
         for asset in assets:
