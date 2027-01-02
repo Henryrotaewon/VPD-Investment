@@ -1134,7 +1134,7 @@ def step(st):
                                "arb_max_fills_per_step": 50,
                                "arb_scan_cycles": 5}})
         st["spot_only"] = False
-        for venue in ("upbit", "bithumb"):
+        for venue in (("upbit", "bithumb") if not st.get("breakthrough_done") else ()):
             for asset in INV_ASSETS:
                 qty = st["coins"][venue].get(asset, 0.0) * 0.5
                 if qty > 0:
@@ -1142,6 +1142,7 @@ def step(st):
                         spot_sell(st, venue, asset, qty, "breakthrough_free_cash", fx, fill_eval=False)
                     except Exception:
                         pass
+        st["breakthrough_done"] = True
         for venue, assets in ALT_INVENTORY.items():
             for asset in assets:
                 if st["coins"][venue].get(asset, 0.0) <= 0:
