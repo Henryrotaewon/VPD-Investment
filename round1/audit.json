@@ -15,11 +15,11 @@
   "binance|WLDUSDT": -136197.0
  },
  "last_hash": "ebe946ce311def2401c475870da1945eb1c0ac5afec84c609812dd20a252b460",
- "max_drawdown_pct": 17.2459,
- "marks": 81,
+ "max_drawdown_pct": 22.4707,
+ "marks": 82,
  "fx_used": {
-  "원래 분봉": 57
+  "원래 분봉": 58
  },
  "candle_checked": 4,
- "fx_checked": 69
+ "fx_checked": 70
 }
