@@ -964,6 +964,92 @@ ALT_INVENTORY = {"upbit": ["MANA", "ATOM", "HIVE", "CHZ", "LINK"],
                  "binance_spot": ["ZRX", "TIA"]}
 
 
+def limit_price(book, side, ticks=2):
+    """포착가에서 유리한 쪽 1~3틱, 두꺼운 매물대 경계 중 유리한 가격."""
+    if side == "buy":
+        ask = book["asks"][0][0]
+        tick = book["asks"][1][0] - ask if len(book["asks"]) > 1 else ask * 0.0001
+        cand = ask - ticks * tick
+        walls = [px for px, q in book["bids"] if q >= 3 * book["bids"][0][1]]
+        if walls:
+            cand = min(cand, max(walls))
+        return cand
+    bid = book["bids"][0][0]
+    tick = bid - book["bids"][1][0] if len(book["bids"]) > 1 else bid * 0.0001
+    cand = bid + ticks * tick
+    walls = [px for px, q in book["asks"] if q >= 3 * book["asks"][0][1]]
+    if walls:
+        cand = max(cand, min(walls))
+    return cand
+
+
+def place_limit_order(st, venue, asset, side, krw_amount, qty, purpose, fx, timeout_min=60):
+    book = fetch_book(venue, asset)
+    px = limit_price(book, side)
+    order = {"venue": venue, "asset": asset, "side": side, "krw_amount": krw_amount,
+             "qty": qty, "limit_price": px, "currency": book["currency"],
+             "purpose": purpose, "placed_at": now().isoformat(),
+             "expires_at": (now() + timedelta(minutes=timeout_min)).isoformat(),
+             "signal_bid": book["bids"][0][0], "signal_ask": book["asks"][0][0]}
+    st.setdefault("pending_limit_orders", []).append(order)
+    log_event({"type": "limit_order_placed", **order})
+    return order
+
+
+def process_limit_orders(st, fx):
+    for order in list(st.get("pending_limit_orders", [])):
+        venue, asset = order["venue"], order["asset"]
+        expired = now() >= datetime.fromisoformat(order["expires_at"])
+        try:
+            book = fetch_book(venue, asset)
+        except Exception:
+            continue
+        conv = fx if book["currency"] == "USDT" else 1.0
+        filled = False
+        if order["side"] == "buy" and book["asks"][0][0] <= order["limit_price"]:
+            depth_krw = sum(px*q for px, q in book["asks"] if px <= order["limit_price"]) * conv * BOOK_CAP
+            amount = min(order["krw_amount"], depth_krw, st["cash"][venue] * 0.98)
+            if amount >= 10_000:
+                qty = amount / (order["limit_price"] * conv)
+                fee = amount * (FEES[venue] + EXTRA_COST)
+                st["cash"][venue] -= amount + fee
+                st["coins"][venue][asset] = st["coins"][venue].get(asset, 0.0) + qty
+                st["coin_cost"][venue][asset] = st["coin_cost"][venue].get(asset, 0.0) + amount + fee
+                st["fees_paid"] += fee; st["trades"] += 1; filled = True
+                log_event({"type": "limit_order_filled", **order, "fill_price": order["limit_price"],
+                           "fill_qty": qty, "krw": amount, "fee": fee,
+                           "balances_after": balances_snapshot(st)})
+                if order["purpose"] == "mean_reversion_entry":
+                    st.setdefault("mr_positions", []).append(
+                        {"venue": venue, "asset": asset, "qty": qty,
+                         "opened_at": now().isoformat(), "via": "limit_order"})
+        elif order["side"] == "sell" and book["bids"][0][0] >= order["limit_price"]:
+            depth_qty = sum(q for px, q in book["bids"] if px >= order["limit_price"]) * BOOK_CAP
+            qty = min(order["qty"], depth_qty, st["coins"][venue].get(asset, 0.0))
+            if qty > 0:
+                gross = qty * order["limit_price"] * conv
+                fee = gross * (FEES[venue] + EXTRA_COST)
+                held = st["coins"][venue].get(asset, 0.0)
+                cost = st["coin_cost"][venue].get(asset, 0.0) * (qty / held if held else 0)
+                st["coins"][venue][asset] = held - qty
+                st["coin_cost"][venue][asset] = st["coin_cost"][venue].get(asset, 0.0) - cost
+                st["cash"][venue] += gross - fee
+                st["realized_pnl"] += (gross - fee) - cost
+                st["fees_paid"] += fee; st["trades"] += 1; filled = True
+                log_event({"type": "limit_order_filled", **order, "fill_price": order["limit_price"],
+                           "fill_qty": qty, "krw_gross": gross, "fee": fee,
+                           "balances_after": balances_snapshot(st)})
+        if filled:
+            st["pending_limit_orders"].remove(order)
+        elif expired:
+            st["pending_limit_orders"].remove(order)
+            log_event({"type": "limit_order_expired", **order})
+            if order["purpose"] == "mean_reversion_exit":
+                qty = min(order["qty"], st["coins"][venue].get(asset, 0.0))
+                if qty > 0:
+                    spot_sell(st, venue, asset, qty, "mean_reversion_exit_market_fallback", fx, fill_eval=False)
+
+
 def mean_reversion_sleeve(st, fx):
     """전일 시장 대비 -5%p 이상 과매도 종목 소액 매수, 다음날 01-09시 또는 44시간 후 매도."""
     positions = st.setdefault("mr_positions", [])
@@ -971,8 +1057,10 @@ def mean_reversion_sleeve(st, fx):
         held_h = (now() - datetime.fromisoformat(pos["opened_at"])).total_seconds() / 3600
         if (held_h >= 20 and 1 <= now().hour < 9) or held_h >= 44:
             qty = min(pos["qty"], st["coins"][pos["venue"]].get(pos["asset"], 0.0))
-            if qty > 0 and spot_sell(st, pos["venue"], pos["asset"], qty,
-                                     "mean_reversion_exit", fx, fill_eval=False) is not None:
+            if qty > 0 and not any(o.get("purpose") == "mean_reversion_exit" and o["asset"] == pos["asset"]
+                                   for o in st.get("pending_limit_orders", [])):
+                place_limit_order(st, pos["venue"], pos["asset"], "sell", None, qty,
+                                  "mean_reversion_exit", fx, timeout_min=60)
                 positions.remove(pos)
     today = now().date().isoformat()
     if st.get("mr_last_scan") == today or not (9 <= now().hour < 10):
@@ -1000,13 +1088,11 @@ def mean_reversion_sleeve(st, fx):
     candidates.sort()
     if candidates and candidates[0][0] < -0.05:
         excess, asset = candidates[0]
-        qty = spot_buy(st, "bithumb", asset, 100_000.0,
-                       "mean_reversion_entry", fx, fill_eval=False)
-        if qty:
-            positions.append({"venue": "bithumb", "asset": asset, "qty": qty,
-                              "opened_at": now().isoformat(), "excess_prev_day": excess})
-            log_event({"type": "mean_reversion_entry", "asset": asset,
-                       "excess_prev_day": excess, "btc_change_prev_day": btc_chg})
+        place_limit_order(st, "bithumb", asset, "buy", 100_000.0, None,
+                          "mean_reversion_entry", fx, timeout_min=120)
+        log_event({"type": "mean_reversion_signal", "asset": asset,
+                   "excess_prev_day": excess, "btc_change_prev_day": btc_chg,
+                   "note": "limit order placed 2 ticks favorable; fill only if book touches"})
 
 
 def step(st):
@@ -1037,9 +1123,9 @@ def step(st):
                     except Exception: pass
                 return st.get("peak_equity", START_KRW)
     st["last_fx"] = fx
-    if st.get("strategy_version") != "aggressive-v12":
-        st["strategy_version"] = "aggressive-v12"
-        log_event({"type": "strategy_change", "version": "aggressive-v12",
+    if st.get("strategy_version") != "aggressive-v13":
+        st["strategy_version"] = "aggressive-v13"
+        log_event({"type": "strategy_change", "version": "aggressive-v13",
                    "reason": "alt arbitrage with inventory replenishment",
                    "changes": {"arb_assets": ARB_ASSETS,
                                "alt_inventory": ALT_INVENTORY,
@@ -1086,6 +1172,7 @@ def step(st):
     if not st["inventory_bought"]:
         buy_initial_inventory(st, fx)
     manage_lev(st, fx)
+    process_limit_orders(st, fx)
     mean_reversion_sleeve(st, fx)
     for venue, assets in ALT_INVENTORY.items():
         for asset in assets:
